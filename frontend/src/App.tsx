@@ -11,10 +11,12 @@ import { SplitLayout } from './components/SplitLayout';
 import { SshPasswordModal } from './components/SshPasswordModal';
 import { TopBar } from './components/TopBar';
 import { UserManualModal } from './components/UserManualModal';
+import { useI18n } from './i18n';
 import { useAppStore } from './store/useAppStore';
 import { getThemePreset } from './themes/presets';
 
 export const App: React.FC = () => {
+  const { t } = useI18n();
   const {
     transport,
     tabs,
@@ -32,6 +34,7 @@ export const App: React.FC = () => {
     openManual,
     toggleSearchPane,
     getActivePane,
+    requestAppExit,
   } = useAppStore();
 
   useEffect(() => {
@@ -40,7 +43,7 @@ export const App: React.FC = () => {
 
   // Apply selected theme CSS variables to document root
   useEffect(() => {
-    const preset = getThemePreset(settings.theme);
+    const preset = getThemePreset(settings.theme, settings.custom_themes);
     const root = document.documentElement.style;
     root.setProperty('--bg-base', preset.ui.bgBase);
     root.setProperty('--bg-surface', preset.ui.bgSurface);
@@ -52,14 +55,18 @@ export const App: React.FC = () => {
     root.setProperty('--accent-text', preset.ui.accentText);
     root.setProperty('--broadcast', preset.ui.broadcast);
     root.setProperty('--danger', preset.ui.danger);
-  }, [settings.theme]);
+  }, [settings.theme, settings.custom_themes]);
 
-  // Native Desktop menu bar events
+  // Native Desktop menu bar & window close events
   useEffect(() => {
     if (!transport.onHostMenuEvent) return;
     let cleanup: (() => void) | undefined;
     void transport
       .onHostMenuEvent((event) => {
+        if (event === 'app-close-requested') {
+          void requestAppExit();
+          return;
+        }
         if (useAppStore.getState().appLockState !== 'unlocked') return;
         switch (event) {
           case 'open-user-manual':
@@ -102,6 +109,7 @@ export const App: React.FC = () => {
     return () => cleanup?.();
   }, [
     transport,
+    requestAppExit,
     openManual,
     setSettingsOpen,
     openQuickSshModal,
@@ -200,7 +208,12 @@ export const App: React.FC = () => {
   }
 
   if (appLockState === 'locked') {
-    return <MasterPasswordLockScreen />;
+    return (
+      <>
+        <MasterPasswordLockScreen />
+        <ConfirmCloseModal />
+      </>
+    );
   }
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
@@ -218,19 +231,22 @@ export const App: React.FC = () => {
               <SplitLayout tabId={activeTab.id} node={activeTab.root} />
             ) : (
               <div className="empty-state">
-                <p>열려 있는 터미널 세션이 없습니다.</p>
+                <p>{t('noOpenSessions')}</p>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button className="btn-primary" onClick={openLocalTab}>
-                    새 로컬 터미널 (Ctrl+Shift+T)
+                    {t('openNewLocalTerminal')}
                   </button>
                   <button
                     className="btn-secondary"
                     onClick={openQuickSshModal}
                   >
-                    간편 SSH 연결 (Ctrl+Shift+E)
+                    {t('openQuickSsh')}
                   </button>
-                  <button className="btn-secondary" onClick={() => openManual()}>
-                    사용자 매뉴얼 (F1)
+                  <button
+                    className="btn-secondary"
+                    onClick={() => openManual()}
+                  >
+                    {t('openUserManualBtn')}
                   </button>
                 </div>
               </div>

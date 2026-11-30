@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import { parseSshTarget } from '../utils/sshParser';
 
 export const SshPasswordModal: React.FC = () => {
+  const { t } = useI18n();
   const {
     quickSshModal,
-    rememberedSshPasswords,
     openQuickSshModal,
     proceedQuickSshToPassword,
     closeQuickSshModal,
@@ -15,7 +16,6 @@ export const SshPasswordModal: React.FC = () => {
   const [address, setAddress] = useState('');
   const [addressError, setAddressError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
-  const [remember, setRemember] = useState(false);
 
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
@@ -27,14 +27,10 @@ export const SshPasswordModal: React.FC = () => {
       setAddressError(null);
       window.setTimeout(() => addressInputRef.current?.focus(), 20);
     } else {
-      const t = quickSshModal.target;
-      const key = `${t.username}@${t.host}:${t.port}`;
-      const saved = rememberedSshPasswords[key] ?? '';
-      setPassword(saved);
-      setRemember(Boolean(saved));
+      setPassword('');
       window.setTimeout(() => passwordInputRef.current?.focus(), 20);
     }
-  }, [quickSshModal, rememberedSshPasswords]);
+  }, [quickSshModal]);
 
   useEffect(() => {
     if (!quickSshModal) return;
@@ -55,7 +51,7 @@ export const SshPasswordModal: React.FC = () => {
       e.preventDefault();
       const parsed = parseSshTarget(address);
       if (!parsed?.host) {
-        setAddressError('예: test@192.128.0.1 또는 test@192.128.0.1:2222 형식으로 입력하세요.');
+        setAddressError(t('quickSshInvalidTarget'));
         return;
       }
       setAddressError(null);
@@ -70,13 +66,13 @@ export const SshPasswordModal: React.FC = () => {
       <div className="modal-backdrop">
         <form className="ssh-password-card" onSubmit={handleAddressSubmit}>
           <div style={{ fontWeight: 600, fontSize: 13 }}>
-            간편 SSH 연결
+            {t('quickSshTitle')}
           </div>
           <input
             ref={addressInputRef}
             type="text"
             className="ssh-password-input"
-            placeholder="test@192.128.0.1 또는 test@192.128.0.1:2222"
+            placeholder={t('quickSshPlaceholder')}
             value={address}
             onChange={(e) => {
               setAddress(e.target.value);
@@ -90,7 +86,7 @@ export const SshPasswordModal: React.FC = () => {
           )}
           <div className="ssh-password-footer">
             <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-              북마크 저장 없이 즉시 연결
+              {t('quickSshNoBookmarkHint')}
             </span>
             <div style={{ display: 'flex', gap: 8 }}>
               <button
@@ -98,10 +94,10 @@ export const SshPasswordModal: React.FC = () => {
                 className="btn-secondary"
                 onClick={closeQuickSshModal}
               >
-                취소
+                {t('cancel')}
               </button>
               <button type="submit" className="btn-primary">
-                다음
+                {t('next')}
               </button>
             </div>
           </div>
@@ -118,7 +114,7 @@ export const SshPasswordModal: React.FC = () => {
 
   const handlePasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    submitSshPassword(password, remember);
+    submitSshPassword(password);
   };
 
   return (
@@ -128,38 +124,33 @@ export const SshPasswordModal: React.FC = () => {
           ref={passwordInputRef}
           type="password"
           className="ssh-password-input"
-          placeholder={`Password for ${targetLabel}`}
+          placeholder={t('passwordPromptPlaceholder', { target: targetLabel })}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
-        <div className="ssh-password-footer">
-          <label className="ssh-remember-label">
-            <input
-              type="checkbox"
-              checked={remember}
-              onChange={(e) => setRemember(e.target.checked)}
-            />
-            <span>Remember</span>
-          </label>
-          <div style={{ display: 'flex', gap: 8 }}>
+        <div
+          className="ssh-password-footer"
+          style={{ justifyContent: 'flex-end', gap: 8 }}
+        >
+          {!target.reconnectPaneId && (
             <button
               type="button"
               className="btn-secondary"
               onClick={openQuickSshModal}
             >
-              뒤로
+              {t('back')}
             </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={closeQuickSshModal}
-            >
-              Cancel
-            </button>
-            <button type="submit" className="btn-primary">
-              OK
-            </button>
-          </div>
+          )}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={closeQuickSshModal}
+          >
+            {t('cancel')}
+          </button>
+          <button type="submit" className="btn-primary">
+            {t('ok')}
+          </button>
         </div>
       </form>
     </div>

@@ -12,6 +12,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { getProtocolBadge, useAppStore } from '../store/useAppStore';
 import type {
   Bookmark,
@@ -33,6 +34,7 @@ type TreeDropHint =
   | null;
 
 export const Sidebar: React.FC = () => {
+  const { t } = useI18n();
   const {
     bookmarkTree,
     draggingItem,
@@ -146,8 +148,8 @@ export const Sidebar: React.FC = () => {
 
   const handleAddFolder = async (parentId: string | null) => {
     const promptMsg = parentId
-      ? '하위 폴더 이름을 입력하세요:'
-      : '새 폴더 이름을 입력하세요:';
+      ? t('promptSubfolderName')
+      : t('promptFolderName');
     const name = window.prompt(promptMsg);
     if (!name || !name.trim()) return;
     const siblingCount = (foldersByParent.get(parentId) ?? []).length;
@@ -444,7 +446,7 @@ export const Sidebar: React.FC = () => {
             className="icon-btn"
             style={{ padding: 3 }}
             onClick={() => openQuickConnect(bm)}
-            title="편집"
+            title={t('edit')}
           >
             <Pencil size={12} />
           </button>
@@ -452,7 +454,7 @@ export const Sidebar: React.FC = () => {
             className="icon-btn"
             style={{ padding: 3 }}
             onClick={() => requestDeleteBookmark(bm)}
-            title="삭제"
+            title={t('delete')}
           >
             <Trash2 size={12} />
           </button>
@@ -603,7 +605,7 @@ export const Sidebar: React.FC = () => {
               className="icon-btn"
               style={{ padding: 3 }}
               onClick={() => void handleAddFolder(folder.id)}
-              title="이 폴더에 하위 폴더 추가"
+              title={t('addSubfolderTooltip')}
             >
               <FolderPlus size={12} />
             </button>
@@ -611,7 +613,7 @@ export const Sidebar: React.FC = () => {
               className="icon-btn"
               style={{ padding: 3 }}
               onClick={() => openQuickConnect(null, folder.id)}
-              title="이 폴더에 세션 추가"
+              title={t('addSessionInFolderTooltip')}
             >
               <Plus size={12} />
             </button>
@@ -619,7 +621,7 @@ export const Sidebar: React.FC = () => {
               className="icon-btn"
               style={{ padding: 3 }}
               onClick={() => requestDeleteFolder(folder)}
-              title="폴더 삭제"
+              title={t('deleteFolderTooltip')}
             >
               <Trash2 size={12} />
             </button>
@@ -642,13 +644,13 @@ export const Sidebar: React.FC = () => {
   return (
     <div className="sidebar-view">
       <div className="sidebar-header">
-        <span>세션 북마크</span>
+        <span>{t('viewBookmarks')}</span>
         <div style={{ display: 'flex', gap: 2 }}>
           <button
             className="icon-btn"
             style={{ padding: 4 }}
             onClick={() => openBookmarkTransfer('export')}
-            title="북마크 내보내기 (Export)"
+            title={t('exportBookmarksTooltip')}
           >
             <Download size={13} />
           </button>
@@ -656,7 +658,7 @@ export const Sidebar: React.FC = () => {
             className="icon-btn"
             style={{ padding: 4 }}
             onClick={() => openBookmarkTransfer('import')}
-            title="북마크 가져오기 (Import)"
+            title={t('importBookmarksTooltip')}
           >
             <Upload size={13} />
           </button>
@@ -664,7 +666,7 @@ export const Sidebar: React.FC = () => {
             className="icon-btn"
             style={{ padding: 4 }}
             onClick={() => void handleAddFolder(null)}
-            title="루트에 폴더 추가"
+            title={t('addRootFolderTooltip')}
           >
             <FolderPlus size={14} />
           </button>
@@ -672,7 +674,7 @@ export const Sidebar: React.FC = () => {
             className="icon-btn"
             style={{ padding: 4 }}
             onClick={() => openQuickConnect(null, null)}
-            title="새 북마크 / 연결"
+            title={t('addNewBookmarkTooltip')}
           >
             <Plus size={14} />
           </button>
@@ -682,7 +684,7 @@ export const Sidebar: React.FC = () => {
       <div className="sidebar-search">
         <input
           type="text"
-          placeholder="호스트, 이름 검색..."
+          placeholder={t('searchBookmarksPlaceholder')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -729,7 +731,7 @@ export const Sidebar: React.FC = () => {
 
         {bookmarkTree.folders.length === 0 && filteredBookmarks.length === 0 && (
           <div style={{ padding: 12, color: 'var(--text-muted)', fontSize: 12 }}>
-            저장된 북마크가 없습니다. 상단 버튼이나 빈 공간 우클릭으로 폴더·세션을 추가하세요.
+            {t('noBookmarksHint')}
           </div>
         )}
       </div>
@@ -743,7 +745,7 @@ export const Sidebar: React.FC = () => {
           {contextMenu.kind === 'folder' ? (
             <>
               <div className="context-menu-title">
-                폴더: {contextMenu.folder.name}
+                {t('contextFolderPrefix', { name: contextMenu.folder.name })}
               </div>
               <button
                 className="context-menu-item"
@@ -754,7 +756,7 @@ export const Sidebar: React.FC = () => {
                 }}
               >
                 <FolderPlus size={13} />
-                <span>하위 폴더 추가</span>
+                <span>{t('addSubfolderTooltip')}</span>
               </button>
               <button
                 className="context-menu-item"
@@ -765,7 +767,7 @@ export const Sidebar: React.FC = () => {
                 }}
               >
                 <Plus size={13} />
-                <span>이 폴더에 세션 추가</span>
+                <span>{t('addSessionInFolderTooltip')}</span>
               </button>
               <button
                 className="context-menu-item danger"
@@ -776,13 +778,13 @@ export const Sidebar: React.FC = () => {
                 }}
               >
                 <Trash2 size={13} />
-                <span>폴더 삭제</span>
+                <span>{t('deleteFolderTooltip')}</span>
               </button>
             </>
           ) : contextMenu.kind === 'bookmark' ? (
             <>
               <div className="context-menu-title">
-                세션: {contextMenu.bookmark.name}
+                {t('contextSessionPrefix', { name: contextMenu.bookmark.name })}
               </div>
               <button
                 className="context-menu-item"
@@ -793,7 +795,7 @@ export const Sidebar: React.FC = () => {
                 }}
               >
                 <Pencil size={13} />
-                <span>세션 편집</span>
+                <span>{t('editSession')}</span>
               </button>
               <button
                 className="context-menu-item danger"
@@ -804,12 +806,12 @@ export const Sidebar: React.FC = () => {
                 }}
               >
                 <Trash2 size={13} />
-                <span>세션 삭제</span>
+                <span>{t('deleteSession')}</span>
               </button>
             </>
           ) : (
             <>
-              <div className="context-menu-title">루트 (Root)</div>
+              <div className="context-menu-title">{t('contextRootTitle')}</div>
               <button
                 className="context-menu-item"
                 onClick={() => {
@@ -818,7 +820,7 @@ export const Sidebar: React.FC = () => {
                 }}
               >
                 <FolderPlus size={13} />
-                <span>루트에 폴더 추가</span>
+                <span>{t('addFolderAtRoot')}</span>
               </button>
               <button
                 className="context-menu-item"
@@ -828,7 +830,7 @@ export const Sidebar: React.FC = () => {
                 }}
               >
                 <Plus size={13} />
-                <span>루트에 세션 추가</span>
+                <span>{t('addSessionAtRoot')}</span>
               </button>
             </>
           )}

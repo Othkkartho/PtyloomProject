@@ -9,10 +9,12 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import type { SftpEntry } from '../types';
 
 export const SftpDrawer: React.FC = () => {
+  const { t } = useI18n();
   const { transport, getActivePane, requestDeleteSftpEntry } = useAppStore();
   const activePane = getActivePane();
 
@@ -88,7 +90,7 @@ export const SftpDrawer: React.FC = () => {
 
   const handleMkdir = async () => {
     if (sshSessionId === null) return;
-    const name = window.prompt('생성할 디렉토리 이름:');
+    const name = window.prompt(t('sftpPromptMkdir'));
     if (!name) return;
     const target = path === '.' ? name : `${path.replace(/\/$/, '')}/${name}`;
     await transport.sftpMkdir(sshSessionId, target);
@@ -112,11 +114,15 @@ export const SftpDrawer: React.FC = () => {
       <div className="sftp-toolbar">
         {sshSessionId === null ? (
           <span style={{ color: 'var(--text-muted)' }}>
-            SSH 세션을 선택하면 SFTP가 자동으로 연결됩니다.
+            {t('sftpSelectSshHint')}
           </span>
         ) : (
           <>
-            <button className="icon-btn" onClick={goParent} title="상위 폴더">
+            <button
+              className="icon-btn"
+              onClick={goParent}
+              title={t('sftpParentTooltip')}
+            >
               <ArrowUp size={14} />
             </button>
             <input
@@ -128,24 +134,24 @@ export const SftpDrawer: React.FC = () => {
             <button
               className="icon-btn"
               onClick={() => void refresh(path)}
-              title="새로고침"
+              title={t('sftpRefreshTooltip')}
             >
               <RefreshCw size={14} />
             </button>
             <button
               className="icon-btn"
               onClick={() => void handleMkdir()}
-              title="새 폴더"
+              title={t('sftpNewFolderTooltip')}
             >
               <FolderPlus size={14} />
             </button>
             <button
               className="icon-btn"
               onClick={() => fileInputRef.current?.click()}
-              title="파일 업로드 (또는 드래그 앤 드롭)"
+              title={t('sftpUploadTooltip')}
             >
               <Upload size={14} />
-              <span>업로드</span>
+              <span>{t('sftpUploadBtn')}</span>
             </button>
             <input
               ref={fileInputRef}
@@ -167,15 +173,15 @@ export const SftpDrawer: React.FC = () => {
           <table className="sftp-table">
             <thead>
               <tr>
-                <th>이름</th>
-                <th>크기</th>
-                <th style={{ width: 90 }}>작업</th>
+                <th>{t('sftpColName')}</th>
+                <th>{t('sftpColSize')}</th>
+                <th style={{ width: 90 }}>{t('sftpColActions')}</th>
               </tr>
             </thead>
             <tbody>
               {loading && (
                 <tr>
-                  <td colSpan={3}>불러오는 중...</td>
+                  <td colSpan={3}>{t('loading')}</td>
                 </tr>
               )}
               {!loading &&
@@ -201,7 +207,7 @@ export const SftpDrawer: React.FC = () => {
                           <button
                             className="icon-btn"
                             onClick={() => void handleDownload(entry)}
-                            title="다운로드"
+                            title={t('sftpDownloadTooltip')}
                           >
                             <Download size={13} />
                           </button>
@@ -217,7 +223,7 @@ export const SftpDrawer: React.FC = () => {
                               onDone: () => void refresh(path),
                             })
                           }
-                          title="삭제"
+                          title={t('delete')}
                         >
                           <Trash2 size={13} />
                         </button>

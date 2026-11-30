@@ -19,6 +19,7 @@ interface RegistryEntry {
   disposed: boolean;
   disposeDataSub: () => void;
   disposeTitleSub: () => void;
+  disposeMouseListeners: () => void;
 }
 
 export interface AttachCallbacks {
@@ -29,6 +30,34 @@ export interface AttachCallbacks {
 }
 
 const registry = new Map<string, RegistryEntry>();
+
+let liveInteractionSettings = {
+  copyOnSelect: true,
+  rightClickPaste: true,
+};
+
+async function copyTextToClipboard(text: string): Promise<void> {
+  if (!text) return;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch {
+    // Fallback below
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    document.execCommand('copy');
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}
 
 function extractHostnameFromTitle(rawTitle: string): string | null {
   const t = rawTitle.trim();
@@ -55,6 +84,11 @@ export function ensureAndAttachTerminal(
   settings: AppSettings,
   callbacks: AttachCallbacks
 ): void {
+  liveInteractionSettings = {
+    copyOnSelect: settings.copy_on_select ?? true,
+    rightClickPaste: settings.right_click_paste ?? true,
+  };
+
   const existing = registry.get(paneId);
   if (existing && !existing.disposed) {
     if (existing.hostEl.parentElement !== container) {
@@ -71,7 +105,7 @@ export function ensureAndAttachTerminal(
   container.innerHTML = '';
   container.appendChild(hostEl);
 
-  const preset = getThemePreset(settings.theme);
+  const preset = getThemePreset(settings.theme, settings.custom_themes);
   const term = new Terminal({
     theme: preset.xterm,
     fontFamily: settings.font_family,
@@ -121,6 +155,43 @@ export function ensureAndAttachTerminal(
     disposed: false,
     disposeDataSub: () => {},
     disposeTitleSub: () => {},
+    disposeMouseListeners: () => {},
+  };
+
+  const onMouseUp = () => {
+    if (!liveInteractionSettings.copyOnSelect || entry.disposed) return;
+    // Defer one tick so xterm finalizes double/triple-click selection
+    window.setTimeout(() => {
+      if (entry.disposed || !liveInteractionSettings.copyOnSelect) return;
+      const selected = entry.term.getSelection();
+      if (selected) {
+        void copyTextToClipboard(selected);
+      }
+    }, 0);
+  };
+
+  const onContextMenu = (e: MouseEvent) => {
+    if (!liveInteractionSettings.rightClickPaste || entry.disposed) return;
+    e.preventDefault();
+    if (!navigator.clipboard?.readText) return;
+    void navigator.clipboard
+      .readText()
+      .then((text) => {
+        if (text && !entry.disposed) {
+          entry.term.paste(text);
+          entry.term.focus();
+        }
+      })
+      .catch(() => {
+        // Ignore clipboard permission errors
+      });
+  };
+
+  hostEl.addEventListener('mouseup', onMouseUp);
+  hostEl.addEventListener('contextmenu', onContextMenu);
+  entry.disposeMouseListeners = () => {
+    hostEl.removeEventListener('mouseup', onMouseUp);
+    hostEl.removeEventListener('contextmenu', onContextMenu);
   };
 
   const dataSub = term.onData((text) => {
@@ -225,8 +296,33 @@ export function searchTerminal(
   }
 }
 
+export function exportTerminalLog(paneId: string): string | null {
+  const entry = registry.get(paneId);
+  if (!entry || entry.disposed) return null;
+  const buf = entry.term.buffer.active;
+  const lines: string[] = [];
+  for (let i = 0; i < buf.length; i++) {
+    const line = buf.getLine(i);
+    if (!line) continue;
+    const text = line.translateToString(true);
+    if (line.isWrapped && lines.length > 0) {
+      lines[lines.length - 1] += text;
+    } else {
+      lines.push(text);
+    }
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return lines.join('\n');
+}
+
 export function applySettingsToAllTerminals(settings: AppSettings): void {
-  const theme = getThemePreset(settings.theme);
+  liveInteractionSettings = {
+    copyOnSelect: settings.copy_on_select ?? true,
+    rightClickPaste: settings.right_click_paste ?? true,
+  };
+  const theme = getThemePreset(settings.theme, settings.custom_themes);
   registry.forEach((entry) => {
     if (entry.disposed) return;
     entry.term.options.theme = theme.xterm;
@@ -235,6 +331,9 @@ export function applySettingsToAllTerminals(settings: AppSettings): void {
     entry.term.options.cursorStyle = settings.cursor_style;
     entry.term.options.cursorBlink = settings.cursor_blink;
     entry.term.options.scrollback = settings.scrollback;
+    if (entry.hostEl.isConnected) {
+      entry.fitAddon.fit();
+    }
   });
 }
 
@@ -244,6 +343,7 @@ export function disposeTerminal(paneId: string): void {
   entry.disposed = true;
   entry.disposeDataSub();
   entry.disposeTitleSub();
+  entry.disposeMouseListeners();
   if (entry.hostEl.parentElement) {
     entry.hostEl.parentElement.removeChild(entry.hostEl);
   }

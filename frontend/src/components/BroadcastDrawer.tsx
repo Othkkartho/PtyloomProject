@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { CornerDownLeft, OctagonX, Radio } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import type { BroadcastMode } from '../types';
 
 export const BroadcastDrawer: React.FC = () => {
+  const { t } = useI18n();
   const {
     tabs,
     activeTabId,
@@ -43,7 +45,7 @@ export const BroadcastDrawer: React.FC = () => {
   const handleSend = async () => {
     const count = await sendBroadcastInput(command, true);
     if (count === 0) {
-      setStatusNotice('전송할 대상 세션이 없습니다.');
+      setStatusNotice(t('broadcastNoTarget'));
       return;
     }
     if (command.trim()) {
@@ -51,25 +53,28 @@ export const BroadcastDrawer: React.FC = () => {
     }
     setHistIdx(-1);
     setCommand('');
-    setStatusNotice(`${count}개 세션에 전송됨`);
+    setStatusNotice(t('broadcastSentCount', { count }));
   };
 
   const handleCtrlC = async () => {
     const count = await sendBroadcastCtrlC();
     setStatusNotice(
       count > 0
-        ? `${count}개 세션에 Ctrl+C 전송됨`
-        : '전송할 대상 세션이 없습니다.'
+        ? t('broadcastCtrlCSentCount', { count })
+        : t('broadcastNoTarget')
     );
   };
 
   const modes: Array<{ id: BroadcastMode; label: string; count: number }> = [
-    { id: 'all', label: '전체 세션 Broadcast', count: allPanes.length },
-    { id: 'visible', label: '현재 화면 세션만 Broadcast', count: visiblePanes.length },
+    { id: 'all', label: t('broadcastAll'), count: allPanes.length },
+    { id: 'visible', label: t('broadcastVisible'), count: visiblePanes.length },
     {
       id: 'selected',
-      label: '선택된 세션만 실행',
-      count: activePane?.sessionId !== null && activePane?.sessionId !== undefined ? 1 : 0,
+      label: t('broadcastSelected'),
+      count:
+        activePane?.sessionId !== null && activePane?.sessionId !== undefined
+          ? 1
+          : 0,
     },
   ];
 
@@ -93,8 +98,10 @@ export const BroadcastDrawer: React.FC = () => {
         <div className="broadcast-meta">
           <span className="target-badge">
             {broadcastMode === 'selected'
-              ? `현재 포커스: ${activePane ? activePane.title : '없음'}`
-              : `전송 대상: ${targetIds.length}개`}
+              ? t('currentFocusLabel', {
+                  title: activePane ? activePane.title : t('none'),
+                })
+              : t('broadcastTargetCount', { count: targetIds.length })}
           </span>
           {statusNotice && (
             <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
@@ -107,7 +114,7 @@ export const BroadcastDrawer: React.FC = () => {
       <div className="broadcast-input-row">
         <textarea
           className="broadcast-textarea"
-          placeholder="여기에 명령어를 입력하고 Enter를 누르면 선택한 방식대로 전송됩니다 (Shift+Enter: 줄바꿈, ↑/↓: 히스토리)"
+          placeholder={t('broadcastPlaceholder')}
           value={command}
           onChange={(e) => setCommand(e.target.value)}
           onKeyDown={(e) => {
@@ -134,13 +141,13 @@ export const BroadcastDrawer: React.FC = () => {
             onClick={() => void handleSend()}
           >
             <CornerDownLeft size={14} />
-            <span>전송</span>
+            <span>{t('sendBtn')}</span>
           </button>
           <button
             className="btn-secondary"
             style={{ display: 'flex', alignItems: 'center', gap: 5 }}
             onClick={() => void handleCtrlC()}
-            title="대상 세션들에 Ctrl+C 인터럽트 전송"
+            title={t('ctrlCTooltip')}
           >
             <OctagonX size={14} />
             <span>Ctrl+C</span>

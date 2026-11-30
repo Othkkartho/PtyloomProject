@@ -1,46 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { DEFAULT_ENCODING, ENCODING_OPTIONS } from '../constants/encodings';
+import {
+  DEFAULT_ENCODING,
+  ENCODING_OPTIONS,
+  getEncodingLabel,
+} from '../constants/encodings';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
-import type { Bookmark, Folder, ProtocolType, SessionConfig } from '../types';
-
-interface FolderOption {
-  id: string;
-  label: string;
-}
-
-function buildFolderOptions(folders: Folder[]): FolderOption[] {
-  const byParent = new Map<string | null, Folder[]>();
-  for (const f of folders) {
-    const key = f.parent_id ?? null;
-    const list = byParent.get(key) ?? [];
-    list.push(f);
-    byParent.set(key, list);
-  }
-
-  const out: FolderOption[] = [];
-  const visited = new Set<string>();
-
-  const walk = (parentId: string | null, depth: number) => {
-    const children = (byParent.get(parentId) ?? []).slice().sort((a, b) =>
-      a.sort_order !== b.sort_order
-        ? a.sort_order - b.sort_order
-        : a.name.localeCompare(b.name)
-    );
-    for (const f of children) {
-      if (visited.has(f.id)) continue;
-      visited.add(f.id);
-      const prefix = depth > 0 ? `${'  '.repeat(depth)}└ ` : '';
-      out.push({ id: f.id, label: `${prefix}${f.name}` });
-      walk(f.id, depth + 1);
-    }
-  };
-
-  walk(null, 0);
-  return out;
-}
+import type { Bookmark, ProtocolType, SessionConfig } from '../types';
+import { FolderPicker } from './FolderPicker';
 
 export const QuickConnectModal: React.FC = () => {
+  const { language, t } = useI18n();
   const {
     transport,
     quickConnectOpen,
@@ -51,6 +22,7 @@ export const QuickConnectModal: React.FC = () => {
     closeQuickConnect,
     openSessionTab,
     saveBookmark,
+    linkPaneToBookmark,
   } = useAppStore();
 
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
@@ -61,7 +33,9 @@ export const QuickConnectModal: React.FC = () => {
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState(22);
   const [username, setUsername] = useState('root');
-  const [authType, setAuthType] = useState<'password' | 'private_key'>('password');
+  const [authType, setAuthType] = useState<'password' | 'private_key'>(
+    'password'
+  );
   const [password, setPassword] = useState('');
   const [keyPath, setKeyPath] = useState('~/.ssh/id_ed25519');
   const [shell, setShell] = useState('');
@@ -78,11 +52,6 @@ export const QuickConnectModal: React.FC = () => {
     password?: string;
     reason: string;
   } | null>(null);
-
-  const folderOptions = useMemo(
-    () => buildFolderOptions(bookmarkTree.folders),
-    [bookmarkTree.folders]
-  );
 
   useEffect(() => {
     if (!quickConnectOpen) return;
@@ -229,11 +198,11 @@ export const QuickConnectModal: React.FC = () => {
     setErrorMessage(null);
 
     if ((protocol === 'ssh' || protocol === 'telnet') && !host.trim()) {
-      setErrorMessage('호스트(IP 또는 도메인)를 입력해 주세요.');
+      setErrorMessage(t('errEnterHost'));
       return;
     }
     if (protocol === 'serial' && !serialPort.trim()) {
-      setErrorMessage('시리얼 포트를 입력해 주세요.');
+      setErrorMessage(t('errEnterSerialPort'));
       return;
     }
 
@@ -249,14 +218,14 @@ export const QuickConnectModal: React.FC = () => {
             : `${cfg.host}:${cfg.port}`)
     ).trim();
 
+    let savedBookmarkId: string | null = editingBookmark?.id ?? null;
+
     if (saveToBookmarks) {
       const isDuplicateName = bookmarkTree.bookmarks.some(
         (b) => b.name.trim() === displayName && b.id !== editingBookmark?.id
       );
       if (isDuplicateName) {
-        setErrorMessage(
-          `이미 "${displayName}" 이름의 세션이 존재합니다. 다른 이름을 입력해 주세요.`
-        );
+        setErrorMessage(t('errDuplicateSessionName', { name: displayName }));
         return;
       }
 
@@ -266,8 +235,9 @@ export const QuickConnectModal: React.FC = () => {
         bookmarkTree.bookmarks.filter(
           (b) => (b.folder_id ?? null) === targetFolderId
         ).length;
+      const bmId = editingBookmark?.id ?? `bm-${Date.now()}`;
       const bm: Bookmark = {
-        id: editingBookmark?.id ?? `bm-${Date.now()}`,
+        id: bmId,
         folder_id: targetFolderId,
         name: displayName,
         protocol,
@@ -306,12 +276,16 @@ export const QuickConnectModal: React.FC = () => {
           });
           return;
         }
-        setErrorMessage(`연결되지 않습니다: ${msg}`);
+        setErrorMessage(t('errConnectionFailed', { msg }));
         return;
       }
 
       try {
         await saveBookmark(bm, password || undefined);
+        savedBookmarkId = bm.id;
+        if (saveFromPaneDraft?.sourcePaneId) {
+          linkPaneToBookmark(saveFromPaneDraft.sourcePaneId, bm.id);
+        }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         setErrorMessage(msg);
@@ -322,7 +296,7 @@ export const QuickConnectModal: React.FC = () => {
     }
 
     if (connectNow) {
-      openSessionTab(displayName, cfg);
+      openSessionTab(displayName, cfg, savedBookmarkId);
     }
     closeQuickConnect();
   };
@@ -334,6 +308,9 @@ export const QuickConnectModal: React.FC = () => {
     setTesting(true);
     try {
       await saveBookmark(target.bm, target.password);
+      if (saveFromPaneDraft?.sourcePaneId) {
+        linkPaneToBookmark(saveFromPaneDraft.sourcePaneId, target.bm.id);
+      }
       setTesting(false);
       closeQuickConnect();
     } catch (err: unknown) {
@@ -349,15 +326,15 @@ export const QuickConnectModal: React.FC = () => {
         <div className="modal-header">
           <span>
             {editingBookmark
-              ? '북마크 편집'
+              ? t('modalEditBookmark')
               : saveFromPaneDraft
-                ? '현재 세션을 북마크에 저장'
-                : '새 연결 / 세션 생성'}
+                ? t('modalSaveCurrentSession')
+                : t('modalNewConnection')}
           </span>
           <button
             className="icon-btn"
             onClick={closeQuickConnect}
-            title="닫기 (Esc)"
+            title={t('closeEscTooltip')}
           >
             <X size={16} />
           </button>
@@ -366,7 +343,7 @@ export const QuickConnectModal: React.FC = () => {
         <div className="modal-body">
           <div className="form-grid">
             <div className="form-field">
-              <label>프로토콜</label>
+              <label>{t('fieldProtocol')}</label>
               <select
                 value={protocol}
                 onChange={(e) => {
@@ -377,18 +354,18 @@ export const QuickConnectModal: React.FC = () => {
                   if (p === 'telnet') setPort(23);
                 }}
               >
-                <option value="ssh">SSH / SFTP</option>
-                <option value="local_pty">Local PTY (Shell)</option>
-                <option value="serial">Serial (COM / ttyUSB)</option>
-                <option value="telnet">Telnet</option>
+                <option value="ssh">{t('protoSshSftp')}</option>
+                <option value="local_pty">{t('protoLocalPty')}</option>
+                <option value="serial">{t('protoSerial')}</option>
+                <option value="telnet">{t('protoTelnet')}</option>
               </select>
             </div>
 
             <div className="form-field">
-              <label>세션 이름</label>
+              <label>{t('fieldSessionName')}</label>
               <input
                 type="text"
-                placeholder="비우면 user@host 자동 지정"
+                placeholder={t('sessionNamePlaceholder')}
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
@@ -398,29 +375,23 @@ export const QuickConnectModal: React.FC = () => {
             </div>
 
             <div className="form-field">
-              <label>저장 폴더</label>
-              <select
+              <label>{t('fieldSaveFolder')}</label>
+              <FolderPicker
+                folders={bookmarkTree.folders}
                 value={folderId}
-                onChange={(e) => setFolderId(e.target.value)}
-              >
-                <option value="">(루트)</option>
-                {folderOptions.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
+                onChange={setFolderId}
+              />
             </div>
 
             <div className="form-field">
-              <label>인코딩 (Encoding)</label>
+              <label>{t('fieldEncoding')}</label>
               <select
                 value={encoding}
                 onChange={(e) => setEncoding(e.target.value)}
               >
                 {ENCODING_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
-                    {opt.label}
+                    {getEncodingLabel(opt, language)}
                   </option>
                 ))}
               </select>
@@ -429,7 +400,7 @@ export const QuickConnectModal: React.FC = () => {
             {(protocol === 'ssh' || protocol === 'telnet') && (
               <>
                 <div className="form-field">
-                  <label>호스트 (IP / 도메인)</label>
+                  <label>{t('fieldHost')}</label>
                   <input
                     value={host}
                     onChange={(e) => {
@@ -439,7 +410,7 @@ export const QuickConnectModal: React.FC = () => {
                   />
                 </div>
                 <div className="form-field">
-                  <label>포트</label>
+                  <label>{t('fieldPort')}</label>
                   <input
                     type="number"
                     value={port}
@@ -455,7 +426,7 @@ export const QuickConnectModal: React.FC = () => {
             {protocol === 'ssh' && (
               <>
                 <div className="form-field">
-                  <label>사용자명</label>
+                  <label>{t('fieldUsername')}</label>
                   <input
                     value={username}
                     onChange={(e) => {
@@ -465,7 +436,7 @@ export const QuickConnectModal: React.FC = () => {
                   />
                 </div>
                 <div className="form-field">
-                  <label>인증 방식</label>
+                  <label>{t('fieldAuthMethod')}</label>
                   <select
                     value={authType}
                     onChange={(e) =>
@@ -474,14 +445,14 @@ export const QuickConnectModal: React.FC = () => {
                       )
                     }
                   >
-                    <option value="password">비밀번호</option>
-                    <option value="private_key">SSH 개인키</option>
+                    <option value="password">{t('authPassword')}</option>
+                    <option value="private_key">{t('authPrivateKey')}</option>
                   </select>
                 </div>
 
                 {authType === 'private_key' && (
                   <div className="form-field full">
-                    <label>개인키 경로</label>
+                    <label>{t('fieldPrivateKeyPath')}</label>
                     <input
                       value={keyPath}
                       onChange={(e) => setKeyPath(e.target.value)}
@@ -493,18 +464,18 @@ export const QuickConnectModal: React.FC = () => {
                   <label>
                     {authType === 'password'
                       ? saveFromPaneDraft
-                        ? '비밀번호 (저장을 위해 비밀번호를 다시 입력해 주세요)'
-                        : '비밀번호 (AES-256-GCM 암호화 저장)'
-                      : '개인키 Passphrase (선택)'}
+                        ? t('passwordLabelSaveFromPane')
+                        : t('passwordLabelEncrypted')
+                      : t('passwordLabelPassphrase')}
                   </label>
                   <input
                     ref={passwordInputRef}
                     type="password"
                     placeholder={
                       editingBookmark?.credential_id
-                        ? '변경 시에만 입력'
+                        ? t('passwordPlaceholderKeep')
                         : saveFromPaneDraft
-                          ? '비밀번호를 다시 입력하세요'
+                          ? t('passwordPlaceholderReenter')
                           : ''
                     }
                     value={password}
@@ -523,17 +494,17 @@ export const QuickConnectModal: React.FC = () => {
             {protocol === 'local_pty' && (
               <>
                 <div className="form-field">
-                  <label>쉘 실행 경로 (비우면 기본 쉘)</label>
+                  <label>{t('fieldShellPath')}</label>
                   <input
-                    placeholder="powershell.exe / /bin/zsh"
+                    placeholder={t('shellPlaceholder')}
                     value={shell}
                     onChange={(e) => setShell(e.target.value)}
                   />
                 </div>
                 <div className="form-field">
-                  <label>시작 디렉토리 (선택)</label>
+                  <label>{t('fieldWorkingDir')}</label>
                   <input
-                    placeholder="예: D:\workspace"
+                    placeholder={t('cwdPlaceholder')}
                     value={cwd}
                     onChange={(e) => setCwd(e.target.value)}
                   />
@@ -544,10 +515,10 @@ export const QuickConnectModal: React.FC = () => {
             {protocol === 'serial' && (
               <>
                 <div className="form-field">
-                  <label>시리얼 포트</label>
+                  <label>{t('fieldSerialPort')}</label>
                   <input
                     list="ptyloom-serial-ports"
-                    placeholder="COM3 또는 /dev/ttyUSB0"
+                    placeholder={t('serialPortPlaceholder')}
                     value={serialPort}
                     onChange={(e) => setSerialPort(e.target.value)}
                   />
@@ -558,7 +529,7 @@ export const QuickConnectModal: React.FC = () => {
                   </datalist>
                 </div>
                 <div className="form-field">
-                  <label>Baud Rate</label>
+                  <label>{t('fieldBaudRate')}</label>
                   <input
                     type="number"
                     value={baudRate}
@@ -578,7 +549,7 @@ export const QuickConnectModal: React.FC = () => {
                 setErrorMessage(null);
               }}
             />
-            <span>세션 북마크에 저장 (저장 전 연결 가능 여부를 확인합니다)</span>
+            <span>{t('saveToBookmarksCheckbox')}</span>
           </label>
 
           {errorMessage && (
@@ -594,7 +565,7 @@ export const QuickConnectModal: React.FC = () => {
             onClick={closeQuickConnect}
             disabled={testing}
           >
-            취소
+            {t('cancel')}
           </button>
           {saveToBookmarks && (
             <button
@@ -602,7 +573,7 @@ export const QuickConnectModal: React.FC = () => {
               disabled={testing}
               onClick={() => void handleSubmit(false)}
             >
-              {testing ? '연결 확인 중...' : '저장만 하기'}
+              {testing ? t('checkingConnectionBtn') : t('saveOnlyBtn')}
             </button>
           )}
           {!saveFromPaneDraft && (
@@ -611,7 +582,7 @@ export const QuickConnectModal: React.FC = () => {
               disabled={testing}
               onClick={() => void handleSubmit(true)}
             >
-              {testing ? '연결 확인 중...' : '연결'}
+              {testing ? t('checkingConnectionBtn') : t('connectBtn')}
             </button>
           )}
         </div>
@@ -625,24 +596,33 @@ export const QuickConnectModal: React.FC = () => {
         >
           <div className="ssh-password-card">
             <div style={{ fontWeight: 600, color: 'var(--broadcast)' }}>
-              연결되지 않습니다. 그래도 저장하시겠습니까?
+              {t('forceSaveTitle')}
             </div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-              세션 <strong>{pendingForceSave.bm.name}</strong> 연결 확인 중 오류가 발생했습니다. 그래도 북마크에 저장하시겠습니까?
+            <div
+              style={{
+                fontSize: 12,
+                color: 'var(--text-muted)',
+                lineHeight: 1.5,
+              }}
+            >
+              {t('forceSaveBody', { name: pendingForceSave.bm.name })}
             </div>
             <div className="modal-error-banner">{pendingForceSave.reason}</div>
-            <div className="ssh-password-footer" style={{ justifyContent: 'flex-end', gap: 8 }}>
+            <div
+              className="ssh-password-footer"
+              style={{ justifyContent: 'flex-end', gap: 8 }}
+            >
               <button
                 className="btn-secondary"
                 onClick={() => setPendingForceSave(null)}
               >
-                취소
+                {t('cancel')}
               </button>
               <button
                 className="btn-primary"
                 onClick={() => void handleConfirmForceSave()}
               >
-                그래도 저장
+                {t('forceSaveConfirmBtn')}
               </button>
             </div>
           </div>

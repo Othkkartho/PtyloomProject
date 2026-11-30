@@ -1,34 +1,60 @@
-import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
-import { THEME_PRESETS } from '../themes/presets';
-import type { AppSettings } from '../types';
+import {
+  MAX_CUSTOM_TEMPLATES,
+  THEME_PRESETS,
+  customTemplateToPreset,
+  getThemePreset,
+} from '../themes/presets';
+import type { AppLanguage, AppSettings, CustomThemeTemplate } from '../types';
+import {
+  FONT_SIZE_PRESETS,
+  extractPrimaryFontName,
+  formatFontFamilyValue,
+} from '../utils/fontUtils';
+import { CustomThemeModal } from './CustomThemeModal';
 
-const FONT_PRESETS = [
-  '"JetBrainsMono Nerd Font", "Cascadia Code", monospace',
-  '"FiraCode Nerd Font", "Fira Code", monospace',
-  '"MesloLGS NF", "Consolas", monospace',
-  '"Cascadia Code", "Consolas", monospace',
-];
+type SettingsTab = 'general' | 'colors' | 'security';
 
 export const SettingsModal: React.FC = () => {
+  const { t } = useI18n();
   const {
     settingsOpen,
     setSettingsOpen,
     settings,
     masterPasswordEnabled,
+    systemFonts,
+    systemFontsLoading,
+    loadSystemFonts,
     updateSettings,
+    resetTerminalSettings,
     setMasterPassword,
     disableMasterPassword,
     resetSavedSessions,
   } = useAppStore();
+
+  const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [draft, setDraft] = useState<AppSettings>(settings);
+  const [fontFilter, setFontFilter] = useState('');
+
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [editingCustomTheme, setEditingCustomTheme] =
+    useState<CustomThemeTemplate | null>(null);
+
+  const [resetDefaultsConfirmOpen, setResetDefaultsConfirmOpen] =
+    useState(false);
+  const [resetDefaultsDone, setResetDefaultsDone] = useState(false);
+
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetConfirmText, setResetConfirmText] = useState('');
   const [resetting, setResetting] = useState(false);
   const [resetDoneMessage, setResetDoneMessage] = useState<string | null>(null);
 
-  const [mpMode, setMpMode] = useState<'idle' | 'enable' | 'change' | 'disable'>('idle');
+  const [mpMode, setMpMode] = useState<
+    'idle' | 'enable' | 'change' | 'disable'
+  >('idle');
   const [mpCurrent, setMpCurrent] = useState('');
   const [mpNew, setMpNew] = useState('');
   const [mpConfirm, setMpConfirm] = useState('');
@@ -39,6 +65,12 @@ export const SettingsModal: React.FC = () => {
   useEffect(() => {
     if (settingsOpen) {
       setDraft(settings);
+      setActiveTab('general');
+      setFontFilter('');
+      setCustomModalOpen(false);
+      setEditingCustomTheme(null);
+      setResetDefaultsConfirmOpen(false);
+      setResetDefaultsDone(false);
       setResetModalOpen(false);
       setResetConfirmText('');
       setResetDoneMessage(null);
@@ -48,14 +80,18 @@ export const SettingsModal: React.FC = () => {
       setMpConfirm('');
       setMpError(null);
       setMpStatusMessage(null);
+      void loadSystemFonts();
     }
-  }, [settingsOpen, settings]);
+  }, [settingsOpen, settings, loadSystemFonts]);
 
   useEffect(() => {
     if (!settingsOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (resetModalOpen) {
+        if (customModalOpen) return;
+        if (resetDefaultsConfirmOpen) {
+          setResetDefaultsConfirmOpen(false);
+        } else if (resetModalOpen) {
           setResetModalOpen(false);
           setResetConfirmText('');
         } else {
@@ -65,11 +101,41 @@ export const SettingsModal: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [settingsOpen, resetModalOpen, setSettingsOpen]);
+  }, [
+    settingsOpen,
+    customModalOpen,
+    resetDefaultsConfirmOpen,
+    resetModalOpen,
+    setSettingsOpen,
+  ]);
+
+  const currentFontName = useMemo(
+    () => extractPrimaryFontName(draft.font_family),
+    [draft.font_family]
+  );
+
+  const fontOptions = useMemo(() => {
+    const base = systemFonts.length > 0 ? systemFonts : [currentFontName];
+    const seen = new Set(base.map((f) => f.toLowerCase()));
+    const combined = seen.has(currentFontName.toLowerCase())
+      ? base
+      : [currentFontName, ...base];
+    const q = fontFilter.trim().toLowerCase();
+    if (!q) return combined;
+    return combined.filter((f) => f.toLowerCase().includes(q));
+  }, [systemFonts, currentFontName, fontFilter]);
+
+  const previewPreset = useMemo(
+    () => getThemePreset(draft.theme, draft.custom_themes),
+    [draft.theme, draft.custom_themes]
+  );
 
   if (!settingsOpen) return null;
 
-  const canConfirmReset = resetConfirmText.trim() === '초기화' && !resetting;
+  const resetKeyword = t('dangerResetKeyword');
+  const canConfirmReset =
+    resetConfirmText.trim().toUpperCase() === resetKeyword.toUpperCase() &&
+    !resetting;
 
   const handleConfirmReset = async () => {
     if (!canConfirmReset) return;
@@ -78,10 +144,18 @@ export const SettingsModal: React.FC = () => {
       await resetSavedSessions();
       setResetModalOpen(false);
       setResetConfirmText('');
-      setResetDoneMessage('저장된 모든 세션(폴더/북마크/자격 증명)이 초기화되었습니다.');
+      setResetDoneMessage(t('dangerResetDone'));
     } finally {
       setResetting(false);
     }
+  };
+
+  const handleConfirmResetDefaults = async () => {
+    await resetTerminalSettings();
+    const updated = useAppStore.getState().settings;
+    setDraft(updated);
+    setResetDefaultsConfirmOpen(false);
+    setResetDefaultsDone(true);
   };
 
   const closeMpForm = () => {
@@ -96,11 +170,11 @@ export const SettingsModal: React.FC = () => {
     setMpError(null);
     setMpStatusMessage(null);
     if (!mpNew) {
-      setMpError('새 마스터 패스워드를 입력해 주세요.');
+      setMpError(t('errEnterNewMasterPw'));
       return;
     }
     if (mpNew !== mpConfirm) {
-      setMpError('새 마스터 패스워드가 서로 일치하지 않습니다.');
+      setMpError(t('errMasterPwMismatch'));
       return;
     }
     setMpBusy(true);
@@ -108,9 +182,7 @@ export const SettingsModal: React.FC = () => {
       await setMasterPassword(mpNew, mpMode === 'change' ? mpCurrent : null);
       closeMpForm();
       setMpStatusMessage(
-        mpMode === 'change'
-          ? '마스터 패스워드가 변경되었습니다.'
-          : '마스터 패스워드가 활성화되었습니다. 다음 실행부터 잠금 화면이 표시됩니다.'
+        mpMode === 'change' ? t('msgMasterPwChanged') : t('msgMasterPwEnabled')
       );
     } catch (err: unknown) {
       setMpError(err instanceof Error ? err.message : String(err));
@@ -123,14 +195,14 @@ export const SettingsModal: React.FC = () => {
     setMpError(null);
     setMpStatusMessage(null);
     if (!mpCurrent) {
-      setMpError('현재 마스터 패스워드를 입력해 주세요.');
+      setMpError(t('errEnterCurrentMasterPw'));
       return;
     }
     setMpBusy(true);
     try {
       await disableMasterPassword(mpCurrent);
       closeMpForm();
-      setMpStatusMessage('마스터 패스워드 잠금이 해제되었습니다.');
+      setMpStatusMessage(t('msgMasterPwDisabled'));
     } catch (err: unknown) {
       setMpError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -138,291 +210,838 @@ export const SettingsModal: React.FC = () => {
     }
   };
 
+  const handleSaveCustomTemplate = (tpl: CustomThemeTemplate) => {
+    const exists = draft.custom_themes.some((c) => c.id === tpl.id);
+    const nextCustom = exists
+      ? draft.custom_themes.map((c) => (c.id === tpl.id ? tpl : c))
+      : [...draft.custom_themes, tpl].slice(0, MAX_CUSTOM_TEMPLATES);
+    setDraft({ ...draft, custom_themes: nextCustom, theme: tpl.id });
+    setCustomModalOpen(false);
+    setEditingCustomTheme(null);
+  };
+
+  const handleDeleteCustomTemplate = (id: string) => {
+    const nextCustom = draft.custom_themes.filter((c) => c.id !== id);
+    const nextTheme = draft.theme === id ? 'tokyo-night' : draft.theme;
+    setDraft({ ...draft, custom_themes: nextCustom, theme: nextTheme });
+  };
+
   const saveAndClose = async () => {
-    await updateSettings(draft);
+    const clampedFontSize = Math.min(48, Math.max(8, Number(draft.font_size) || 14));
+    await updateSettings({ ...draft, font_size: clampedFontSize });
     setSettingsOpen(false);
   };
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-card">
+      <div className="modal-card" style={{ width: 'min(740px, 100%)' }}>
         <div className="modal-header">
-          <span>터미널 커스터마이징 설정</span>
+          <span>{t('settingsTitle')}</span>
           <button className="icon-btn" onClick={() => setSettingsOpen(false)}>
             <X size={16} />
           </button>
         </div>
 
+        <div className="settings-tabs">
+          <button
+            type="button"
+            className={`settings-tab-btn ${activeTab === 'general' ? 'active' : ''}`}
+            onClick={() => setActiveTab('general')}
+          >
+            {t('tabGeneral')}
+          </button>
+          <button
+            type="button"
+            className={`settings-tab-btn ${activeTab === 'colors' ? 'active' : ''}`}
+            onClick={() => setActiveTab('colors')}
+          >
+            {t('tabColors')}
+          </button>
+          <button
+            type="button"
+            className={`settings-tab-btn ${activeTab === 'security' ? 'active' : ''}`}
+            onClick={() => setActiveTab('security')}
+          >
+            {t('tabSecurity')}
+          </button>
+        </div>
+
         <div className="modal-body">
-          <div className="form-field">
-            <label>컬러 스킴 (Color Scheme)</label>
-            <div className="theme-grid">
-              {THEME_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  className={`theme-card ${draft.theme === preset.id ? 'active' : ''}`}
-                  onClick={() => {
-                    const next = { ...draft, theme: preset.id };
-                    setDraft(next);
-                    void updateSettings(next);
-                  }}
-                >
-                  <strong>{preset.name}</strong>
-                  <div className="swatch-row">
-                    <span className="swatch-dot" style={{ background: preset.ui.bgElevated }} />
-                    <span className="swatch-dot" style={{ background: preset.ui.accent }} />
-                    <span className="swatch-dot" style={{ background: preset.xterm.green }} />
-                    <span className="swatch-dot" style={{ background: preset.ui.broadcast }} />
-                  </div>
-                </button>
-              ))}
+          {resetDefaultsDone && (
+            <div
+              className="manual-tip"
+              style={{ marginTop: 0, fontSize: 12, color: 'var(--accent)' }}
+            >
+              {t('resetDefaultsDoneMsg')}
             </div>
-          </div>
+          )}
 
-          <div className="form-grid">
-            <div className="form-field full">
-              <label>폰트 패밀리 (Nerd Fonts 및 합자 지원)</label>
-              <input
-                list="ptyloom-font-presets"
-                value={draft.font_family}
-                onChange={(e) => setDraft({ ...draft, font_family: e.target.value })}
-              />
-              <datalist id="ptyloom-font-presets">
-                {FONT_PRESETS.map((f) => (
-                  <option key={f} value={f} />
-                ))}
-              </datalist>
-            </div>
-
-            <div className="form-field">
-              <label>폰트 크기 ({draft.font_size}px)</label>
-              <input
-                type="range"
-                min={10}
-                max={24}
-                value={draft.font_size}
-                onChange={(e) => setDraft({ ...draft, font_size: Number(e.target.value) })}
-              />
-            </div>
-
-            <div className="form-field">
-              <label>커서 스타일</label>
-              <select
-                value={draft.cursor_style}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    cursor_style: e.target.value as AppSettings['cursor_style'],
-                  })
-                }
-              >
-                <option value="block">Block</option>
-                <option value="underline">Underline</option>
-                <option value="bar">Bar</option>
-              </select>
-            </div>
-
-            <div className="form-field">
-              <label>스크롤백 버퍼 (Lines)</label>
-              <input
-                type="number"
-                min={500}
-                max={100000}
-                step={500}
-                value={draft.scrollback}
-                onChange={(e) => setDraft({ ...draft, scrollback: Number(e.target.value) })}
-              />
-            </div>
-
-            <div className="form-field">
-              <label>세션 종료 시 동작</label>
-              <select
-                value={draft.confirm_on_close ? 'ask' : 'immediate'}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    confirm_on_close: e.target.value === 'ask',
-                  })
-                }
-              >
-                <option value="immediate">바로 닫기</option>
-                <option value="ask">종료 전 한 번 물어보기</option>
-              </select>
-            </div>
-
-            <div className="form-field full" style={{ justifyContent: 'center' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input
-                  type="checkbox"
-                  checked={draft.ligatures}
-                  onChange={(e) => setDraft({ ...draft, ligatures: e.target.checked })}
-                />
-                <span>폰트 합자(Ligatures) 사용</span>
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input
-                  type="checkbox"
-                  checked={draft.cursor_blink}
-                  onChange={(e) => setDraft({ ...draft, cursor_blink: e.target.checked })}
-                />
-                <span>커서 깜빡임</span>
-              </label>
-            </div>
-          </div>
-
-          <div className="master-pw-card">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={masterPasswordEnabled}
-                  onChange={(e) => {
-                    setMpStatusMessage(null);
-                    setMpError(null);
-                    if (e.target.checked) {
-                      setMpMode('enable');
-                    } else if (masterPasswordEnabled) {
-                      setMpMode('disable');
-                    } else {
-                      closeMpForm();
+          {activeTab === 'general' && (
+            <>
+              <div className="form-grid">
+                <div className="form-field">
+                  <label>{t('fieldLanguage')}</label>
+                  <select
+                    value={draft.language}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        language: e.target.value as AppLanguage,
+                      })
                     }
-                  }}
-                />
-                <strong>마스터 패스워드 사용 (프로그램 실행 시 입력 요구)</strong>
-              </label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span className={`status-pill ${masterPasswordEnabled ? 'on' : ''}`}>
-                  {masterPasswordEnabled ? '활성화됨' : '비활성화 (기본값)'}
-                </span>
-                {masterPasswordEnabled && mpMode === 'idle' && (
-                  <button
-                    className="btn-secondary"
-                    style={{ padding: '4px 10px', fontSize: 12 }}
-                    onClick={() => {
-                      setMpStatusMessage(null);
-                      setMpError(null);
-                      setMpMode('change');
+                  >
+                    <option value="en">{t('langEn')}</option>
+                    <option value="ko">{t('langKo')}</option>
+                  </select>
+                </div>
+
+                <div className="form-field">
+                  <label>{t('fieldFontSize')}</label>
+                  <div className="font-size-combo">
+                    <input
+                      type="number"
+                      min={8}
+                      max={48}
+                      value={draft.font_size}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          font_size: Number(e.target.value),
+                        })
+                      }
+                    />
+                    <select
+                      aria-label={t('fontSizePresetLabel')}
+                      value={
+                        FONT_SIZE_PRESETS.includes(draft.font_size)
+                          ? String(draft.font_size)
+                          : ''
+                      }
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          setDraft({
+                            ...draft,
+                            font_size: Number(e.target.value),
+                          });
+                        }
+                      }}
+                    >
+                      <option value="">{t('fontSizePresetLabel')}</option>
+                      {FONT_SIZE_PRESETS.map((sz) => (
+                        <option key={sz} value={sz}>
+                          {sz}px
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="form-field full">
+                  <label>{t('fieldFont')}</label>
+                  <div className="font-picker-box">
+                    <input
+                      type="text"
+                      placeholder={t('fontSearchPlaceholder')}
+                      value={fontFilter}
+                      onChange={(e) => setFontFilter(e.target.value)}
+                    />
+                    <select
+                      value={currentFontName}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          font_family: formatFontFamilyValue(e.target.value),
+                        })
+                      }
+                    >
+                      {systemFontsLoading ? (
+                        <option value={currentFontName}>
+                          {t('loadingFonts')}
+                        </option>
+                      ) : fontOptions.length === 0 ? (
+                        <option value={currentFontName}>
+                          {t('noMatchingFonts')}
+                        </option>
+                      ) : (
+                        fontOptions.map((fontName) => (
+                          <option key={fontName} value={fontName}>
+                            {fontName}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                  <div
+                    className="font-sample-preview"
+                    style={{
+                      fontFamily: draft.font_family,
+                      fontSize: Math.min(22, Math.max(11, draft.font_size || 14)),
                     }}
                   >
-                    패스워드 변경
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {mpStatusMessage && (
-              <span style={{ fontSize: 12, color: 'var(--accent)' }}>
-                {mpStatusMessage}
-              </span>
-            )}
-
-            {(mpMode === 'enable' || mpMode === 'change') && (
-              <div className="form-grid" style={{ marginTop: 4 }}>
-                {mpMode === 'change' && (
-                  <div className="form-field full">
-                    <label>현재 마스터 패스워드</label>
-                    <input
-                      type="password"
-                      value={mpCurrent}
-                      onChange={(e) => setMpCurrent(e.target.value)}
-                    />
+                    0123456789 ABCDEFG abcdefg != =&gt; -&gt; {'{}'} [] ()
                   </div>
-                )}
+                </div>
+
                 <div className="form-field">
-                  <label>새 마스터 패스워드</label>
+                  <label>{t('fieldCursorStyle')}</label>
+                  <select
+                    value={draft.cursor_style}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        cursor_style: e.target
+                          .value as AppSettings['cursor_style'],
+                      })
+                    }
+                  >
+                    <option value="block">Block</option>
+                    <option value="underline">Underline</option>
+                    <option value="bar">Bar</option>
+                  </select>
+                </div>
+
+                <div className="form-field">
+                  <label>{t('fieldScrollback')}</label>
                   <input
-                    type="password"
-                    value={mpNew}
-                    onChange={(e) => setMpNew(e.target.value)}
+                    type="number"
+                    min={500}
+                    max={100000}
+                    step={500}
+                    value={draft.scrollback}
+                    onChange={(e) =>
+                      setDraft({ ...draft, scrollback: Number(e.target.value) })
+                    }
                   />
                 </div>
-                <div className="form-field">
-                  <label>새 마스터 패스워드 확인</label>
-                  <input
-                    type="password"
-                    value={mpConfirm}
-                    onChange={(e) => setMpConfirm(e.target.value)}
-                  />
-                </div>
-                {mpError && (
-                  <div className="form-field full">
-                    <div className="modal-error-banner">{mpError}</div>
-                  </div>
-                )}
-                <div className="form-field full" style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
-                  <button className="btn-secondary" disabled={mpBusy} onClick={closeMpForm}>
-                    취소
-                  </button>
-                  <button className="btn-primary" disabled={mpBusy} onClick={() => void handleSaveMasterPassword()}>
-                    {mpBusy ? '저장 중...' : '마스터 패스워드 적용'}
-                  </button>
-                </div>
-              </div>
-            )}
 
-            {mpMode === 'disable' && (
-              <div className="form-grid" style={{ marginTop: 4 }}>
                 <div className="form-field full">
-                  <label>해제를 위해 현재 마스터 패스워드를 입력하세요</label>
-                  <input
-                    type="password"
-                    value={mpCurrent}
-                    onChange={(e) => setMpCurrent(e.target.value)}
-                  />
+                  <label>{t('fieldCloseBehavior')}</label>
+                  <select
+                    value={draft.confirm_on_close ? 'ask' : 'immediate'}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        confirm_on_close: e.target.value === 'ask',
+                      })
+                    }
+                  >
+                    <option value="immediate">
+                      {t('closeBehaviorImmediate')}
+                    </option>
+                    <option value="ask">{t('closeBehaviorAsk')}</option>
+                  </select>
                 </div>
-                {mpError && (
-                  <div className="form-field full">
-                    <div className="modal-error-banner">{mpError}</div>
+
+                <div
+                  className="form-field full"
+                  style={{ flexDirection: 'row', gap: 18, flexWrap: 'wrap' }}
+                >
+                  <label
+                    style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.ligatures}
+                      onChange={(e) =>
+                        setDraft({ ...draft, ligatures: e.target.checked })
+                      }
+                    />
+                    <span>{t('optLigatures')}</span>
+                  </label>
+                  <label
+                    style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.cursor_blink}
+                      onChange={(e) =>
+                        setDraft({ ...draft, cursor_blink: e.target.checked })
+                      }
+                    />
+                    <span>{t('optCursorBlink')}</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="settings-section-card">
+                <div className="settings-section-title">
+                  {t('mouseInteractionTitle')}
+                </div>
+                <div className="toggle-row">
+                  <div>
+                    <div className="toggle-row-title">
+                      {t('optCopyOnSelect')}
+                    </div>
+                    <div className="toggle-row-hint">
+                      {t('optCopyOnSelectHint')}
+                    </div>
                   </div>
-                )}
-                <div className="form-field full" style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
-                  <button className="btn-secondary" disabled={mpBusy} onClick={closeMpForm}>
-                    취소
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draft.copy_on_select}
+                    className={`switch-btn ${draft.copy_on_select ? 'on' : ''}`}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        copy_on_select: !draft.copy_on_select,
+                      })
+                    }
+                  >
+                    <span className="switch-knob" />
+                    <span className="switch-label">
+                      {draft.copy_on_select ? t('on') : t('off')}
+                    </span>
                   </button>
-                  <button className="btn-danger" disabled={mpBusy} onClick={() => void handleDisableMasterPassword()}>
-                    {mpBusy ? '처리 중...' : '잠금 해제(비활성화)'}
+                </div>
+
+                <div className="toggle-row">
+                  <div>
+                    <div className="toggle-row-title">
+                      {t('optRightClickPaste')}
+                    </div>
+                    <div className="toggle-row-hint">
+                      {t('optRightClickPasteHint')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draft.right_click_paste}
+                    className={`switch-btn ${draft.right_click_paste ? 'on' : ''}`}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        right_click_paste: !draft.right_click_paste,
+                      })
+                    }
+                  >
+                    <span className="switch-knob" />
+                    <span className="switch-label">
+                      {draft.right_click_paste ? t('on') : t('off')}
+                    </span>
                   </button>
                 </div>
               </div>
-            )}
-          </div>
+            </>
+          )}
 
-          <div className="danger-zone-card">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <strong style={{ color: 'var(--danger)' }}>
-                저장된 세션 초기화
-              </strong>
-              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                SQLite에 저장된 모든 세션 북마크, 폴더 구조 및 암호화된 자격 증명을 삭제합니다.
-              </span>
-              {resetDoneMessage && (
-                <span style={{ fontSize: 12, color: 'var(--accent)' }}>
-                  {resetDoneMessage}
-                </span>
-              )}
-            </div>
+          {activeTab === 'colors' && (
+            <>
+              <div className="form-field">
+                <label>{t('builtInTemplatesLabel')}</label>
+                <div className="theme-grid">
+                  {THEME_PRESETS.map((preset) => (
+                    <button
+                      type="button"
+                      key={preset.id}
+                      className={`theme-card ${draft.theme === preset.id ? 'active' : ''}`}
+                      onClick={() => setDraft({ ...draft, theme: preset.id })}
+                    >
+                      <strong>{preset.name}</strong>
+                      <div className="swatch-row">
+                        <span
+                          className="swatch-dot"
+                          style={{ background: preset.ui.bgElevated }}
+                        />
+                        <span
+                          className="swatch-dot"
+                          style={{ background: preset.ui.accent }}
+                        />
+                        <span
+                          className="swatch-dot"
+                          style={{ background: preset.xterm.green }}
+                        />
+                        <span
+                          className="swatch-dot"
+                          style={{ background: preset.ui.broadcast }}
+                        />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="form-field">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <label>
+                    {t('customTemplatesLabel', {
+                      count: draft.custom_themes.length,
+                    })}
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{
+                      padding: '4px 10px',
+                      fontSize: 12,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                    disabled={draft.custom_themes.length >= MAX_CUSTOM_TEMPLATES}
+                    title={
+                      draft.custom_themes.length >= MAX_CUSTOM_TEMPLATES
+                        ? t('customTemplateLimitReached')
+                        : t('newCustomTemplateBtn')
+                    }
+                    onClick={() => {
+                      setEditingCustomTheme(null);
+                      setCustomModalOpen(true);
+                    }}
+                  >
+                    <Plus size={13} />
+                    <span>{t('newCustomTemplateBtn')}</span>
+                  </button>
+                </div>
+
+                {draft.custom_themes.length > 0 && (
+                  <div className="theme-grid" style={{ marginTop: 4 }}>
+                    {draft.custom_themes.map((tpl) => {
+                      const preset = customTemplateToPreset(tpl);
+                      return (
+                        <div
+                          key={tpl.id}
+                          className={`theme-card custom-theme-card ${
+                            draft.theme === tpl.id ? 'active' : ''
+                          }`}
+                          onClick={() => setDraft({ ...draft, theme: tpl.id })}
+                          role="button"
+                          tabIndex={0}
+                        >
+                          <div className="custom-theme-card-top">
+                            <strong className="row-label">{tpl.name}</strong>
+                            <div className="custom-theme-card-actions">
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                style={{ padding: 2 }}
+                                title={t('customTemplateEditTooltip')}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingCustomTheme(tpl);
+                                  setCustomModalOpen(true);
+                                }}
+                              >
+                                <Pencil size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                style={{ padding: 2 }}
+                                title={t('customTemplateDeleteTooltip')}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteCustomTemplate(tpl.id);
+                                }}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="swatch-row">
+                            <span
+                              className="swatch-dot"
+                              style={{ background: preset.ui.bgElevated }}
+                            />
+                            <span
+                              className="swatch-dot"
+                              style={{ background: preset.ui.accent }}
+                            />
+                            <span
+                              className="swatch-dot"
+                              style={{ background: preset.xterm.green }}
+                            />
+                            <span
+                              className="swatch-dot"
+                              style={{ background: preset.xterm.magenta }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="form-field">
+                <label>{t('previewLabel')}</label>
+                <div
+                  className="terminal-preview-box"
+                  style={{
+                    background: previewPreset.xterm.background,
+                    color: previewPreset.xterm.foreground,
+                    borderColor: previewPreset.ui.border,
+                    fontFamily: draft.font_family,
+                    fontSize: Math.min(18, Math.max(11, draft.font_size || 14)),
+                  }}
+                >
+                  <div
+                    className="terminal-preview-header"
+                    style={{
+                      background: previewPreset.ui.bgSurface,
+                      borderColor: previewPreset.ui.border,
+                      color: previewPreset.ui.textPrimary,
+                    }}
+                  >
+                    <span
+                      style={{
+                        color: previewPreset.ui.accent,
+                        fontWeight: 700,
+                      }}
+                    >
+                      SSH
+                    </span>
+                    <span>{previewPreset.name}</span>
+                  </div>
+                  <div className="terminal-preview-body">
+                    <div>
+                      <span style={{ color: previewPreset.xterm.green }}>
+                        admin@prod-01
+                      </span>
+                      <span>:</span>
+                      <span style={{ color: previewPreset.xterm.blue }}>
+                        /var/log
+                      </span>
+                      <span>$ tail -n 2 app.log</span>
+                    </div>
+                    <div>
+                      <span style={{ color: previewPreset.xterm.cyan }}>
+                        [INFO]
+                      </span>{' '}
+                      <span>Server listening on :22</span>{' '}
+                      <span style={{ color: previewPreset.xterm.yellow }}>
+                        [WARN]
+                      </span>{' '}
+                      <span style={{ color: previewPreset.xterm.red }}>
+                        [ERR]
+                      </span>{' '}
+                      <span
+                        style={{
+                          background: previewPreset.xterm.selectionBackground,
+                          padding: '0 4px',
+                        }}
+                      >
+                        selected-text
+                      </span>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          width: 7,
+                          height: 14,
+                          background: previewPreset.xterm.cursor,
+                          marginLeft: 4,
+                          verticalAlign: 'middle',
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+                {draft.theme !== settings.theme && (
+                  <span style={{ fontSize: 12, color: 'var(--accent)' }}>
+                    {t('previewPendingNotice', { name: previewPreset.name })}
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+
+          {activeTab === 'security' && (
+            <>
+              <div className="master-pw-card">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                  }}
+                >
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={masterPasswordEnabled}
+                      onChange={(e) => {
+                        setMpStatusMessage(null);
+                        setMpError(null);
+                        if (e.target.checked) {
+                          setMpMode('enable');
+                        } else if (masterPasswordEnabled) {
+                          setMpMode('disable');
+                        } else {
+                          closeMpForm();
+                        }
+                      }}
+                    />
+                    <strong>{t('masterPwLabel')}</strong>
+                  </label>
+                  <div
+                    style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <span
+                      className={`status-pill ${masterPasswordEnabled ? 'on' : ''}`}
+                    >
+                      {masterPasswordEnabled
+                        ? t('statusEnabled')
+                        : t('statusDisabledDefault')}
+                    </span>
+                    {masterPasswordEnabled && mpMode === 'idle' && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                        onClick={() => {
+                          setMpStatusMessage(null);
+                          setMpError(null);
+                          setMpMode('change');
+                        }}
+                      >
+                        {t('changeMasterPwBtn')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {mpStatusMessage && (
+                  <span style={{ fontSize: 12, color: 'var(--accent)' }}>
+                    {mpStatusMessage}
+                  </span>
+                )}
+
+                {(mpMode === 'enable' || mpMode === 'change') && (
+                  <div className="form-grid" style={{ marginTop: 4 }}>
+                    {mpMode === 'change' && (
+                      <div className="form-field full">
+                        <label>{t('currentMasterPwLabel')}</label>
+                        <input
+                          type="password"
+                          value={mpCurrent}
+                          onChange={(e) => setMpCurrent(e.target.value)}
+                        />
+                      </div>
+                    )}
+                    <div className="form-field">
+                      <label>{t('newMasterPwLabel')}</label>
+                      <input
+                        type="password"
+                        value={mpNew}
+                        onChange={(e) => setMpNew(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label>{t('confirmNewMasterPwLabel')}</label>
+                      <input
+                        type="password"
+                        value={mpConfirm}
+                        onChange={(e) => setMpConfirm(e.target.value)}
+                      />
+                    </div>
+                    {mpError && (
+                      <div className="form-field full">
+                        <div className="modal-error-banner">{mpError}</div>
+                      </div>
+                    )}
+                    <div
+                      className="form-field full"
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'flex-end',
+                        gap: 8,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={mpBusy}
+                        onClick={closeMpForm}
+                      >
+                        {t('cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={mpBusy}
+                        onClick={() => void handleSaveMasterPassword()}
+                      >
+                        {mpBusy ? t('savingBtn') : t('applyMasterPwBtn')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {mpMode === 'disable' && (
+                  <div className="form-grid" style={{ marginTop: 4 }}>
+                    <div className="form-field full">
+                      <label>{t('disableMasterPwHint')}</label>
+                      <input
+                        type="password"
+                        value={mpCurrent}
+                        onChange={(e) => setMpCurrent(e.target.value)}
+                      />
+                    </div>
+                    {mpError && (
+                      <div className="form-field full">
+                        <div className="modal-error-banner">{mpError}</div>
+                      </div>
+                    )}
+                    <div
+                      className="form-field full"
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'flex-end',
+                        gap: 8,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={mpBusy}
+                        onClick={closeMpForm}
+                      >
+                        {t('cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-danger"
+                        disabled={mpBusy}
+                        onClick={() => void handleDisableMasterPassword()}
+                      >
+                        {mpBusy ? t('processingBtn') : t('disableMasterPwBtn')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="danger-zone-card">
+                <div
+                  style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
+                >
+                  <strong style={{ color: 'var(--danger)' }}>
+                    {t('dangerResetTitle')}
+                  </strong>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    {t('dangerResetDesc')}
+                  </span>
+                  {resetDoneMessage && (
+                    <span style={{ fontSize: 12, color: 'var(--accent)' }}>
+                      {resetDoneMessage}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn-danger"
+                  style={{ flexShrink: 0 }}
+                  onClick={() => {
+                    setResetConfirmText('');
+                    setResetModalOpen(true);
+                  }}
+                >
+                  {t('dangerResetBtn')}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div
+          className="modal-footer"
+          style={{ justifyContent: 'space-between' }}
+        >
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            onClick={() => setResetDefaultsConfirmOpen(true)}
+          >
+            <RotateCcw size={13} />
+            <span>{t('resetDefaultsBtn')}</span>
+          </button>
+
+          <div style={{ display: 'flex', gap: 8 }}>
             <button
-              className="btn-danger"
-              style={{ flexShrink: 0 }}
-              onClick={() => {
-                setResetConfirmText('');
-                setResetModalOpen(true);
-              }}
+              type="button"
+              className="btn-secondary"
+              onClick={() => setSettingsOpen(false)}
             >
-              세션 초기화
+              {t('close')}
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void saveAndClose()}
+            >
+              {t('saveAndApply')}
             </button>
           </div>
         </div>
-
-        <div className="modal-footer">
-          <button className="btn-secondary" onClick={() => setSettingsOpen(false)}>
-            닫기
-          </button>
-          <button className="btn-primary" onClick={() => void saveAndClose()}>
-            저장 및 적용
-          </button>
-        </div>
       </div>
+
+      <CustomThemeModal
+        open={customModalOpen}
+        initialTemplate={editingCustomTheme}
+        onClose={() => {
+          setCustomModalOpen(false);
+          setEditingCustomTheme(null);
+        }}
+        onSave={handleSaveCustomTemplate}
+      />
+
+      {resetDefaultsConfirmOpen && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 120 }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="ssh-password-card">
+            <div style={{ fontWeight: 600 }}>
+              {t('resetDefaultsConfirmTitle')}
+            </div>
+            <div
+              style={{
+                fontSize: 12,
+                color: 'var(--text-muted)',
+                lineHeight: 1.5,
+              }}
+            >
+              {t('resetDefaultsConfirmBody')}
+            </div>
+            <div
+              className="ssh-password-footer"
+              style={{ justifyContent: 'flex-end', gap: 8 }}
+            >
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setResetDefaultsConfirmOpen(false)}
+              >
+                {t('cancel')}
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void handleConfirmResetDefaults()}
+              >
+                {t('confirm')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {resetModalOpen && (
         <div
@@ -432,15 +1051,21 @@ export const SettingsModal: React.FC = () => {
         >
           <div className="ssh-password-card">
             <div style={{ fontWeight: 600, color: 'var(--danger)' }}>
-              저장된 세션을 정말 초기화하시겠습니까?
+              {t('dangerResetConfirmTitle')}
             </div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-              모든 세션 북마크, 폴더 및 저장된 비밀번호가 영구 삭제됩니다. 계속하려면 아래 입력창에 <strong>초기화</strong>를 입력한 뒤 확인을 누르세요.
+            <div
+              style={{
+                fontSize: 12,
+                color: 'var(--text-muted)',
+                lineHeight: 1.5,
+              }}
+            >
+              {t('dangerResetConfirmBody', { word: resetKeyword })}
             </div>
             <input
               type="text"
               className="ssh-password-input"
-              placeholder="초기화"
+              placeholder={resetKeyword}
               autoFocus
               value={resetConfirmText}
               onChange={(e) => setResetConfirmText(e.target.value)}
@@ -451,8 +1076,12 @@ export const SettingsModal: React.FC = () => {
                 }
               }}
             />
-            <div className="ssh-password-footer" style={{ justifyContent: 'flex-end', gap: 8 }}>
+            <div
+              className="ssh-password-footer"
+              style={{ justifyContent: 'flex-end', gap: 8 }}
+            >
               <button
+                type="button"
                 className="btn-secondary"
                 disabled={resetting}
                 onClick={() => {
@@ -460,14 +1089,15 @@ export const SettingsModal: React.FC = () => {
                   setResetConfirmText('');
                 }}
               >
-                취소
+                {t('cancel')}
               </button>
               <button
+                type="button"
                 className="btn-danger"
                 disabled={!canConfirmReset}
                 onClick={() => void handleConfirmReset()}
               >
-                {resetting ? '초기화 중...' : '확인'}
+                {resetting ? t('resettingBtn') : t('confirm')}
               </button>
             </div>
           </div>

@@ -1,7 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import '@xterm/xterm/css/xterm.css';
-import { BookmarkPlus, GripVertical, Search, X } from 'lucide-react';
+import {
+  BookmarkPlus,
+  FileDown,
+  GripVertical,
+  KeyRound,
+  Search,
+  X,
+} from 'lucide-react';
 import { DEFAULT_ENCODING, ENCODING_OPTIONS } from '../constants/encodings';
+import { useI18n } from '../i18n';
 import {
   canDropOnPane,
   getProtocolBadge,
@@ -10,6 +18,7 @@ import {
 import {
   detachTerminal,
   ensureAndAttachTerminal,
+  exportTerminalLog,
   fitAndResizeTerminal,
   focusTerminal,
   searchTerminal,
@@ -35,21 +44,13 @@ function detectDropZone(
   return 'center';
 }
 
-const ZONE_LABEL: Record<DropZone, string> = {
-  left: '좌측 분할',
-  right: '우측 분할',
-  top: '상단 분할',
-  bottom: '하단 분할',
-  center: '위치 교환',
-};
-
 export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
+  const { t } = useI18n();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const {
     transport,
-    tabs,
     activePaneId,
     searchPaneId,
     draggingItem,
@@ -58,6 +59,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
     setPaneDetectedHostname,
     setPaneEncoding,
     openSaveBookmarkFromPane,
+    openReconnectSshPrompt,
     requestClosePane,
     toggleSearchPane,
     setDraggingItem,
@@ -81,7 +83,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || pane.needsReconnectPrompt) return;
 
     const currentSettings = useAppStore.getState().settings;
     ensureAndAttachTerminal(
@@ -112,7 +114,41 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
       observer.disconnect();
       detachTerminal(pane.id);
     };
-  }, [pane.id, transport, setPaneSession, setPaneDetectedHostname]);
+  }, [
+    pane.id,
+    pane.needsReconnectPrompt,
+    transport,
+    setPaneSession,
+    setPaneDetectedHostname,
+  ]);
+
+  const handleExportLog = () => {
+    const content = exportTerminalLog(pane.id);
+    if (content === null) return;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
+      now.getDate()
+    )}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const safeTitle =
+      pane.title.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') ||
+      'session';
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ptyloom-${safeTitle}-${stamp}.log`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const zoneLabel: Record<DropZone, string> = {
+    left: t('zoneLeft'),
+    right: t('zoneRight'),
+    top: t('zoneTop'),
+    bottom: t('zoneBottom'),
+    center: t('zoneCenter'),
+  };
 
   const handleDragOver = (e: React.DragEvent) => {
     const payload = draggingItem ?? useAppStore.getState().draggingItem;
@@ -140,7 +176,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
     if (check.allowed || check.reason) {
       e.preventDefault();
       e.dataTransfer.dropEffect = check.allowed ? 'move' : 'none';
-      setDropHint({ zone, allowed: check.allowed, reason: check.reason });
+      setDropHint({
+        zone,
+        allowed: check.allowed,
+        reason:
+          check.reason === 'max_split' ? t('maxSplitReason') : check.reason,
+      });
     } else {
       setDropHint(null);
     }
@@ -174,6 +215,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
     void dropOnPane(tabId, pane.id, zone, payload);
   };
 
+  const sshTarget =
+    pane.config.protocol === 'ssh'
+      ? `${pane.config.username}@${pane.config.host}:${pane.config.port}`
+      : pane.title;
+
   return (
     <div
       ref={wrapperRef}
@@ -198,7 +244,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
       <div
         className="pane-header"
         draggable
-        title="헤더를 드래그해 다른 쉘에 놓으면 자동 분할(최대 2×2), 탭 바에 놓으면 새 탭 분리"
+        title={t('paneDragTooltip')}
         onDragStart={(e) => {
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', pane.id);
@@ -223,11 +269,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
           )}
           {pane.status === 'connecting' && (
             <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-              연결 중...
+              {t('connecting')}
             </span>
           )}
           {pane.status === 'error' && (
-            <span style={{ color: 'var(--danger)', fontSize: 11 }}>오류</span>
+            <span style={{ color: 'var(--danger)', fontSize: 11 }}>
+              {t('error')}
+            </span>
           )}
         </div>
 
@@ -235,7 +283,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
           <select
             className="pane-encoding-select"
             value={pane.config.encoding ?? DEFAULT_ENCODING}
-            title="세션 문자 인코딩"
+            title={t('paneEncodingTooltip')}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => void setPaneEncoding(pane.id, e.target.value)}
@@ -251,9 +299,20 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
             style={{ padding: 3 }}
             onClick={(e) => {
               e.stopPropagation();
+              handleExportLog();
+            }}
+            title={t('exportLogTooltip')}
+          >
+            <FileDown size={12} />
+          </button>
+          <button
+            className="icon-btn"
+            style={{ padding: 3 }}
+            onClick={(e) => {
+              e.stopPropagation();
               openSaveBookmarkFromPane(pane);
             }}
-            title="현재 세션을 북마크에 저장 (Ctrl+Shift+D)"
+            title={t('saveBookmarkTooltip')}
           >
             <BookmarkPlus size={12} />
           </button>
@@ -264,7 +323,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
               e.stopPropagation();
               toggleSearchPane(pane.id);
             }}
-            title="검색 (Ctrl+Shift+F)"
+            title={t('searchTooltip')}
           >
             <Search size={12} />
           </button>
@@ -275,7 +334,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
               e.stopPropagation();
               requestClosePane(tabId, pane.id);
             }}
-            title="패인 닫기"
+            title={t('closePaneTooltip')}
           >
             <X size={12} />
           </button>
@@ -286,7 +345,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
         <div className="pane-search-bar">
           <input
             type="text"
-            placeholder="터미널 출력 검색..."
+            placeholder={t('searchPlaceholder')}
             value={searchText}
             autoFocus
             onChange={(e) => {
@@ -310,14 +369,14 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
             style={{ padding: '4px 8px' }}
             onClick={() => searchTerminal(pane.id, searchText, 'prev')}
           >
-            이전
+            {t('searchPrev')}
           </button>
           <button
             className="btn-secondary"
             style={{ padding: '4px 8px' }}
             onClick={() => searchTerminal(pane.id, searchText, 'next')}
           >
-            다음
+            {t('searchNext')}
           </button>
           <button className="icon-btn" onClick={() => toggleSearchPane(null)}>
             <X size={13} />
@@ -326,7 +385,30 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
       )}
 
       <div className="pane-stage">
-        <div ref={containerRef} className="pane-xterm" />
+        {pane.needsReconnectPrompt && pane.config.protocol === 'ssh' ? (
+          <div className="empty-state" style={{ width: '100%', padding: 20 }}>
+            <KeyRound size={24} style={{ color: 'var(--accent)' }} />
+            <p style={{ margin: 0, textAlign: 'center', fontSize: 13 }}>
+              {t('reconnectRequiredNotice', { target: sshTarget })}
+            </p>
+            <button
+              className="btn-primary"
+              onClick={() => {
+                if (pane.config.protocol === 'ssh') {
+                  openReconnectSshPrompt(pane.id, {
+                    host: pane.config.host,
+                    port: pane.config.port,
+                    username: pane.config.username,
+                  });
+                }
+              }}
+            >
+              {t('reconnectBtn')}
+            </button>
+          </div>
+        ) : (
+          <div ref={containerRef} className="pane-xterm" />
+        )}
 
         {dropHint && (
           <div
@@ -336,8 +418,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
           >
             <span>
               {dropHint.allowed
-                ? ZONE_LABEL[dropHint.zone]
-                : dropHint.reason ?? '분할 불가'}
+                ? zoneLabel[dropHint.zone]
+                : dropHint.reason ?? t('splitNotAllowed')}
             </span>
           </div>
         )}
