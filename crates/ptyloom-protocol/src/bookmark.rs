@@ -131,6 +131,39 @@ fn default_confirm_on_close() -> bool {
     true
 }
 
+fn default_language() -> String {
+    "en".into()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomThemeTemplate {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub is_light: bool,
+    pub bg_base: String,
+    pub bg_surface: String,
+    pub bg_elevated: String,
+    pub border: String,
+    pub text_primary: String,
+    pub text_muted: String,
+    pub accent: String,
+    pub background: String,
+    pub foreground: String,
+    pub cursor: String,
+    pub selection_background: String,
+    pub red: String,
+    pub green: String,
+    pub yellow: String,
+    pub blue: String,
+    pub magenta: String,
+    pub cyan: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: String,
@@ -144,6 +177,14 @@ pub struct AppSettings {
     pub confirm_on_close: bool,
     #[serde(default)]
     pub master_password_enabled: bool,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default = "default_true")]
+    pub copy_on_select: bool,
+    #[serde(default = "default_true")]
+    pub right_click_paste: bool,
+    #[serde(default)]
+    pub custom_themes: Vec<CustomThemeTemplate>,
     pub shortcuts: HashMap<String, String>,
 }
 
@@ -173,8 +214,8 @@ impl Default for AppSettings {
         shortcuts.insert("open_settings".into(), "Ctrl+,".into());
 
         Self {
-            theme: "catppuccin-mocha".into(),
-            font_family: "\"JetBrainsMono Nerd Font\", \"Cascadia Code\", \"FiraCode Nerd Font\", monospace".into(),
+            theme: "tokyo-night".into(),
+            font_family: "\"Cascadia Code\", \"JetBrainsMono Nerd Font\", \"FiraCode Nerd Font\", monospace".into(),
             font_size: 14,
             ligatures: true,
             cursor_style: "block".into(),
@@ -182,9 +223,112 @@ impl Default for AppSettings {
             scrollback: 10000,
             confirm_on_close: true,
             master_password_enabled: false,
+            language: "en".into(),
+            copy_on_select: true,
+            right_click_paste: true,
+            custom_themes: Vec::new(),
             shortcuts,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LayoutState {
+    pub view_zone: HashMap<String, String>,
+    pub left_open: bool,
+    pub left_active_view: Option<String>,
+    pub left_width: u32,
+    pub right_open: bool,
+    pub right_active_view: Option<String>,
+    pub right_width: u32,
+    pub bottom_open: bool,
+    pub bottom_active_view: Option<String>,
+    pub bottom_height: u32,
+    pub broadcast_mode: String,
+}
+
+impl Default for LayoutState {
+    fn default() -> Self {
+        let mut view_zone = HashMap::new();
+        view_zone.insert("bookmarks".into(), "left".into());
+        view_zone.insert("broadcast".into(), "bottom".into());
+        view_zone.insert("sftp".into(), "bottom".into());
+
+        Self {
+            view_zone,
+            left_open: true,
+            left_active_view: Some("bookmarks".into()),
+            left_width: 260,
+            right_open: false,
+            right_active_view: None,
+            right_width: 260,
+            bottom_open: false,
+            bottom_active_view: Some("broadcast".into()),
+            bottom_height: 195,
+            broadcast_mode: "visible".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SavedPaneNode {
+    pub id: String,
+    pub title: String,
+    pub protocol: String,
+    #[serde(default)]
+    pub bookmark_id: Option<String>,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub auth_type: Option<String>,
+    #[serde(default)]
+    pub key_path: Option<String>,
+    #[serde(default)]
+    pub shell: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub serial_port: Option<String>,
+    #[serde(default)]
+    pub baud_rate: Option<u32>,
+    #[serde(default = "default_encoding")]
+    pub encoding: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SavedSplitNode {
+    Pane(SavedPaneNode),
+    Split {
+        id: String,
+        direction: String,
+        ratio: f64,
+        first: Box<SavedSplitNode>,
+        second: Box<SavedSplitNode>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SavedTabItem {
+    pub id: String,
+    pub title: String,
+    pub root: SavedSplitNode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct WorkspaceState {
+    #[serde(default)]
+    pub layout: LayoutState,
+    #[serde(default)]
+    pub tabs: Vec<SavedTabItem>,
+    #[serde(default)]
+    pub active_tab_id: Option<String>,
+    #[serde(default)]
+    pub active_pane_id: Option<String>,
 }
 
 #[cfg(test)]
@@ -194,9 +338,13 @@ mod tests {
     #[test]
     fn default_settings_values() {
         let settings = AppSettings::default();
-        assert_eq!(settings.theme, "catppuccin-mocha");
+        assert_eq!(settings.theme, "tokyo-night");
+        assert_eq!(settings.language, "en");
         assert_eq!(settings.font_size, 14);
         assert!(settings.confirm_on_close);
+        assert!(settings.copy_on_select);
+        assert!(settings.right_click_paste);
+        assert!(settings.custom_themes.is_empty());
         assert!(!settings.master_password_enabled);
         assert_eq!(
             settings.shortcuts.get("quick_connect").map(String::as_str),

@@ -4,7 +4,7 @@ use chrono::Utc;
 use ptyloom_protocol::{
     AppSettings, Bookmark, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult,
     BookmarkTree, ExportedBookmark, Folder, ImportMode, MasterPasswordStatus, SerialConfig,
-    SessionConfig, SshAuth, TelnetConfig, TerminalSize, TreeReorderRequest,
+    SessionConfig, SshAuth, TelnetConfig, TerminalSize, TreeReorderRequest, WorkspaceState,
 };
 use pbkdf2::pbkdf2_hmac;
 use rand::{rngs::OsRng, RngCore};
@@ -508,12 +508,45 @@ impl StorageRepository {
         Ok(())
     }
 
-    /// Removes all saved folders, bookmarks, and encrypted session secrets while preserving app settings.
+    /// Removes all saved folders, bookmarks, and encrypted session secrets while preserving app settings and layout.
     pub fn reset_saved_sessions(&self) -> Result<(), StorageError> {
+        let mut ws = self.get_workspace_state()?;
+        ws.tabs.clear();
+        ws.active_tab_id = None;
+        ws.active_pane_id = None;
+        let ws_json = serde_json::to_string(&ws)?;
+
         let mut conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
         let tx = conn.transaction()?;
         tx.execute_batch("DELETE FROM bookmarks; DELETE FROM folders; DELETE FROM secrets;")?;
+        tx.execute(
+            "INSERT INTO settings (key, value_json) VALUES ('workspace_state', ?1)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+            params![ws_json],
+        )?;
         tx.commit()?;
+        Ok(())
+    }
+
+    pub fn update_bookmark_encoding(
+        &self,
+        bookmark_id: &str,
+        encoding: &str,
+    ) -> Result<(), StorageError> {
+        let normalized = if encoding.trim().is_empty() {
+            "utf-8"
+        } else {
+            encoding.trim()
+        };
+        let now = Utc::now().timestamp();
+        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+        let rows = conn.execute(
+            "UPDATE bookmarks SET encoding = ?1, updated_at = ?2 WHERE id = ?3",
+            params![normalized, now, bookmark_id],
+        )?;
+        if rows == 0 {
+            return Err(StorageError::NotFound(bookmark_id.to_string()));
+        }
         Ok(())
     }
 
@@ -625,9 +658,43 @@ impl StorageRepository {
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), StorageError> {
+        if settings.custom_themes.len() > 4 {
+            return Err(StorageError::Invalid(
+                "At most 4 custom color templates are allowed.".into(),
+            ));
+        }
         let mut to_save = settings.clone();
+        if to_save.language != "en" && to_save.language != "ko" {
+            to_save.language = "en".into();
+        }
         to_save.master_password_enabled = self.get_settings()?.master_password_enabled;
         self.save_settings_raw(&to_save)
+    }
+
+    pub fn get_workspace_state(&self) -> Result<WorkspaceState, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = 'workspace_state'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match raw {
+            Some(json) => Ok(serde_json::from_str(&json).unwrap_or_default()),
+            None => Ok(WorkspaceState::default()),
+        }
+    }
+
+    pub fn save_workspace_state(&self, state: &WorkspaceState) -> Result<(), StorageError> {
+        let json = serde_json::to_string(state)?;
+        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+        conn.execute(
+            "INSERT INTO settings (key, value_json) VALUES ('workspace_state', ?1)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+            params![json],
+        )?;
+        Ok(())
     }
 
     pub fn get_master_password_status(&self) -> Result<MasterPasswordStatus, StorageError> {
@@ -1266,5 +1333,146 @@ mod tests {
         assert!(!disabled.enabled);
         assert!(!disabled.configured);
         assert!(disabled.unlocked);
+    }
+
+    #[test]
+    fn update_bookmark_encoding_persists_and_rejects_missing() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        let bm = Bookmark {
+            id: "bm-enc".into(),
+            folder_id: None,
+            name: "Enc Test".into(),
+            protocol: "ssh".into(),
+            host: Some("10.0.0.5".into()),
+            port: Some(22),
+            username: Some("user".into()),
+            shell: None,
+            cwd: None,
+            serial_port: None,
+            baud_rate: None,
+            auth_type: Some("password".into()),
+            key_path: None,
+            credential_id: None,
+            encoding: "utf-8".into(),
+            sort_order: 0,
+            port_forwards: vec![],
+            notes: String::new(),
+        };
+        repo.upsert_bookmark(&bm, None).unwrap();
+
+        repo.update_bookmark_encoding("bm-enc", "euc-kr").unwrap();
+        let tree = repo.list_tree().unwrap();
+        assert_eq!(tree.bookmarks[0].encoding, "euc-kr");
+
+        let cfg = repo
+            .build_session_config("bm-enc", TerminalSize::default())
+            .unwrap();
+        assert_eq!(cfg.encoding(), "euc-kr");
+
+        assert!(repo.update_bookmark_encoding("does-not-exist", "utf-8").is_err());
+    }
+
+    #[test]
+    fn workspace_state_roundtrip_persists_layout_and_tabs() {
+        use ptyloom_protocol::{SavedPaneNode, SavedSplitNode, SavedTabItem};
+
+        let repo = StorageRepository::open_in_memory().unwrap();
+        let initial = repo.get_workspace_state().unwrap();
+        assert!(initial.tabs.is_empty());
+        assert_eq!(initial.layout.view_zone.get("sftp").map(String::as_str), Some("bottom"));
+
+        let mut next = initial;
+        next.layout
+            .view_zone
+            .insert("sftp".into(), "right".into());
+        next.layout.right_open = true;
+        next.layout.right_active_view = Some("sftp".into());
+        next.layout.right_width = 340;
+        next.active_tab_id = Some("tab-1".into());
+        next.active_pane_id = Some("pane-1".into());
+        next.tabs.push(SavedTabItem {
+            id: "tab-1".into(),
+            title: "Prod".into(),
+            root: SavedSplitNode::Pane(SavedPaneNode {
+                id: "pane-1".into(),
+                title: "Prod".into(),
+                protocol: "ssh".into(),
+                bookmark_id: Some("bm-1".into()),
+                host: Some("10.0.0.1".into()),
+                port: Some(22),
+                username: Some("root".into()),
+                auth_type: Some("password".into()),
+                key_path: None,
+                shell: None,
+                cwd: None,
+                serial_port: None,
+                baud_rate: None,
+                encoding: "euc-kr".into(),
+            }),
+        });
+
+        repo.save_workspace_state(&next).unwrap();
+        let reloaded = repo.get_workspace_state().unwrap();
+        assert_eq!(reloaded, next);
+    }
+
+    #[test]
+    fn save_settings_enforces_max_four_custom_themes_and_legacy_defaults() {
+        use ptyloom_protocol::CustomThemeTemplate;
+
+        let repo = StorageRepository::open_in_memory().unwrap();
+        let make_tpl = |idx: usize| CustomThemeTemplate {
+            id: format!("custom-{idx}"),
+            name: format!("Custom {idx}"),
+            is_light: false,
+            bg_base: "#101010".into(),
+            bg_surface: "#181818".into(),
+            bg_elevated: "#202020".into(),
+            border: "#303030".into(),
+            text_primary: "#ffffff".into(),
+            text_muted: "#aaaaaa".into(),
+            accent: "#4488ff".into(),
+            background: "#202020".into(),
+            foreground: "#ffffff".into(),
+            cursor: "#ffffff".into(),
+            selection_background: "#444444".into(),
+            red: "#ff5555".into(),
+            green: "#55ff55".into(),
+            yellow: "#ffff55".into(),
+            blue: "#5555ff".into(),
+            magenta: "#ff55ff".into(),
+            cyan: "#55ffff".into(),
+        };
+
+        let mut settings = repo.get_settings().unwrap();
+        settings.language = "invalid-lang".into();
+        settings.custom_themes = (1..=4).map(make_tpl).collect();
+        repo.save_settings(&settings).unwrap();
+
+        let saved = repo.get_settings().unwrap();
+        assert_eq!(saved.language, "en");
+        assert_eq!(saved.custom_themes.len(), 4);
+
+        settings.custom_themes.push(make_tpl(5));
+        assert!(repo.save_settings(&settings).is_err());
+
+        let legacy_json = r#"{
+            "theme": "dracula",
+            "font_family": "Consolas",
+            "font_size": 15,
+            "ligatures": false,
+            "cursor_style": "bar",
+            "cursor_blink": false,
+            "scrollback": 5000,
+            "confirm_on_close": false,
+            "master_password_enabled": false,
+            "shortcuts": {}
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.theme, "dracula");
+        assert_eq!(parsed.language, "en");
+        assert!(parsed.copy_on_select);
+        assert!(parsed.right_click_paste);
+        assert!(parsed.custom_themes.is_empty());
     }
 }
