@@ -1,63 +1,75 @@
-# 04. Ptyloom 사용자 매뉴얼
+# 04. Ptyloom User Manual (v0.4.0)
 
-> 이 문서는 앱 내부의 **사용자 매뉴얼 모달(`F1` 또는 상단 `매뉴얼` 버튼)** 과 동일한 내용을 제공합니다. 상단 네이티브 메뉴 바의 **도움말 → 사용자 매뉴얼** 에서도 열 수 있습니다.
-
----
-
-## 1. 시작하기 (Ptyloom Desktop)
-
-- **Tauri v2 데스크톱 앱**: 네이티브 창과 메뉴 바(`보기`, `도움말`)를 사용하며, Rust 코어와 Binary IPC 채널로 직접 통신해 최고 성능을 제공합니다. 자격 증명 마스터 키는 OS 키체인에 안전하게 보관됩니다.
+> This document mirrors the built-in **User Manual modal (`F1` or top-bar `Manual` button)**. You can also switch between **English (default)** and **Korean (`한국어`)** inside **Terminal Settings (`Ctrl+,`) -> General -> Language**.
 
 ---
 
-## 2. 멀티 프로토콜 & 간편 SSH 연결
+## 1. Getting Started & Session Persistence
 
-- **간편 SSH 연결 (`Ctrl+Shift+E` 또는 상단 `새 연결` 버튼)**: `test@192.128.0.1` 또는 `test@192.128.0.1:2222`를 입력한 뒤 비밀번호 입력 창(`Password for user@host`)에 비밀번호를 입력하면 북마크 저장 없이 즉시 연결됩니다(`Remember` 체크 시 현재 세션 동안 기억).
-- **연결 후 북마크 저장 (`Ctrl+Shift+D`)**: 터미널 헤더의 북마크 저장 버튼 또는 `Ctrl+Shift+D`를 누르면 감지된 호스트명(hostname), IP, 포트, 사용자명이 자동 채워져 비밀번호만 다시 입력해 북마크로 저장할 수 있습니다.
-- **세션 북마크 추가/편집 & 연결 검증**: 새로운 북마크 생성은 **세션 북마크** 패널의 **새 북마크 / 연결(`+`)** 버튼 또는 폴더/빈 공간 우클릭 메뉴에서만 수행할 수 있으며, 저장된 세션을 **우클릭**하면 **세션 편집 / 세션 삭제** 메뉴를 바로 열 수 있습니다. 중복된 세션 이름은 저장되지 않으며, 저장 시 실제 접속을 먼저 테스트해 연결되지 않을 경우 `저장만 하기`에서 **"연결되지 않습니다. 그래도 저장하시겠습니까?"** 확인 후 저장할 수 있습니다.
-- **세션별 문자 인코딩**: 생성 창 또는 열려 있는 터미널 패인 헤더 우측의 인코딩 선택기(`UTF-8`, `EUC-KR`, `Shift_JIS`, `GBK` 등)를 통해 한글·다국어 인코딩을 실시간 전환할 수 있습니다.
-
----
-
-## 3. 드래그 화면 분할(최대 2×2) & 하단 Broadcast
-
-- **드래그 자동 분할**: 상단 탭, 터미널 패인 헤더, 또는 북마크 항목을 드래그하여 다른 터미널 창의 좌/우/상/하 가장자리에 놓으면 자동으로 수평/수직 분할됩니다(한 탭 최대 **2×2 = 4개**). 중앙에 놓으면 위치 교환, 패인 헤더를 상단 탭 바에 놓으면 새 탭으로 분리됩니다.
-- **하단 Broadcast 입력 창 (`Ctrl+Shift+M`)**:
-  1. **전체 세션 Broadcast**: 열려 있는 모든 탭의 세션에 동시 전송
-  2. **현재 화면 세션만 Broadcast**: 현재 활성 탭에 보이는 분할 패인에만 전송
-  3. **선택된 세션만 실행**: 현재 포커스된(선택된) 단일 세션에만 전송
+- **Tauri v2 Desktop App**: Runs on a native window and OS menu bar (`View`, `Help` / `보기`, `도움말`) over Binary IPC channels with your encryption master key stored in the OS keyring.
+- **Automatic Session & Layout Restoration**:
+  - Open tabs, split-pane ratios, and panel positions (Bookmarks, Broadcast, and SFTP Explorer placed on left/right/bottom) are persisted in SQLite across restarts.
+  - Bookmark-backed sessions automatically reconnect on launch. Ad-hoc Quick SSH password sessions do not store plaintext passwords on disk and display a **Reconnect** prompt when restored.
 
 ---
 
-## 4. VS Code 스타일 패널 레이아웃 & 중첩 폴더 북마크
+## 2. Multi-Protocol, Quick SSH & Encoding Lock
 
-- **레이아웃 토글 & 아이콘 바**:
-  - 상단 우측 레이아웃 아이콘으로 좌측(`Ctrl+B`) / 하단(`Ctrl+J`) / 우측(`Ctrl+Alt+B`) 패널을 켜고 끌 수 있습니다.
-  - 좌/우/하단 Activity Bar에는 아이콘만 표시되며 마우스를 올리면 기능명과 단축키가 나타납니다.
-  - 아이콘(예: 세션 북마크)을 드래그해 오른쪽 또는 하단 바에 놓으면 해당 위치로 이동합니다.
-- **다단계 폴더 트리 & 드래그 위치 이동**: 폴더/세션 북마크를 드래그하여 다른 폴더로 이동(폴더 이동 시 내부 하위 폴더·세션 전체 이동)하거나 같은 폴더 내 우선순위를 변경할 수 있습니다. 폴더 우클릭으로 **하위 폴더 추가** / **이 폴더에 세션 추가**를, 빈 공간 우클릭으로 루트 추가를 수행할 수 있으며 세로 가이드 선으로 들여쓰기가 구분됩니다.
-- **삭제 확인 & Import / Export**: 북마크·폴더(및 원격 SFTP 항목) 삭제 시 확인 창이 표시되며, 사이드바 상단의 내보내기(`↓`)/가져오기(`↑`) 버튼으로 JSON 백업(비밀번호 포함 옵션, 병합/덮어쓰기 지원)이 가능합니다.
+- **Quick SSH Connect (`Ctrl+Shift+E` or `New Connection`)**: Enter `user@host` or `user@host:port`, then supply your password on the next screen to connect immediately without saving a bookmark (password remembering has been removed for security).
+- **Save to Bookmarks (`Ctrl+Shift+D`) & Folder Picker**: Save active sessions or create new bookmarks using the **file-explorer-style Folder Picker** with live folder search and collapsible nested trees.
+- **Locked Per-Bookmark Encoding**: Changing character encoding (`UTF-8`, `EUC-KR`, `Shift_JIS`, `GBK`, etc.) in the header of a bookmark-backed terminal automatically updates and locks that encoding onto the bookmark.
+- **Export Terminal Log**: Click the **Export Log** button in any terminal header to download its scrollback buffer as a `.log` file.
 
 ---
 
-## 5. SFTP 파일 탐색기
+## 3. Drag-to-Split (Up to 2×2), Mouse Interaction & Broadcast
 
-- 현재 포커스된 패인이 **SSH 세션**일 때 하단 Activity Bar의 **SFTP 탐색기** 아이콘(`Ctrl+Shift+S`)을 열면 기존 SSH 연결 위에서 원격 파일을 탐색·업로드(드래그 앤 드롭)·다운로드할 수 있습니다.
+- **Drag-to-Split**: Drag tabs, pane headers, or bookmarks onto another terminal pane's edge to split horizontally/vertically (up to **2×2 = 4 panes**), or drop on the center to swap positions. Drop a pane header on the top tab strip to detach it into a new tab.
+- **Mouse Interaction**: Enable or disable **Auto-copy text on drag selection** and **Paste on right-click** in **Terminal Settings -> General**.
+- **Bottom Broadcast Input (`Ctrl+Shift+M`)**:
+  1. **Broadcast All Sessions**: Sends input to all connected panes across every tab.
+  2. **Broadcast Visible Panes Only**: Sends input to connected panes in the currently active tab.
+  3. **Focused Session Only**: Sends input strictly to the focused pane.
 
 ---
 
-## 6. 설정 & 단축키
+## 4. Activity Bar, SFTP Explorer & Security
 
-- **설정 (`Ctrl+,`)**: 8종 컬러 스킴(Dark 4종 / Light 4종), Nerd Fonts/합자, 커서 스타일, **세션 종료 시 동작**(종료 전 한 번 물어보기[기본값] vs 바로 닫기), **마스터 패스워드 사용**(기본값 비활성화, 활성화 시 앱 실행마다 잠금 화면 표시), **저장된 세션 초기화**(`초기화` 입력 확인 후 북마크·자격 증명 삭제)를 설정할 수 있습니다.
+- **Dockable Panels**: Drag Activity Bar icons between the left, right, and bottom rails; their positions and sizes persist across restarts.
+- **SFTP File Explorer (`Ctrl+Shift+S`)**: Browse remote directories, drag & drop files to upload, download files, create folders, and delete entries over your active SSH session.
+- **Envelope Encryption & Master Password**: A single 256-bit master key is stored in the OS keyring while bookmark credentials are encrypted with `AES-256-GCM` in SQLite. Startup Master Password lock can be enabled in **Terminal Settings -> Security**.
 
-| 단축키 | 기능 |
+---
+
+## 5. Terminal Settings (`Ctrl+,`) & Custom Color Templates
+
+- **General Tab**:
+  - **Language**: `English` (default) or `한국어`.
+  - **Font**: Searchable list of OS-installed system fonts with live sample preview.
+  - **Font Size**: Direct numeric input (`8`–`48` px) paired with a preset size dropdown.
+  - **Mouse Interaction**, **Ligatures**, **Cursor Style/Blink**, **Scrollback**, and **Session Close Behavior**.
+- **Colors Tab**:
+  - **Built-in Color Templates (4)**: `GitHub Light`, `Pure White`, `Tokyo Night` (default), `Dracula`.
+  - **Custom Color Templates (Up to 4)**: Create, edit, and delete custom templates with full UI and ANSI color pickers.
+  - Clicking a template updates the **Live Preview**; changes take effect globally only when you click **Save & Apply**.
+- **Security Tab & Reset Defaults**:
+  - Manage **Master Password** or **Reset Saved Sessions**.
+  - Click **Reset Defaults** in the settings footer to restore default terminal settings.
+
+---
+
+## 6. Exit Protection & Keyboard Shortcuts
+
+- **Active Session Exit Confirmation**: Closing the application window while sessions are active displays a confirmation dialog (**Close All & Exit**) to prevent accidental disconnection.
+
+| Shortcut | Action |
 |---|---|
-| `F1` | 사용자 매뉴얼 열기 |
-| `Ctrl + Tab` / `Ctrl + Shift + Tab` | 다음 / 이전 세션 탭 순환 이동 |
-| `Ctrl + B` / `Ctrl + J` / `Ctrl + Alt + B` | 좌측 / 하단 / 우측 패널 토글 |
-| `Ctrl + Shift + B` / `M` / `S` | 북마크 / Broadcast / SFTP 뷰 토글 |
-| `Ctrl + Shift + T` | 새 로컬 터미널 탭 |
-| `Ctrl + Shift + E` | 간편 SSH 연결 (`user@host`) |
-| `Ctrl + Shift + D` | 현재 세션을 북마크에 저장 |
-| `Ctrl + Shift + F` | 터미널 내 문자열 검색 |
-| `Ctrl + ,` | 환경 설정 열기 |
+| `F1` | Open User Manual |
+| `Ctrl + Tab` / `Ctrl + Shift + Tab` | Next / Previous session tab |
+| `Ctrl + B` / `Ctrl + J` / `Ctrl + Alt + B` | Toggle Left / Bottom / Right panel |
+| `Ctrl + Shift + B` / `M` / `S` | Toggle Bookmarks / Broadcast / SFTP |
+| `Ctrl + Shift + T` | New Local Terminal tab |
+| `Ctrl + Shift + E` | Quick SSH Connect |
+| `Ctrl + Shift + D` | Save current session to bookmarks |
+| `Ctrl + Shift + F` | Search terminal output |
+| `Ctrl + ,` | Open Terminal Settings |
