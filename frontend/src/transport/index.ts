@@ -13,6 +13,7 @@ import type {
   SftpEntry,
   TerminalSize,
   TreeReorderRequest,
+  WorkspaceState,
 } from '../types';
 
 export interface AppTransport {
@@ -40,6 +41,7 @@ export interface AppTransport {
   deleteFolder(id: string): Promise<void>;
   upsertBookmark(bookmark: Bookmark, secret?: string): Promise<void>;
   deleteBookmark(id: string): Promise<void>;
+  updateBookmarkEncoding(bookmarkId: string, encoding: string): Promise<void>;
   reorderBookmarkTree(req: TreeReorderRequest): Promise<void>;
   exportBookmarks(includeSecrets: boolean): Promise<BookmarkExportBundle>;
   importBookmarks(
@@ -49,13 +51,17 @@ export interface AppTransport {
   buildConfigFromBookmark(bookmarkId: string, size: TerminalSize): Promise<SessionConfig>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<void>;
+  getWorkspaceState(): Promise<WorkspaceState>;
+  saveWorkspaceState(workspace: WorkspaceState): Promise<void>;
   getMasterPasswordStatus(): Promise<MasterPasswordStatus>;
   verifyMasterPassword(password: string): Promise<boolean>;
   setMasterPassword(newPassword: string, currentPassword?: string | null): Promise<void>;
   disableMasterPassword(currentPassword: string): Promise<void>;
 
-  // Serial & SFTP
+  // Serial, Fonts, Exit & SFTP
   listSerialPorts(): Promise<string[]>;
+  listSystemFonts(): Promise<string[]>;
+  confirmAppExit(): Promise<void>;
   sftpListDir(sessionId: SessionId, path: string): Promise<SftpEntry[]>;
   sftpDownload(sessionId: SessionId, path: string): Promise<Uint8Array>;
   sftpUpload(sessionId: SessionId, path: string, data: Uint8Array): Promise<void>;

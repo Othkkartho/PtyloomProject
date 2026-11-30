@@ -1,10 +1,12 @@
 pub mod backend;
 pub mod backends;
 pub mod encoding;
+pub mod fonts;
 pub mod manager;
 pub mod stream;
 
 pub use backend::{SessionBackend, SessionError};
 pub use backends::sftp::SftpClient;
+pub use fonts::list_system_fonts;
 pub use manager::SessionManager;
 pub use stream::{run_output_pump, FlowController};

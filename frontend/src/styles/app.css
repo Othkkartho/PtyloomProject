@@ -1,14 +1,14 @@
 :root {
-  --bg-base: #11111b;
-  --bg-surface: #181825;
-  --bg-elevated: #1e1e2e;
-  --border-color: #313244;
-  --text-primary: #cdd6f4;
-  --text-muted: #a6adc8;
-  --accent: #89b4fa;
-  --accent-text: #11111b;
-  --broadcast: #fab387;
-  --danger: #f38ba8;
+  --bg-base: #16161e;
+  --bg-surface: #1a1b26;
+  --bg-elevated: #1f2335;
+  --border-color: #292e42;
+  --text-primary: #c0caf5;
+  --text-muted: #7aa2f7;
+  --accent: #7aa2f7;
+  --accent-text: #15161e;
+  --broadcast: #ff9e64;
+  --danger: #f7768e;
 }
 
 * {
@@ -1203,4 +1203,319 @@ textarea:focus {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+/* Settings Tabs */
+.settings-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 16px 0;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-base);
+}
+
+.settings-tab-btn {
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.settings-tab-btn:hover {
+  color: var(--text-primary);
+}
+
+.settings-tab-btn.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.font-size-combo {
+  display: flex;
+  gap: 6px;
+}
+
+.font-size-combo input {
+  width: 84px;
+}
+
+.font-size-combo select {
+  flex: 1;
+}
+
+.font-picker-box {
+  display: flex;
+  gap: 8px;
+}
+
+.font-picker-box input {
+  width: 42%;
+}
+
+.font-picker-box select {
+  flex: 1;
+}
+
+.font-sample-preview {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-section-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+}
+
+.settings-section-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.settings-section-subtitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.toggle-row-title {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.toggle-row-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-base);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  min-width: 60px;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.switch-btn .switch-knob {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--text-muted);
+  transition: transform 0.15s, background 0.15s;
+}
+
+.switch-btn.on {
+  border-color: var(--accent);
+  background: rgba(122, 162, 247, 0.16);
+  color: var(--accent);
+}
+
+.switch-btn.on .switch-knob {
+  background: var(--accent);
+}
+
+/* Custom Theme Cards & Preview */
+.custom-theme-card {
+  cursor: pointer;
+}
+
+.custom-theme-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.custom-theme-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.terminal-preview-box {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 13px;
+}
+
+.terminal-preview-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 11px;
+}
+
+.terminal-preview-body {
+  padding: 10px 12px;
+  line-height: 1.55;
+}
+
+.color-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.color-picker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.color-picker-inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.color-picker-inputs input[type='color'] {
+  width: 34px;
+  height: 30px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.color-picker-inputs input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  font-family: monospace;
+  font-size: 12px;
+  padding: 5px 8px;
+}
+
+/* File-Explorer Folder Picker */
+.folder-picker {
+  position: relative;
+}
+
+.folder-picker-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.folder-picker-trigger:focus {
+  border-color: var(--accent);
+}
+
+.folder-picker-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 140;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.folder-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-surface);
+}
+
+.folder-picker-search input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+
+.folder-picker-list {
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.folder-picker-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.folder-picker-row:hover {
+  background: var(--bg-surface);
+}
+
+.folder-picker-row.selected {
+  background: rgba(122, 162, 247, 0.16);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.folder-picker-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.folder-picker-empty {
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
 }

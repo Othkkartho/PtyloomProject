@@ -1,14 +1,15 @@
 import React from 'react';
+import { useI18n, type MessageKey } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import type { DockViewId } from '../types';
 import { BroadcastDrawer } from './BroadcastDrawer';
 import { SftpDrawer } from './SftpDrawer';
 import { Sidebar } from './Sidebar';
 
-const VIEW_TITLE: Record<DockViewId, string> = {
-  bookmarks: '세션 북마크',
-  broadcast: 'Broadcast 입력',
-  sftp: 'SFTP 탐색기',
+const VIEW_TITLE_KEY: Record<DockViewId, MessageKey> = {
+  bookmarks: 'viewBookmarks',
+  broadcast: 'viewBroadcast',
+  sftp: 'viewSftp',
 };
 
 function renderDockView(viewId: DockViewId): React.ReactNode {
@@ -23,6 +24,7 @@ function renderDockView(viewId: DockViewId): React.ReactNode {
 }
 
 export const SidePanel: React.FC<{ zone: 'left' | 'right' }> = ({ zone }) => {
+  const { t } = useI18n();
   const {
     leftOpen,
     leftActiveView,
@@ -65,7 +67,7 @@ export const SidePanel: React.FC<{ zone: 'left' | 'right' }> = ({ zone }) => {
     <aside className={`dock-side-panel ${zone}`} style={{ width }}>
       {activeView !== 'bookmarks' && (
         <div className="dock-panel-header">
-          <span>{VIEW_TITLE[activeView]}</span>
+          <span>{t(VIEW_TITLE_KEY[activeView])}</span>
         </div>
       )}
       <div className="dock-panel-body">{renderDockView(activeView)}</div>
@@ -76,7 +78,7 @@ export const SidePanel: React.FC<{ zone: 'left' | 'right' }> = ({ zone }) => {
     <div
       className="panel-resizer-v"
       onMouseDown={handleResizeMouseDown}
-      title="드래그하여 패널 너비 조절"
+      title={t('resizeSidePanelTooltip')}
     />
   );
 
@@ -94,6 +96,7 @@ export const SidePanel: React.FC<{ zone: 'left' | 'right' }> = ({ zone }) => {
 };
 
 export const BottomPanel: React.FC = () => {
+  const { t } = useI18n();
   const {
     bottomOpen,
     bottomActiveView,
@@ -127,10 +130,12 @@ export const BottomPanel: React.FC = () => {
       <div
         className="panel-resizer-h"
         onMouseDown={handleResizeMouseDown}
-        title="드래그하여 하단 창 높이 조절"
+        title={t('resizeBottomPanelTooltip')}
       />
       <div className="bottom-dock-header">
-        <span className="bottom-dock-title">{VIEW_TITLE[bottomActiveView]}</span>
+        <span className="bottom-dock-title">
+          {t(VIEW_TITLE_KEY[bottomActiveView])}
+        </span>
       </div>
       <div className="bottom-dock-body">{renderDockView(bottomActiveView)}</div>
     </section>

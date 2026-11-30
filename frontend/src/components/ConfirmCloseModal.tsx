@@ -1,8 +1,10 @@
 import React, { useEffect } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 
 export const ConfirmCloseModal: React.FC = () => {
+  const { t } = useI18n();
   const { pendingClose, confirmPendingClose, cancelPendingClose } =
     useAppStore();
 
@@ -23,13 +25,17 @@ export const ConfirmCloseModal: React.FC = () => {
 
   if (!pendingClose) return null;
 
+  const isAppExit = pendingClose.kind === 'app';
+
   return (
-    <div className="modal-backdrop">
-      <div className="modal-card" style={{ width: 'min(420px, 100%)' }}>
+    <div className="modal-backdrop" style={{ zIndex: 150 }}>
+      <div className="modal-card" style={{ width: 'min(440px, 100%)' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <AlertTriangle size={16} style={{ color: 'var(--danger)' }} />
-            <span>세션 종료 확인</span>
+            <span>
+              {isAppExit ? t('confirmCloseAppTitle') : t('confirmCloseTitle')}
+            </span>
           </div>
           <button className="icon-btn" onClick={cancelPendingClose}>
             <X size={16} />
@@ -37,19 +43,27 @@ export const ConfirmCloseModal: React.FC = () => {
         </div>
 
         <div className="modal-body">
-          <p style={{ margin: 0, lineHeight: 1.5 }}>
-            {pendingClose.kind === 'tab'
-              ? `"${pendingClose.title}" 탭(${pendingClose.paneCount}개 패인)의 연결을 종료하시겠습니까?`
-              : `"${pendingClose.title}" 세션을 종료하시겠습니까?`}
+          <p style={{ margin: 0, lineHeight: 1.55 }}>
+            {pendingClose.kind === 'app'
+              ? t('confirmCloseAppMsg', {
+                  sessions: pendingClose.sessionCount,
+                  tabs: pendingClose.tabCount,
+                })
+              : pendingClose.kind === 'tab'
+                ? t('confirmCloseTabMsg', {
+                    title: pendingClose.title,
+                    count: pendingClose.paneCount,
+                  })
+                : t('confirmClosePaneMsg', { title: pendingClose.title })}
           </p>
         </div>
 
         <div className="modal-footer">
           <button className="btn-secondary" onClick={cancelPendingClose}>
-            취소
+            {t('cancel')}
           </button>
           <button className="btn-danger" onClick={confirmPendingClose}>
-            종료
+            {isAppExit ? t('confirmCloseAppBtn') : t('close')}
           </button>
         </div>
       </div>

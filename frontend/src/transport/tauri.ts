@@ -15,6 +15,7 @@ import type {
   SftpEntry,
   TerminalSize,
   TreeReorderRequest,
+  WorkspaceState,
 } from '../types';
 import type { AppTransport } from './index';
 
@@ -102,6 +103,10 @@ export class TauriTransport implements AppTransport {
     await invoke('delete_bookmark', { id });
   }
 
+  async updateBookmarkEncoding(bookmarkId: string, encoding: string): Promise<void> {
+    await invoke('update_bookmark_encoding', { bookmarkId, encoding });
+  }
+
   async reorderBookmarkTree(req: TreeReorderRequest): Promise<void> {
     await invoke('reorder_bookmark_tree', { req });
   }
@@ -137,6 +142,14 @@ export class TauriTransport implements AppTransport {
     await invoke('save_settings', { settings });
   }
 
+  async getWorkspaceState(): Promise<WorkspaceState> {
+    return invoke<WorkspaceState>('get_workspace_state');
+  }
+
+  async saveWorkspaceState(workspace: WorkspaceState): Promise<void> {
+    await invoke('save_workspace_state', { workspace });
+  }
+
   async getMasterPasswordStatus(): Promise<MasterPasswordStatus> {
     return invoke<MasterPasswordStatus>('get_master_password_status');
   }
@@ -161,6 +174,14 @@ export class TauriTransport implements AppTransport {
 
   async listSerialPorts(): Promise<string[]> {
     return invoke<string[]>('list_serial_ports');
+  }
+
+  async listSystemFonts(): Promise<string[]> {
+    return invoke<string[]>('list_system_fonts');
+  }
+
+  async confirmAppExit(): Promise<void> {
+    await invoke('confirm_app_exit');
   }
 
   async sftpListDir(sessionId: SessionId, path: string): Promise<SftpEntry[]> {
@@ -210,6 +231,7 @@ export class TauriTransport implements AppTransport {
       'toggle-view-bookmarks',
       'toggle-view-broadcast',
       'toggle-view-sftp',
+      'app-close-requested',
     ];
     const unlisteners = await Promise.all(
       events.map((ev) => listen(ev, () => handler(ev)))

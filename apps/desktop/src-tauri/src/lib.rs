@@ -4,10 +4,140 @@ use commands::AppState;
 use ptyloom_core::SessionManager;
 use ptyloom_storage::StorageRepository;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager};
+
+pub fn build_app_menu<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    lang: &str,
+) -> tauri::Result<Menu<R>> {
+    let is_ko = lang == "ko";
+
+    let view_left = MenuItemBuilder::with_id(
+        "toggle_left_sidebar",
+        if is_ko {
+            "좌측 사이드바 토글"
+        } else {
+            "Toggle Left Sidebar"
+        },
+    )
+    .accelerator("CmdOrCtrl+B")
+    .build(app)?;
+    let view_right = MenuItemBuilder::with_id(
+        "toggle_right_sidebar",
+        if is_ko {
+            "우측 사이드바 토글"
+        } else {
+            "Toggle Right Sidebar"
+        },
+    )
+    .accelerator("CmdOrCtrl+Alt+B")
+    .build(app)?;
+    let view_bottom = MenuItemBuilder::with_id(
+        "toggle_bottom_panel",
+        if is_ko {
+            "하단 패널 토글"
+        } else {
+            "Toggle Bottom Panel"
+        },
+    )
+    .accelerator("CmdOrCtrl+J")
+    .build(app)?;
+    let view_bookmarks = MenuItemBuilder::with_id(
+        "toggle_view_bookmarks",
+        if is_ko {
+            "세션 북마크"
+        } else {
+            "Session Bookmarks"
+        },
+    )
+    .accelerator("CmdOrCtrl+Shift+B")
+    .build(app)?;
+    let view_broadcast = MenuItemBuilder::with_id(
+        "toggle_view_broadcast",
+        if is_ko {
+            "Broadcast 입력"
+        } else {
+            "Broadcast Input"
+        },
+    )
+    .accelerator("CmdOrCtrl+Shift+M")
+    .build(app)?;
+    let view_sftp = MenuItemBuilder::with_id(
+        "toggle_view_sftp",
+        if is_ko {
+            "SFTP 탐색기"
+        } else {
+            "SFTP Explorer"
+        },
+    )
+    .accelerator("CmdOrCtrl+Shift+S")
+    .build(app)?;
+    let save_bookmark_item = MenuItemBuilder::with_id(
+        "save_bookmark",
+        if is_ko {
+            "현재 세션을 북마크에 저장"
+        } else {
+            "Save Current Session to Bookmarks"
+        },
+    )
+    .accelerator("CmdOrCtrl+Shift+D")
+    .build(app)?;
+    let quick_ssh_item = MenuItemBuilder::with_id(
+        "open_quick_ssh",
+        if is_ko {
+            "간편 SSH 연결"
+        } else {
+            "Quick SSH Connect"
+        },
+    )
+    .accelerator("CmdOrCtrl+Shift+E")
+    .build(app)?;
+    let view_menu = SubmenuBuilder::new(app, if is_ko { "보기" } else { "View" })
+        .item(&view_left)
+        .item(&view_right)
+        .item(&view_bottom)
+        .separator()
+        .item(&view_bookmarks)
+        .item(&view_broadcast)
+        .item(&view_sftp)
+        .separator()
+        .item(&quick_ssh_item)
+        .item(&save_bookmark_item)
+        .build()?;
+
+    let manual_item = MenuItemBuilder::with_id(
+        "open_manual",
+        if is_ko {
+            "사용자 매뉴얼 (F1)"
+        } else {
+            "User Manual (F1)"
+        },
+    )
+    .accelerator("F1")
+    .build(app)?;
+    let settings_item = MenuItemBuilder::with_id(
+        "open_settings",
+        if is_ko {
+            "터미널 설정"
+        } else {
+            "Terminal Settings"
+        },
+    )
+    .accelerator("CmdOrCtrl+,")
+    .build(app)?;
+    let help_menu = SubmenuBuilder::new(app, if is_ko { "도움말" } else { "Help" })
+        .item(&manual_item)
+        .item(&settings_item)
+        .build()?;
+
+    MenuBuilder::new(app)
+        .item(&view_menu)
+        .item(&help_menu)
+        .build()
+}
 
 pub fn run() {
     tracing_subscriber::fmt()
@@ -31,70 +161,36 @@ pub fn run() {
             let mp_status = storage
                 .get_master_password_status()
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+            let initial_lang = storage
+                .get_settings()
+                .map(|s| s.language)
+                .unwrap_or_else(|_| "en".into());
             let initially_unlocked = !(mp_status.enabled && mp_status.configured);
             let sessions = SessionManager::new();
             app.manage(AppState {
                 sessions,
                 storage,
                 unlocked: AtomicBool::new(initially_unlocked),
+                allow_close: AtomicBool::new(false),
+                frontend_ready: AtomicBool::new(false),
+                cached_fonts: tokio::sync::OnceCell::new(),
             });
 
-            let view_left = MenuItemBuilder::with_id("toggle_left_sidebar", "좌측 사이드바 토글")
-                .accelerator("CmdOrCtrl+B")
-                .build(app)?;
-            let view_right = MenuItemBuilder::with_id("toggle_right_sidebar", "우측 사이드바 토글")
-                .accelerator("CmdOrCtrl+Alt+B")
-                .build(app)?;
-            let view_bottom = MenuItemBuilder::with_id("toggle_bottom_panel", "하단 패널 토글")
-                .accelerator("CmdOrCtrl+J")
-                .build(app)?;
-            let view_bookmarks = MenuItemBuilder::with_id("toggle_view_bookmarks", "세션 북마크")
-                .accelerator("CmdOrCtrl+Shift+B")
-                .build(app)?;
-            let view_broadcast = MenuItemBuilder::with_id("toggle_view_broadcast", "Broadcast 입력")
-                .accelerator("CmdOrCtrl+Shift+M")
-                .build(app)?;
-            let view_sftp = MenuItemBuilder::with_id("toggle_view_sftp", "SFTP 탐색기")
-                .accelerator("CmdOrCtrl+Shift+S")
-                .build(app)?;
-            let save_bookmark_item =
-                MenuItemBuilder::with_id("save_bookmark", "현재 세션을 북마크에 저장")
-                    .accelerator("CmdOrCtrl+Shift+D")
-                    .build(app)?;
-            let quick_ssh_item =
-                MenuItemBuilder::with_id("open_quick_ssh", "간편 SSH 연결")
-                    .accelerator("CmdOrCtrl+Shift+E")
-                    .build(app)?;
-            let view_menu = SubmenuBuilder::new(app, "보기")
-                .item(&view_left)
-                .item(&view_right)
-                .item(&view_bottom)
-                .separator()
-                .item(&view_bookmarks)
-                .item(&view_broadcast)
-                .item(&view_sftp)
-                .separator()
-                .item(&quick_ssh_item)
-                .item(&save_bookmark_item)
-                .build()?;
-
-            let manual_item = MenuItemBuilder::with_id("open_manual", "사용자 매뉴얼 (F1)")
-                .accelerator("F1")
-                .build(app)?;
-            let settings_item = MenuItemBuilder::with_id("open_settings", "환경 설정")
-                .accelerator("CmdOrCtrl+,")
-                .build(app)?;
-            let help_menu = SubmenuBuilder::new(app, "도움말")
-                .item(&manual_item)
-                .item(&settings_item)
-                .build()?;
-            let menu = MenuBuilder::new(app)
-                .item(&view_menu)
-                .item(&help_menu)
-                .build()?;
+            let menu = build_app_menu(app.handle(), &initial_lang)?;
             app.set_menu(menu)?;
 
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                if state.frontend_ready.load(Ordering::Acquire)
+                    && !state.allow_close.load(Ordering::Acquire)
+                {
+                    api.prevent_close();
+                    let _ = window.emit("app-close-requested", ());
+                }
+            }
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open_manual" => {
@@ -144,17 +240,22 @@ pub fn run() {
             commands::delete_folder,
             commands::upsert_bookmark,
             commands::delete_bookmark,
+            commands::update_bookmark_encoding,
             commands::reorder_bookmark_tree,
             commands::export_bookmarks,
             commands::import_bookmarks,
             commands::build_config_from_bookmark,
             commands::get_settings,
             commands::save_settings,
+            commands::get_workspace_state,
+            commands::save_workspace_state,
             commands::get_master_password_status,
             commands::verify_master_password,
             commands::set_master_password,
             commands::disable_master_password,
             commands::list_serial_ports,
+            commands::list_system_fonts,
+            commands::confirm_app_exit,
             commands::sftp_list_dir,
             commands::sftp_download,
             commands::sftp_upload,

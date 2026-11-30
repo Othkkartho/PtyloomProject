@@ -1,12 +1,6 @@
 import React, { useState } from 'react';
-import {
-  BookOpen,
-  Plus,
-  Settings,
-  Terminal,
-  X,
-  Zap,
-} from 'lucide-react';
+import { BookOpen, Plus, Settings, Terminal, X, Zap } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 
 const LayoutLeftIcon: React.FC<{ active: boolean }> = ({ active }) => (
@@ -76,6 +70,7 @@ const LayoutRightIcon: React.FC<{ active: boolean }> = ({ active }) => (
 );
 
 export const TopBar: React.FC = () => {
+  const { t } = useI18n();
   const {
     tabs,
     activeTabId,
@@ -130,7 +125,7 @@ export const TopBar: React.FC = () => {
               role="button"
               tabIndex={0}
               draggable
-              title="드래그하여 다른 창에 놓으면 2×2 분할됩니다"
+              title={t('tabDragTooltip')}
               onDragStart={(e) => {
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', tab.id);
@@ -146,7 +141,7 @@ export const TopBar: React.FC = () => {
                   e.stopPropagation();
                   requestCloseTab(tab.id);
                 }}
-                title="탭 닫기"
+                title={t('closeTabTooltip')}
               >
                 <X size={12} />
               </button>
@@ -156,7 +151,7 @@ export const TopBar: React.FC = () => {
           <button
             className="icon-btn"
             onClick={openLocalTab}
-            title="새 로컬 터미널 탭 (Ctrl+Shift+T)"
+            title={t('newLocalTabTooltip')}
           >
             <Plus size={15} />
           </button>
@@ -167,31 +162,31 @@ export const TopBar: React.FC = () => {
         <button
           className="icon-btn"
           onClick={openQuickSshModal}
-          title="간편 SSH 연결 (Ctrl+Shift+E)"
+          title={t('quickSshTooltip')}
         >
           <Zap size={15} />
-          <span>새 연결</span>
+          <span>{t('quickSshBtn')}</span>
         </button>
 
-        <div className="layout-toggle-group" aria-label="패널 레이아웃 토글">
+        <div className="layout-toggle-group" aria-label={t('layoutToggleAria')}>
           <button
             className={`layout-toggle-btn ${leftOpen ? 'is-on' : ''}`}
             onClick={() => toggleZoneOpen('left')}
-            title="좌측 사이드바 토글 (Ctrl+B)"
+            title={t('toggleLeftSidebarTooltip')}
           >
             <LayoutLeftIcon active={leftOpen} />
           </button>
           <button
             className={`layout-toggle-btn ${bottomOpen ? 'is-on' : ''}`}
             onClick={() => toggleZoneOpen('bottom')}
-            title="하단 패널 토글 (Ctrl+J)"
+            title={t('toggleBottomPanelTooltip')}
           >
             <LayoutBottomIcon active={bottomOpen} />
           </button>
           <button
             className={`layout-toggle-btn ${rightOpen ? 'is-on' : ''}`}
             onClick={() => toggleZoneOpen('right')}
-            title="우측 사이드바 토글 (Ctrl+Alt+B)"
+            title={t('toggleRightSidebarTooltip')}
           >
             <LayoutRightIcon active={rightOpen} />
           </button>
@@ -200,7 +195,7 @@ export const TopBar: React.FC = () => {
         <button
           className="icon-btn"
           onClick={() => setSettingsOpen(true)}
-          title="설정 (Ctrl+,)"
+          title={t('settingsTooltip')}
         >
           <Settings size={15} />
         </button>
@@ -208,10 +203,10 @@ export const TopBar: React.FC = () => {
         <button
           className="icon-btn"
           onClick={() => openManual()}
-          title="사용자 매뉴얼 (F1)"
+          title={t('manualTooltip')}
         >
           <BookOpen size={15} />
-          <span>매뉴얼</span>
+          <span>{t('manualBtn')}</span>
         </button>
       </div>
     </header>

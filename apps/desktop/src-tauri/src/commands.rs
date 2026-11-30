@@ -3,18 +3,21 @@ use ptyloom_core::SessionManager;
 use ptyloom_protocol::{
     AppSettings, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult, BookmarkTree,
     BookmarkUpsertRequest, Folder, MasterPasswordStatus, SessionConfig, SessionId, SftpEntry,
-    SshAuth, TerminalSize, TreeReorderRequest,
+    SshAuth, TerminalSize, TreeReorderRequest, WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::State;
+use tauri::{Manager, State};
 
 pub struct AppState {
     pub sessions: Arc<SessionManager>,
     pub storage: Arc<StorageRepository>,
     pub unlocked: AtomicBool,
+    pub allow_close: AtomicBool,
+    pub frontend_ready: AtomicBool,
+    pub cached_fonts: tokio::sync::OnceCell<Vec<String>>,
 }
 
 fn ensure_unlocked(state: &AppState) -> Result<(), String> {
@@ -187,6 +190,19 @@ pub fn delete_bookmark(state: State<'_, AppState>, id: String) -> Result<(), Str
 }
 
 #[tauri::command]
+pub fn update_bookmark_encoding(
+    state: State<'_, AppState>,
+    bookmark_id: String,
+    encoding: String,
+) -> Result<(), String> {
+    ensure_unlocked(&state)?;
+    state
+        .storage
+        .update_bookmark_encoding(&bookmark_id, &encoding)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn reorder_bookmark_tree(
     state: State<'_, AppState>,
     req: TreeReorderRequest,
@@ -234,15 +250,45 @@ pub fn build_config_from_bookmark(
 
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    state.frontend_ready.store(true, Ordering::Release);
     state.storage.get_settings().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
+pub fn save_settings(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<(), String> {
     ensure_unlocked(&state)?;
     state
         .storage
         .save_settings(&settings)
+        .map_err(|e| e.to_string())?;
+    if let Ok(menu) = crate::build_app_menu(&app, &settings.language) {
+        let _ = app.set_menu(menu);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_workspace_state(state: State<'_, AppState>) -> Result<WorkspaceState, String> {
+    ensure_unlocked(&state)?;
+    state
+        .storage
+        .get_workspace_state()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_workspace_state(
+    state: State<'_, AppState>,
+    workspace: WorkspaceState,
+) -> Result<(), String> {
+    ensure_unlocked(&state)?;
+    state
+        .storage
+        .save_workspace_state(&workspace)
         .map_err(|e| e.to_string())
 }
 
@@ -250,6 +296,7 @@ pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Resul
 pub fn get_master_password_status(
     state: State<'_, AppState>,
 ) -> Result<MasterPasswordStatus, String> {
+    state.frontend_ready.store(true, Ordering::Release);
     let mut status = state
         .storage
         .get_master_password_status()
@@ -298,6 +345,29 @@ pub fn disable_master_password(
 #[tauri::command]
 pub fn list_serial_ports(state: State<'_, AppState>) -> Vec<String> {
     state.sessions.list_serial_ports()
+}
+
+#[tauri::command]
+pub async fn list_system_fonts(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let fonts = state
+        .cached_fonts
+        .get_or_try_init(|| async {
+            tokio::task::spawn_blocking(ptyloom_core::list_system_fonts)
+                .await
+                .map_err(|e| e.to_string())
+        })
+        .await?;
+    Ok(fonts.clone())
+}
+
+#[tauri::command]
+pub fn confirm_app_exit(app: tauri::AppHandle, state: State<'_, AppState>) {
+    state.allow_close.store(true, Ordering::Release);
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.destroy();
+    } else {
+        app.exit(0);
+    }
 }
 
 #[tauri::command]

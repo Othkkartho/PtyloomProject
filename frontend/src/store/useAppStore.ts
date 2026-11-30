@@ -18,6 +18,7 @@ import type {
   DropZone,
   Folder,
   ImportMode,
+  LayoutState,
   PaneNode,
   PendingCloseState,
   PendingDeleteState,
@@ -25,12 +26,16 @@ import type {
   QuickSshModalState,
   QuickSshPromptState,
   SaveFromPaneDraft,
+  SavedPaneNode,
+  SavedSplitNode,
+  SavedTabItem,
   SessionConfig,
   SessionId,
   SplitDirection,
   SplitNode,
   TabItem,
   TreeReorderRequest,
+  WorkspaceState,
 } from '../types';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -38,9 +43,8 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const ALL_DOCK_VIEWS: DockViewId[] = ['bookmarks', 'broadcast', 'sftp'];
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  theme: 'catppuccin-mocha',
-  font_family:
-    '"JetBrainsMono Nerd Font", "Cascadia Code", "FiraCode Nerd Font", monospace',
+  theme: 'tokyo-night',
+  font_family: '"Cascadia Code", monospace',
   font_size: 14,
   ligatures: true,
   cursor_style: 'block',
@@ -48,6 +52,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   scrollback: 10000,
   confirm_on_close: true,
   master_password_enabled: false,
+  language: 'en',
+  copy_on_select: true,
+  right_click_paste: true,
+  custom_themes: [],
   shortcuts: {
     manual: 'F1',
     new_tab: 'Ctrl+Shift+T',
@@ -74,15 +82,22 @@ export function createLocalPtyConfig(): SessionConfig {
   };
 }
 
-function makePane(title: string, config: SessionConfig): PaneNode {
+function makePane(
+  title: string,
+  config: SessionConfig,
+  bookmarkId: string | null = null,
+  opts?: { id?: string; status?: PaneNode['status']; needsReconnectPrompt?: boolean }
+): PaneNode {
   return {
     type: 'pane',
-    id: `pane-${uid()}`,
+    id: opts?.id ?? `pane-${uid()}`,
     title,
     protocol: config.protocol,
     config,
+    bookmarkId,
+    needsReconnectPrompt: opts?.needsReconnectPrompt ?? false,
     sessionId: null,
-    status: 'connecting',
+    status: opts?.status ?? 'connecting',
   };
 }
 
@@ -285,12 +300,12 @@ export function canDropOnPane(
       const reduced = removePaneFromTree(targetTab.root, payload.paneId);
       if (!reduced) return { allowed: false };
       if (!canSplitPaneAt(reduced, targetPaneId, direction, 1)) {
-        return { allowed: false, reason: '최대 2×2 분할 제한' };
+        return { allowed: false, reason: 'max_split' };
       }
       return { allowed: true };
     }
     if (!canSplitPaneAt(targetTab.root, targetPaneId, direction, 1)) {
-      return { allowed: false, reason: '최대 2×2 분할 제한' };
+      return { allowed: false, reason: 'max_split' };
     }
     return { allowed: true };
   }
@@ -313,7 +328,7 @@ export function canDropOnPane(
         sourceTab.root
       )
     ) {
-      return { allowed: false, reason: '최대 2×2 분할 제한' };
+      return { allowed: false, reason: 'max_split' };
     }
     return { allowed: true };
   }
@@ -323,7 +338,7 @@ export function canDropOnPane(
     const direction: SplitDirection =
       zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
     if (!canSplitPaneAt(targetTab.root, targetPaneId, direction, 1)) {
-      return { allowed: false, reason: '최대 2×2 분할 제한' };
+      return { allowed: false, reason: 'max_split' };
     }
     return { allowed: true };
   }
@@ -336,6 +351,244 @@ export function getViewsInZone(
   zone: DockZone
 ): DockViewId[] {
   return ALL_DOCK_VIEWS.filter((v) => viewZone[v] === zone);
+}
+
+function normalizeSettings(
+  loaded: Partial<AppSettings>,
+  mpEnabled: boolean
+): AppSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...loaded,
+    language: loaded.language === 'ko' ? 'ko' : 'en',
+    confirm_on_close: loaded.confirm_on_close ?? true,
+    copy_on_select: loaded.copy_on_select ?? true,
+    right_click_paste: loaded.right_click_paste ?? true,
+    custom_themes: Array.isArray(loaded.custom_themes)
+      ? loaded.custom_themes.slice(0, 4)
+      : [],
+    master_password_enabled: mpEnabled,
+  };
+}
+
+function serializePane(pane: PaneNode): SavedPaneNode {
+  const cfg = pane.config;
+  const base: SavedPaneNode = {
+    id: pane.id,
+    title: pane.title,
+    protocol: pane.protocol,
+    bookmark_id: pane.bookmarkId ?? null,
+    encoding: cfg.encoding ?? 'utf-8',
+  };
+  if (cfg.protocol === 'ssh') {
+    base.host = cfg.host;
+    base.port = cfg.port;
+    base.username = cfg.username;
+    base.auth_type = cfg.auth.auth_type;
+    base.key_path = cfg.auth.auth_type === 'private_key' ? cfg.auth.key_path : null;
+  } else if (cfg.protocol === 'telnet') {
+    base.host = cfg.host;
+    base.port = cfg.port;
+  } else if (cfg.protocol === 'serial') {
+    base.serial_port = cfg.port_name;
+    base.baud_rate = cfg.baud_rate;
+  } else {
+    base.shell = cfg.shell ?? null;
+    base.cwd = cfg.cwd ?? null;
+  }
+  return base;
+}
+
+function serializeSplitNode(node: SplitNode): SavedSplitNode {
+  if (node.type === 'pane') {
+    return { type: 'pane', ...serializePane(node) };
+  }
+  return {
+    type: 'split',
+    id: node.id,
+    direction: node.direction,
+    ratio: node.ratio,
+    first: serializeSplitNode(node.first),
+    second: serializeSplitNode(node.second),
+  };
+}
+
+function normalizeLayoutState(raw?: Partial<LayoutState>): {
+  viewZone: Record<DockViewId, DockZone>;
+  leftOpen: boolean;
+  leftActiveView: DockViewId | null;
+  leftWidth: number;
+  rightOpen: boolean;
+  rightActiveView: DockViewId | null;
+  rightWidth: number;
+  bottomOpen: boolean;
+  bottomActiveView: DockViewId | null;
+  bottomHeight: number;
+  broadcastMode: BroadcastMode;
+} {
+  const validZone = (z: unknown, fallback: DockZone): DockZone =>
+    z === 'left' || z === 'right' || z === 'bottom' ? z : fallback;
+
+  const viewZone: Record<DockViewId, DockZone> = {
+    bookmarks: validZone(raw?.view_zone?.bookmarks, 'left'),
+    broadcast: validZone(raw?.view_zone?.broadcast, 'bottom'),
+    sftp: validZone(raw?.view_zone?.sftp, 'bottom'),
+  };
+
+  const resolveActive = (
+    zone: DockZone,
+    candidate: unknown
+  ): DockViewId | null => {
+    const views = getViewsInZone(viewZone, zone);
+    if (views.length === 0) return null;
+    if (
+      typeof candidate === 'string' &&
+      views.includes(candidate as DockViewId)
+    ) {
+      return candidate as DockViewId;
+    }
+    return views[0];
+  };
+
+  const leftActiveView = resolveActive('left', raw?.left_active_view);
+  const rightActiveView = resolveActive('right', raw?.right_active_view);
+  const bottomActiveView = resolveActive('bottom', raw?.bottom_active_view);
+
+  const broadcastMode: BroadcastMode =
+    raw?.broadcast_mode === 'all' ||
+    raw?.broadcast_mode === 'visible' ||
+    raw?.broadcast_mode === 'selected'
+      ? raw.broadcast_mode
+      : 'visible';
+
+  return {
+    viewZone,
+    leftOpen: Boolean(raw?.left_open ?? true) && leftActiveView !== null,
+    leftActiveView,
+    leftWidth: Math.min(520, Math.max(180, raw?.left_width ?? 260)),
+    rightOpen: Boolean(raw?.right_open ?? false) && rightActiveView !== null,
+    rightActiveView,
+    rightWidth: Math.min(520, Math.max(180, raw?.right_width ?? 260)),
+    bottomOpen: Boolean(raw?.bottom_open ?? false) && bottomActiveView !== null,
+    bottomActiveView,
+    bottomHeight: Math.min(520, Math.max(110, raw?.bottom_height ?? 195)),
+    broadcastMode,
+  };
+}
+
+async function restoreSplitNode(
+  saved: SavedSplitNode,
+  tree: BookmarkTree,
+  transport: AppTransport
+): Promise<SplitNode> {
+  if (saved.type !== 'pane') {
+    const [first, second] = await Promise.all([
+      restoreSplitNode(saved.first, tree, transport),
+      restoreSplitNode(saved.second, tree, transport),
+    ]);
+    return {
+      type: 'split',
+      id: saved.id || `split-${uid()}`,
+      direction: saved.direction === 'vertical' ? 'vertical' : 'horizontal',
+      ratio: Math.min(0.85, Math.max(0.15, saved.ratio ?? 0.5)),
+      first,
+      second,
+    };
+  }
+
+  const paneId = saved.id || `pane-${uid()}`;
+  const encoding = saved.encoding || 'utf-8';
+  const size = { cols: 100, rows: 30 };
+
+  if (saved.bookmark_id) {
+    const bm = tree.bookmarks.find((b) => b.id === saved.bookmark_id);
+    if (bm) {
+      try {
+        const cfg = await transport.buildConfigFromBookmark(bm.id, size);
+        return makePane(bm.name || saved.title, cfg, bm.id, { id: paneId });
+      } catch {
+        // Fall through to metadata restore if bookmark build fails
+      }
+    }
+  }
+
+  if (saved.protocol === 'ssh') {
+    const host = saved.host || '127.0.0.1';
+    const port = saved.port || 22;
+    const username = saved.username || 'root';
+    if (saved.auth_type === 'private_key' && saved.key_path) {
+      return makePane(
+        saved.title,
+        {
+          protocol: 'ssh',
+          host,
+          port,
+          username,
+          auth: { auth_type: 'private_key', key_path: saved.key_path },
+          size,
+          encoding,
+        },
+        null,
+        { id: paneId }
+      );
+    }
+    return makePane(
+      saved.title,
+      {
+        protocol: 'ssh',
+        host,
+        port,
+        username,
+        auth: { auth_type: 'password', password: '' },
+        size,
+        encoding,
+      },
+      null,
+      { id: paneId, status: 'closed', needsReconnectPrompt: true }
+    );
+  }
+
+  if (saved.protocol === 'serial') {
+    return makePane(
+      saved.title,
+      {
+        protocol: 'serial',
+        port_name: saved.serial_port || '',
+        baud_rate: saved.baud_rate || 115200,
+        encoding,
+      },
+      null,
+      { id: paneId }
+    );
+  }
+
+  if (saved.protocol === 'telnet') {
+    return makePane(
+      saved.title,
+      {
+        protocol: 'telnet',
+        host: saved.host || '127.0.0.1',
+        port: saved.port || 23,
+        size,
+        encoding,
+      },
+      null,
+      { id: paneId }
+    );
+  }
+
+  return makePane(
+    saved.title || 'Local Shell',
+    {
+      protocol: 'local_pty',
+      shell: saved.shell ?? undefined,
+      cwd: saved.cwd ?? undefined,
+      size,
+      encoding,
+    },
+    null,
+    { id: paneId }
+  );
 }
 
 interface ConnectedPaneEntry {
@@ -353,6 +606,11 @@ interface AppState {
   settings: AppSettings;
   appLockState: 'checking' | 'locked' | 'unlocked';
   masterPasswordEnabled: boolean;
+  workspaceHydrated: boolean;
+
+  // System fonts cache
+  systemFonts: string[];
+  systemFontsLoading: boolean;
 
   // VS Code-style Dock & ActivityBar layout state
   viewZone: Record<DockViewId, DockZone>;
@@ -378,7 +636,6 @@ interface AppState {
   quickConnectDefaultFolderId: string | null;
   saveFromPaneDraft: SaveFromPaneDraft | null;
   quickSshModal: QuickSshModalState | null;
-  rememberedSshPasswords: Record<string, string>;
   pendingClose: PendingCloseState | null;
   pendingDelete: PendingDeleteState | null;
   bookmarkTransferModal: 'export' | 'import' | null;
@@ -394,7 +651,13 @@ interface AppState {
     currentPassword?: string | null
   ) => Promise<void>;
   disableMasterPassword: (currentPassword: string) => Promise<void>;
-  openSessionTab: (title: string, config: SessionConfig) => void;
+  loadSystemFonts: () => Promise<void>;
+
+  openSessionTab: (
+    title: string,
+    config: SessionConfig,
+    bookmarkId?: string | null
+  ) => void;
   openLocalTab: () => void;
   setActiveTab: (tabId: string) => void;
   cycleTab: (direction: 1 | -1) => void;
@@ -403,6 +666,7 @@ interface AppState {
   closePane: (tabId: string, paneId: string) => void;
   requestCloseTab: (tabId: string) => void;
   requestClosePane: (tabId: string, paneId: string) => void;
+  requestAppExit: () => Promise<void>;
   confirmPendingClose: () => void;
   cancelPendingClose: () => void;
   setSplitRatio: (tabId: string, splitId: string, ratio: number) => void;
@@ -414,7 +678,9 @@ interface AppState {
   ) => void;
   setPaneDetectedHostname: (paneId: string, hostname: string) => void;
   setPaneEncoding: (paneId: string, encoding: string) => Promise<void>;
+  linkPaneToBookmark: (paneId: string, bookmarkId: string) => void;
   resetSavedSessions: () => Promise<void>;
+  resetTerminalSettings: () => Promise<void>;
 
   setDraggingItem: (item: DragPayload | null) => void;
   dropOnPane: (
@@ -451,9 +717,10 @@ interface AppState {
   openSaveBookmarkFromPane: (pane: PaneNode) => void;
   closeQuickConnect: () => void;
   openQuickSshModal: () => void;
+  openReconnectSshPrompt: (paneId: string, target: QuickSshPromptState) => void;
   proceedQuickSshToPassword: (target: QuickSshPromptState) => void;
   closeQuickSshModal: () => void;
-  submitSshPassword: (password: string, remember: boolean) => void;
+  submitSshPassword: (password: string) => void;
   toggleSearchPane: (paneId: string | null) => void;
 
   // Storage & Delete Confirmation / Import-Export
@@ -486,939 +753,1238 @@ interface AppState {
   getActivePane: () => PaneNode | null;
 }
 
-const initialPane = makePane('Local Shell', createLocalPtyConfig());
-const initialTab: TabItem = {
-  id: `tab-${uid()}`,
-  title: 'Local Shell',
-  root: initialPane,
-};
+let workspaceSaveTimer: number | undefined;
 
-export const useAppStore = create<AppState>((set, get) => ({
-  transport: getTransport(),
-  tabs: [initialTab],
-  activeTabId: initialTab.id,
-  activePaneId: initialPane.id,
-  bookmarkTree: { folders: [], bookmarks: [] },
-  settings: DEFAULT_SETTINGS,
-  appLockState: 'checking',
-  masterPasswordEnabled: false,
+function buildWorkspaceSnapshot(state: AppState): WorkspaceState {
+  return {
+    layout: {
+      view_zone: { ...state.viewZone },
+      left_open: state.leftOpen,
+      left_active_view: state.leftActiveView,
+      left_width: Math.round(state.leftWidth),
+      right_open: state.rightOpen,
+      right_active_view: state.rightActiveView,
+      right_width: Math.round(state.rightWidth),
+      bottom_open: state.bottomOpen,
+      bottom_active_view: state.bottomActiveView,
+      bottom_height: Math.round(state.bottomHeight),
+      broadcast_mode: state.broadcastMode,
+    },
+    tabs: state.tabs.map((t): SavedTabItem => ({
+      id: t.id,
+      title: t.title,
+      root: serializeSplitNode(t.root),
+    })),
+    active_tab_id: state.activeTabId,
+    active_pane_id: state.activePaneId,
+  };
+}
 
-  viewZone: {
-    bookmarks: 'left',
-    broadcast: 'bottom',
-    sftp: 'bottom',
-  },
-  leftOpen: true,
-  leftActiveView: 'bookmarks',
-  leftWidth: 260,
-  rightOpen: false,
-  rightActiveView: null,
-  rightWidth: 260,
-  bottomOpen: false,
-  bottomActiveView: 'broadcast',
-  bottomHeight: 195,
+async function hydrateUnlockedWorkspace(
+  transport: AppTransport
+): Promise<{
+  bookmarkTree: BookmarkTree;
+  tabs: TabItem[];
+  activeTabId: string | null;
+  activePaneId: string | null;
+  layout: ReturnType<typeof normalizeLayoutState>;
+}> {
+  const [tree, ws] = await Promise.all([
+    transport.listBookmarkTree(),
+    transport.getWorkspaceState().catch(() => null),
+  ]);
 
-  broadcastMode: 'visible',
+  const layout = normalizeLayoutState(ws?.layout);
+  const restoredTabs: TabItem[] = [];
 
-  settingsOpen: false,
-  manualOpen: false,
-  manualSectionId: 'getting-started',
-  quickConnectOpen: false,
-  editingBookmark: null,
-  quickConnectDefaultFolderId: null,
-  saveFromPaneDraft: null,
-  quickSshModal: null,
-  rememberedSshPasswords: {},
-  pendingClose: null,
-  pendingDelete: null,
-  bookmarkTransferModal: null,
-  searchPaneId: null,
-  draggingItem: null,
-
-  initialize: async () => {
-    const { transport } = get();
-    try {
-      const [mpStatus, loadedSettings] = await Promise.all([
-        transport.getMasterPasswordStatus(),
-        transport.getSettings(),
-      ]);
-      const normalized: AppSettings = {
-        ...DEFAULT_SETTINGS,
-        ...loadedSettings,
-        confirm_on_close: loadedSettings.confirm_on_close ?? true,
-        master_password_enabled: mpStatus.enabled && mpStatus.configured,
-      };
-      applySettingsToAllTerminals(normalized);
-
-      if (mpStatus.enabled && mpStatus.configured && !mpStatus.unlocked) {
-        set({
-          settings: normalized,
-          appLockState: 'locked',
-          masterPasswordEnabled: true,
+  if (ws && Array.isArray(ws.tabs) && ws.tabs.length > 0) {
+    for (const savedTab of ws.tabs) {
+      try {
+        const root = await restoreSplitNode(savedTab.root, tree, transport);
+        restoredTabs.push({
+          id: savedTab.id || `tab-${uid()}`,
+          title: savedTab.title || firstPane(root).title,
+          root,
         });
-        return;
+      } catch (err) {
+        console.warn('Skipped invalid saved tab:', err);
       }
+    }
+  }
 
-      const tree = await transport.listBookmarkTree();
+  if (restoredTabs.length === 0) {
+    const fallbackPane = makePane('Local Shell', createLocalPtyConfig());
+    restoredTabs.push({
+      id: `tab-${uid()}`,
+      title: 'Local Shell',
+      root: fallbackPane,
+    });
+  }
+
+  const activeTab =
+    restoredTabs.find((t) => t.id === ws?.active_tab_id) ?? restoredTabs[0];
+  const activePane =
+    (ws?.active_pane_id && findPane(activeTab.root, ws.active_pane_id)) ||
+    firstPane(activeTab.root);
+
+  return {
+    bookmarkTree: tree,
+    tabs: restoredTabs,
+    activeTabId: activeTab.id,
+    activePaneId: activePane.id,
+    layout,
+  };
+}
+
+export const useAppStore = create<AppState>((set, get) => {
+  const scheduleSaveWorkspaceState = () => {
+    const s = get();
+    if (!s.workspaceHydrated || s.appLockState !== 'unlocked') return;
+    window.clearTimeout(workspaceSaveTimer);
+    workspaceSaveTimer = window.setTimeout(() => {
+      const latest = get();
+      if (!latest.workspaceHydrated || latest.appLockState !== 'unlocked') return;
+      void latest.transport
+        .saveWorkspaceState(buildWorkspaceSnapshot(latest))
+        .catch((err) => console.warn('Workspace state save failed:', err));
+    }, 250);
+  };
+
+  const flushWorkspaceState = async () => {
+    window.clearTimeout(workspaceSaveTimer);
+    const s = get();
+    if (!s.workspaceHydrated || s.appLockState !== 'unlocked') return;
+    try {
+      await s.transport.saveWorkspaceState(buildWorkspaceSnapshot(s));
+    } catch (err) {
+      console.warn('Workspace flush failed:', err);
+    }
+  };
+
+  return {
+    transport: getTransport(),
+    tabs: [],
+    activeTabId: null,
+    activePaneId: null,
+    bookmarkTree: { folders: [], bookmarks: [] },
+    settings: DEFAULT_SETTINGS,
+    appLockState: 'checking',
+    masterPasswordEnabled: false,
+    workspaceHydrated: false,
+
+    systemFonts: [],
+    systemFontsLoading: false,
+
+    viewZone: {
+      bookmarks: 'left',
+      broadcast: 'bottom',
+      sftp: 'bottom',
+    },
+    leftOpen: true,
+    leftActiveView: 'bookmarks',
+    leftWidth: 260,
+    rightOpen: false,
+    rightActiveView: null,
+    rightWidth: 260,
+    bottomOpen: false,
+    bottomActiveView: 'broadcast',
+    bottomHeight: 195,
+
+    broadcastMode: 'visible',
+
+    settingsOpen: false,
+    manualOpen: false,
+    manualSectionId: 'getting-started',
+    quickConnectOpen: false,
+    editingBookmark: null,
+    quickConnectDefaultFolderId: null,
+    saveFromPaneDraft: null,
+    quickSshModal: null,
+    pendingClose: null,
+    pendingDelete: null,
+    bookmarkTransferModal: null,
+    searchPaneId: null,
+    draggingItem: null,
+
+    initialize: async () => {
+      const { transport } = get();
+      try {
+        const [mpStatus, loadedSettings] = await Promise.all([
+          transport.getMasterPasswordStatus(),
+          transport.getSettings(),
+        ]);
+        const normalized = normalizeSettings(
+          loadedSettings,
+          mpStatus.enabled && mpStatus.configured
+        );
+        applySettingsToAllTerminals(normalized);
+
+        if (mpStatus.enabled && mpStatus.configured && !mpStatus.unlocked) {
+          set({
+            settings: normalized,
+            appLockState: 'locked',
+            masterPasswordEnabled: true,
+          });
+          return;
+        }
+
+        const hydrated = await hydrateUnlockedWorkspace(transport);
+        set({
+          bookmarkTree: hydrated.bookmarkTree,
+          tabs: hydrated.tabs,
+          activeTabId: hydrated.activeTabId,
+          activePaneId: hydrated.activePaneId,
+          ...hydrated.layout,
+          settings: normalized,
+          appLockState: 'unlocked',
+          masterPasswordEnabled: mpStatus.enabled && mpStatus.configured,
+          workspaceHydrated: true,
+        });
+      } catch (err) {
+        console.warn('Initial load deferred:', err);
+        const fallbackPane = makePane('Local Shell', createLocalPtyConfig());
+        const fallbackTab: TabItem = {
+          id: `tab-${uid()}`,
+          title: 'Local Shell',
+          root: fallbackPane,
+        };
+        set({
+          tabs: [fallbackTab],
+          activeTabId: fallbackTab.id,
+          activePaneId: fallbackPane.id,
+          appLockState: 'unlocked',
+          workspaceHydrated: true,
+        });
+      }
+    },
+
+    unlockWithMasterPassword: async (password) => {
+      const { transport } = get();
+      const ok = await transport.verifyMasterPassword(password);
+      if (!ok) return false;
+      const [loadedSettings, hydrated] = await Promise.all([
+        transport.getSettings(),
+        hydrateUnlockedWorkspace(transport),
+      ]);
+      const normalized = normalizeSettings(loadedSettings, true);
       set({
-        bookmarkTree: tree,
+        bookmarkTree: hydrated.bookmarkTree,
+        tabs: hydrated.tabs,
+        activeTabId: hydrated.activeTabId,
+        activePaneId: hydrated.activePaneId,
+        ...hydrated.layout,
         settings: normalized,
         appLockState: 'unlocked',
-        masterPasswordEnabled: mpStatus.enabled && mpStatus.configured,
+        masterPasswordEnabled: true,
+        workspaceHydrated: true,
       });
-    } catch (err) {
-      console.warn('Initial load deferred:', err);
-      set({ appLockState: 'unlocked' });
-    }
-  },
+      applySettingsToAllTerminals(normalized);
+      return true;
+    },
 
-  unlockWithMasterPassword: async (password) => {
-    const { transport } = get();
-    const ok = await transport.verifyMasterPassword(password);
-    if (!ok) return false;
-    const [tree, loadedSettings] = await Promise.all([
-      transport.listBookmarkTree(),
-      transport.getSettings(),
-    ]);
-    const normalized: AppSettings = {
-      ...DEFAULT_SETTINGS,
-      ...loadedSettings,
-      confirm_on_close: loadedSettings.confirm_on_close ?? true,
-      master_password_enabled: true,
-    };
-    set({
-      bookmarkTree: tree,
-      settings: normalized,
-      appLockState: 'unlocked',
-      masterPasswordEnabled: true,
-    });
-    applySettingsToAllTerminals(normalized);
-    return true;
-  },
+    setMasterPassword: async (newPassword, currentPassword) => {
+      await get().transport.setMasterPassword(
+        newPassword,
+        currentPassword ?? null
+      );
+      set((s) => ({
+        masterPasswordEnabled: true,
+        settings: { ...s.settings, master_password_enabled: true },
+      }));
+    },
 
-  setMasterPassword: async (newPassword, currentPassword) => {
-    await get().transport.setMasterPassword(newPassword, currentPassword ?? null);
-    set((s) => ({
-      masterPasswordEnabled: true,
-      settings: { ...s.settings, master_password_enabled: true },
-    }));
-  },
+    disableMasterPassword: async (currentPassword) => {
+      await get().transport.disableMasterPassword(currentPassword);
+      set((s) => ({
+        masterPasswordEnabled: false,
+        settings: { ...s.settings, master_password_enabled: false },
+      }));
+    },
 
-  disableMasterPassword: async (currentPassword) => {
-    await get().transport.disableMasterPassword(currentPassword);
-    set((s) => ({
-      masterPasswordEnabled: false,
-      settings: { ...s.settings, master_password_enabled: false },
-    }));
-  },
+    loadSystemFonts: async () => {
+      if (get().systemFonts.length > 0 || get().systemFontsLoading) return;
+      set({ systemFontsLoading: true });
+      try {
+        const fonts = await get().transport.listSystemFonts();
+        set({ systemFonts: fonts, systemFontsLoading: false });
+      } catch {
+        set({
+          systemFonts: [
+            'Cascadia Code',
+            'Consolas',
+            'Courier New',
+            'DejaVu Sans Mono',
+            'Fira Code',
+            'JetBrains Mono',
+            'Menlo',
+            'Monaco',
+            'monospace',
+          ],
+          systemFontsLoading: false,
+        });
+      }
+    },
 
-  openSessionTab: (title, config) => {
-    const pane = makePane(title, config);
-    const tab: TabItem = {
-      id: `tab-${uid()}`,
-      title,
-      root: pane,
-    };
-    set((s) => ({
-      tabs: [...s.tabs, tab],
-      activeTabId: tab.id,
-      activePaneId: pane.id,
-    }));
-  },
+    openSessionTab: (title, config, bookmarkId = null) => {
+      const pane = makePane(title, config, bookmarkId);
+      const tab: TabItem = {
+        id: `tab-${uid()}`,
+        title,
+        root: pane,
+      };
+      set((s) => ({
+        tabs: [...s.tabs, tab],
+        activeTabId: tab.id,
+        activePaneId: pane.id,
+      }));
+      scheduleSaveWorkspaceState();
+    },
 
-  openLocalTab: () => {
-    get().openSessionTab('Local Shell', createLocalPtyConfig());
-  },
+    openLocalTab: () => {
+      get().openSessionTab('Local Shell', createLocalPtyConfig());
+    },
 
-  setActiveTab: (tabId) => {
-    const tab = get().tabs.find((t) => t.id === tabId);
-    if (!tab) return;
-    const currentPane = get().activePaneId;
-    const existsInTab = currentPane ? findPane(tab.root, currentPane) : null;
-    set({
-      activeTabId: tabId,
-      activePaneId: existsInTab ? existsInTab.id : firstPane(tab.root).id,
-    });
-  },
+    setActiveTab: (tabId) => {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+      const currentPane = get().activePaneId;
+      const existsInTab = currentPane ? findPane(tab.root, currentPane) : null;
+      set({
+        activeTabId: tabId,
+        activePaneId: existsInTab ? existsInTab.id : firstPane(tab.root).id,
+      });
+      scheduleSaveWorkspaceState();
+    },
 
-  cycleTab: (direction) => {
-    const { tabs, activeTabId } = get();
-    if (tabs.length <= 1) return;
-    const curIdx = tabs.findIndex((t) => t.id === activeTabId);
-    const startIdx = curIdx === -1 ? 0 : curIdx;
-    const nextIdx = (startIdx + direction + tabs.length) % tabs.length;
-    const nextTab = tabs[nextIdx];
-    if (!nextTab) return;
-    const targetPane = firstPane(nextTab.root);
-    set({
-      activeTabId: nextTab.id,
-      activePaneId: targetPane.id,
-    });
-    window.setTimeout(() => focusTerminal(targetPane.id), 0);
-  },
+    cycleTab: (direction) => {
+      const { tabs, activeTabId } = get();
+      if (tabs.length <= 1) return;
+      const curIdx = tabs.findIndex((t) => t.id === activeTabId);
+      const startIdx = curIdx === -1 ? 0 : curIdx;
+      const nextIdx = (startIdx + direction + tabs.length) % tabs.length;
+      const nextTab = tabs[nextIdx];
+      if (!nextTab) return;
+      const targetPane = firstPane(nextTab.root);
+      set({
+        activeTabId: nextTab.id,
+        activePaneId: targetPane.id,
+      });
+      scheduleSaveWorkspaceState();
+      window.setTimeout(() => focusTerminal(targetPane.id), 0);
+    },
 
-  setActivePane: (paneId) => set({ activePaneId: paneId }),
+    setActivePane: (paneId) => {
+      set({ activePaneId: paneId });
+      scheduleSaveWorkspaceState();
+    },
 
-  closeTab: (tabId) => {
-    const { tabs, activeTabId } = get();
-    const target = tabs.find((t) => t.id === tabId);
-    if (target) {
-      collectPanes(target.root).forEach((p) => disposeTerminal(p.id));
-    }
+    closeTab: (tabId) => {
+      const { tabs, activeTabId } = get();
+      const target = tabs.find((t) => t.id === tabId);
+      if (target) {
+        collectPanes(target.root).forEach((p) => disposeTerminal(p.id));
+      }
 
-    const remaining = tabs.filter((t) => t.id !== tabId);
-    if (remaining.length === 0) {
-      set({ tabs: [], activeTabId: null, activePaneId: null });
-      return;
-    }
-    const nextActiveTab =
-      activeTabId === tabId
-        ? remaining[remaining.length - 1]
-        : remaining.find((t) => t.id === activeTabId) ?? remaining[0];
-    set({
-      tabs: remaining,
-      activeTabId: nextActiveTab.id,
-      activePaneId: firstPane(nextActiveTab.root).id,
-    });
-  },
-
-  closePane: (tabId, paneId) => {
-    const { tabs } = get();
-    const tab = tabs.find((t) => t.id === tabId);
-    if (!tab) return;
-    const targetPane = findPane(tab.root, paneId);
-    if (targetPane) {
-      disposeTerminal(targetPane.id);
-    }
-
-    const nextRoot = removePaneFromTree(tab.root, paneId);
-    if (!nextRoot) {
       const remaining = tabs.filter((t) => t.id !== tabId);
       if (remaining.length === 0) {
         set({ tabs: [], activeTabId: null, activePaneId: null });
+        scheduleSaveWorkspaceState();
         return;
       }
       const nextActiveTab =
-        get().activeTabId === tabId
+        activeTabId === tabId
           ? remaining[remaining.length - 1]
-          : remaining.find((t) => t.id === get().activeTabId) ?? remaining[0];
+          : remaining.find((t) => t.id === activeTabId) ?? remaining[0];
       set({
         tabs: remaining,
         activeTabId: nextActiveTab.id,
         activePaneId: firstPane(nextActiveTab.root).id,
       });
-      return;
-    }
+      scheduleSaveWorkspaceState();
+    },
 
-    const nextActive = firstPane(nextRoot).id;
-    set({
-      tabs: tabs.map((t) => (t.id === tabId ? { ...t, root: nextRoot } : t)),
-      activePaneId: nextActive,
-    });
-  },
+    closePane: (tabId, paneId) => {
+      const { tabs } = get();
+      const tab = tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+      const targetPane = findPane(tab.root, paneId);
+      if (targetPane) {
+        disposeTerminal(targetPane.id);
+      }
 
-  requestCloseTab: (tabId) => {
-    const { tabs, settings } = get();
-    const tab = tabs.find((t) => t.id === tabId);
-    if (!tab) return;
-    const panes = collectPanes(tab.root);
-    const hasActive = panes.some(
-      (p) => p.status === 'connected' || p.status === 'connecting'
-    );
-    if (settings.confirm_on_close && hasActive) {
-      set({
-        pendingClose: {
-          kind: 'tab',
-          tabId,
-          title: tab.title,
-          paneCount: panes.length,
-        },
-      });
-      return;
-    }
-    get().closeTab(tabId);
-  },
-
-  requestClosePane: (tabId, paneId) => {
-    const { tabs, settings } = get();
-    const tab = tabs.find((t) => t.id === tabId);
-    if (!tab) return;
-    const pane = findPane(tab.root, paneId);
-    if (!pane) return;
-    const isActive = pane.status === 'connected' || pane.status === 'connecting';
-    if (settings.confirm_on_close && isActive) {
-      set({
-        pendingClose: {
-          kind: 'pane',
-          tabId,
-          paneId,
-          title: pane.title,
-        },
-      });
-      return;
-    }
-    get().closePane(tabId, paneId);
-  },
-
-  confirmPendingClose: () => {
-    const pending = get().pendingClose;
-    if (!pending) return;
-    set({ pendingClose: null });
-    if (pending.kind === 'tab') {
-      get().closeTab(pending.tabId);
-    } else {
-      get().closePane(pending.tabId, pending.paneId);
-    }
-  },
-
-  cancelPendingClose: () => set({ pendingClose: null }),
-
-  setSplitRatio: (tabId, splitId, ratio) => {
-    set((s) => ({
-      tabs: s.tabs.map((t) =>
-        t.id === tabId
-          ? { ...t, root: updateSplitRatioInTree(t.root, splitId, ratio) }
-          : t
-      ),
-    }));
-  },
-
-  setPaneSession: (paneId, sessionId, status, errorMessage) => {
-    set((s) => ({
-      tabs: s.tabs.map((t) => ({
-        ...t,
-        root: mapPane(t.root, paneId, (p) => ({
-          ...p,
-          sessionId,
-          status,
-          errorMessage,
-        })),
-      })),
-    }));
-  },
-
-  setPaneDetectedHostname: (paneId, hostname) => {
-    set((s) => ({
-      tabs: s.tabs.map((t) => ({
-        ...t,
-        root: mapPane(t.root, paneId, (p) => ({
-          ...p,
-          detectedHostname: hostname,
-        })),
-      })),
-    }));
-  },
-
-  setPaneEncoding: async (paneId, encoding) => {
-    let targetSessionId: SessionId | null = null;
-    set((s) => ({
-      tabs: s.tabs.map((t) => ({
-        ...t,
-        root: mapPane(t.root, paneId, (p) => {
-          if (p.sessionId !== null) targetSessionId = p.sessionId;
-          return {
-            ...p,
-            config: { ...p.config, encoding },
-          };
-        }),
-      })),
-    }));
-    if (targetSessionId !== null) {
-      await get().transport.setSessionEncoding(targetSessionId, encoding);
-    }
-  },
-
-  resetSavedSessions: async () => {
-    await get().transport.resetSavedSessions();
-    await get().refreshBookmarks();
-  },
-
-  setDraggingItem: (item) => set({ draggingItem: item }),
-
-  dropOnPane: async (targetTabId, targetPaneId, zone, payload) => {
-    const { tabs, transport } = get();
-    const check = canDropOnPane(tabs, targetTabId, targetPaneId, zone, payload);
-    if (!check.allowed) return;
-
-    const targetTab = tabs.find((t) => t.id === targetTabId);
-    if (!targetTab) return;
-
-    const direction: SplitDirection =
-      zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
-    const placeFirst = zone === 'left' || zone === 'top';
-
-    if (payload.kind === 'pane') {
-      const sourceTab = tabs.find((t) => t.id === payload.tabId);
-      if (!sourceTab) return;
-      const sourcePane = findPane(sourceTab.root, payload.paneId);
-      if (!sourcePane) return;
-
-      if (payload.tabId === targetTabId) {
-        if (zone === 'center') {
-          set({
-            tabs: tabs.map((t) =>
-              t.id === targetTabId
-                ? {
-                    ...t,
-                    root: swapPanesInTree(t.root, payload.paneId, targetPaneId),
-                  }
-                : t
-            ),
-            activePaneId: payload.paneId,
-          });
+      const nextRoot = removePaneFromTree(tab.root, paneId);
+      if (!nextRoot) {
+        const remaining = tabs.filter((t) => t.id !== tabId);
+        if (remaining.length === 0) {
+          set({ tabs: [], activeTabId: null, activePaneId: null });
+          scheduleSaveWorkspaceState();
           return;
         }
-        const reduced = removePaneFromTree(targetTab.root, payload.paneId);
-        if (!reduced) return;
-        const nextRoot = insertSplitAtPane(
-          reduced,
+        const nextActiveTab =
+          get().activeTabId === tabId
+            ? remaining[remaining.length - 1]
+            : remaining.find((t) => t.id === get().activeTabId) ?? remaining[0];
+        set({
+          tabs: remaining,
+          activeTabId: nextActiveTab.id,
+          activePaneId: firstPane(nextActiveTab.root).id,
+        });
+        scheduleSaveWorkspaceState();
+        return;
+      }
+
+      const nextActive = firstPane(nextRoot).id;
+      set({
+        tabs: tabs.map((t) => (t.id === tabId ? { ...t, root: nextRoot } : t)),
+        activePaneId: nextActive,
+      });
+      scheduleSaveWorkspaceState();
+    },
+
+    requestCloseTab: (tabId) => {
+      const { tabs, settings } = get();
+      const tab = tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+      const panes = collectPanes(tab.root);
+      const hasActive = panes.some(
+        (p) => p.status === 'connected' || p.status === 'connecting'
+      );
+      if (settings.confirm_on_close && hasActive) {
+        set({
+          pendingClose: {
+            kind: 'tab',
+            tabId,
+            title: tab.title,
+            paneCount: panes.length,
+          },
+        });
+        return;
+      }
+      get().closeTab(tabId);
+    },
+
+    requestClosePane: (tabId, paneId) => {
+      const { tabs, settings } = get();
+      const tab = tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+      const pane = findPane(tab.root, paneId);
+      if (!pane) return;
+      const isActive =
+        pane.status === 'connected' || pane.status === 'connecting';
+      if (settings.confirm_on_close && isActive) {
+        set({
+          pendingClose: {
+            kind: 'pane',
+            tabId,
+            paneId,
+            title: pane.title,
+          },
+        });
+        return;
+      }
+      get().closePane(tabId, paneId);
+    },
+
+    requestAppExit: async () => {
+      await flushWorkspaceState();
+      const { tabs, appLockState, transport } = get();
+      const activeCount = tabs.reduce((acc, tab) => {
+        const panes = collectPanes(tab.root);
+        return (
+          acc +
+          panes.filter(
+            (p) => p.status === 'connected' || p.status === 'connecting'
+          ).length
+        );
+      }, 0);
+
+      if (appLockState === 'unlocked' && activeCount > 0) {
+        set({
+          pendingClose: {
+            kind: 'app',
+            sessionCount: activeCount,
+            tabCount: tabs.length,
+          },
+        });
+        return;
+      }
+      await transport.confirmAppExit();
+    },
+
+    confirmPendingClose: () => {
+      const pending = get().pendingClose;
+      if (!pending) return;
+      set({ pendingClose: null });
+      if (pending.kind === 'app') {
+        void flushWorkspaceState().finally(() => {
+          void get().transport.confirmAppExit();
+        });
+        return;
+      }
+      if (pending.kind === 'tab') {
+        get().closeTab(pending.tabId);
+      } else {
+        get().closePane(pending.tabId, pending.paneId);
+      }
+    },
+
+    cancelPendingClose: () => set({ pendingClose: null }),
+
+    setSplitRatio: (tabId, splitId, ratio) => {
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId
+            ? { ...t, root: updateSplitRatioInTree(t.root, splitId, ratio) }
+            : t
+        ),
+      }));
+      scheduleSaveWorkspaceState();
+    },
+
+    setPaneSession: (paneId, sessionId, status, errorMessage) => {
+      set((s) => ({
+        tabs: s.tabs.map((t) => ({
+          ...t,
+          root: mapPane(t.root, paneId, (p) => ({
+            ...p,
+            sessionId,
+            status,
+            errorMessage,
+          })),
+        })),
+      }));
+    },
+
+    setPaneDetectedHostname: (paneId, hostname) => {
+      set((s) => ({
+        tabs: s.tabs.map((t) => ({
+          ...t,
+          root: mapPane(t.root, paneId, (p) => ({
+            ...p,
+            detectedHostname: hostname,
+          })),
+        })),
+      }));
+    },
+
+    setPaneEncoding: async (paneId, encoding) => {
+      let targetSessionId: SessionId | null = null;
+      let linkedBookmarkId: string | null = null;
+      set((s) => ({
+        tabs: s.tabs.map((t) => ({
+          ...t,
+          root: mapPane(t.root, paneId, (p) => {
+            if (p.sessionId !== null) targetSessionId = p.sessionId;
+            if (p.bookmarkId) linkedBookmarkId = p.bookmarkId;
+            return {
+              ...p,
+              config: { ...p.config, encoding },
+            };
+          }),
+        })),
+      }));
+      if (targetSessionId !== null) {
+        await get().transport.setSessionEncoding(targetSessionId, encoding);
+      }
+      if (linkedBookmarkId) {
+        const bmId = linkedBookmarkId;
+        set((s) => ({
+          bookmarkTree: {
+            ...s.bookmarkTree,
+            bookmarks: s.bookmarkTree.bookmarks.map((b) =>
+              b.id === bmId ? { ...b, encoding } : b
+            ),
+          },
+        }));
+        await get().transport.updateBookmarkEncoding(bmId, encoding);
+      }
+      scheduleSaveWorkspaceState();
+    },
+
+    linkPaneToBookmark: (paneId, bookmarkId) => {
+      set((s) => ({
+        tabs: s.tabs.map((t) => ({
+          ...t,
+          root: mapPane(t.root, paneId, (p) => ({
+            ...p,
+            bookmarkId,
+          })),
+        })),
+      }));
+      scheduleSaveWorkspaceState();
+    },
+
+    resetSavedSessions: async () => {
+      await get().transport.resetSavedSessions();
+      set((s) => ({
+        tabs: s.tabs.map((t) => ({
+          ...t,
+          root: mapPaneAll(t.root, (p) => ({ ...p, bookmarkId: null })),
+        })),
+      }));
+      await get().refreshBookmarks();
+      scheduleSaveWorkspaceState();
+    },
+
+    resetTerminalSettings: async () => {
+      const next: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        master_password_enabled: get().masterPasswordEnabled,
+        custom_themes: get().settings.custom_themes,
+      };
+      await get().updateSettings(next);
+    },
+
+    setDraggingItem: (item) => set({ draggingItem: item }),
+
+    dropOnPane: async (targetTabId, targetPaneId, zone, payload) => {
+      const { tabs, transport } = get();
+      const check = canDropOnPane(tabs, targetTabId, targetPaneId, zone, payload);
+      if (!check.allowed) return;
+
+      const targetTab = tabs.find((t) => t.id === targetTabId);
+      if (!targetTab) return;
+
+      const direction: SplitDirection =
+        zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
+      const placeFirst = zone === 'left' || zone === 'top';
+
+      if (payload.kind === 'pane') {
+        const sourceTab = tabs.find((t) => t.id === payload.tabId);
+        if (!sourceTab) return;
+        const sourcePane = findPane(sourceTab.root, payload.paneId);
+        if (!sourcePane) return;
+
+        if (payload.tabId === targetTabId) {
+          if (zone === 'center') {
+            set({
+              tabs: tabs.map((t) =>
+                t.id === targetTabId
+                  ? {
+                      ...t,
+                      root: swapPanesInTree(t.root, payload.paneId, targetPaneId),
+                    }
+                  : t
+              ),
+              activePaneId: payload.paneId,
+            });
+            scheduleSaveWorkspaceState();
+            return;
+          }
+          const reduced = removePaneFromTree(targetTab.root, payload.paneId);
+          if (!reduced) return;
+          const nextRoot = insertSplitAtPane(
+            reduced,
+            targetPaneId,
+            direction,
+            sourcePane,
+            placeFirst
+          );
+          set({
+            tabs: tabs.map((t) =>
+              t.id === targetTabId ? { ...t, root: nextRoot } : t
+            ),
+            activePaneId: sourcePane.id,
+          });
+          scheduleSaveWorkspaceState();
+          return;
+        }
+
+        if (zone === 'center') {
+          const targetPane = findPane(targetTab.root, targetPaneId);
+          if (!targetPane) return;
+          const nextSourceRoot = mapPane(
+            sourceTab.root,
+            sourcePane.id,
+            () => targetPane
+          );
+          const nextTargetRoot = mapPane(
+            targetTab.root,
+            targetPaneId,
+            () => sourcePane
+          );
+          set({
+            tabs: tabs.map((t) => {
+              if (t.id === sourceTab.id) return { ...t, root: nextSourceRoot };
+              if (t.id === targetTab.id) return { ...t, root: nextTargetRoot };
+              return t;
+            }),
+            activeTabId: targetTabId,
+            activePaneId: sourcePane.id,
+          });
+          scheduleSaveWorkspaceState();
+          return;
+        }
+
+        const reducedSource = removePaneFromTree(sourceTab.root, payload.paneId);
+        const nextTargetRoot = insertSplitAtPane(
+          targetTab.root,
           targetPaneId,
           direction,
           sourcePane,
           placeFirst
         );
+        const nextTabs = tabs
+          .map((t) => {
+            if (t.id === targetTabId) return { ...t, root: nextTargetRoot };
+            if (t.id === payload.tabId) {
+              return reducedSource ? { ...t, root: reducedSource } : null;
+            }
+            return t;
+          })
+          .filter((t): t is TabItem => t !== null);
+
         set({
-          tabs: tabs.map((t) =>
-            t.id === targetTabId ? { ...t, root: nextRoot } : t
-          ),
+          tabs: nextTabs,
+          activeTabId: targetTabId,
           activePaneId: sourcePane.id,
         });
+        scheduleSaveWorkspaceState();
         return;
       }
 
-      if (zone === 'center') {
-        const targetPane = findPane(targetTab.root, targetPaneId);
-        if (!targetPane) return;
-        const nextSourceRoot = mapPane(
-          sourceTab.root,
-          sourcePane.id,
-          () => targetPane
-        );
-        const nextTargetRoot = mapPane(
+      if (payload.kind === 'tab') {
+        const sourceTab = tabs.find((t) => t.id === payload.tabId);
+        if (!sourceTab) return;
+        const nextTargetRoot = insertSplitAtPane(
           targetTab.root,
           targetPaneId,
-          () => sourcePane
+          direction,
+          sourceTab.root,
+          placeFirst
         );
+        const nextTabs = tabs
+          .filter((t) => t.id !== payload.tabId)
+          .map((t) =>
+            t.id === targetTabId ? { ...t, root: nextTargetRoot } : t
+          );
         set({
-          tabs: tabs.map((t) => {
-            if (t.id === sourceTab.id) return { ...t, root: nextSourceRoot };
-            if (t.id === targetTab.id) return { ...t, root: nextTargetRoot };
-            return t;
-          }),
+          tabs: nextTabs,
           activeTabId: targetTabId,
-          activePaneId: sourcePane.id,
+          activePaneId: firstPane(sourceTab.root).id,
         });
+        scheduleSaveWorkspaceState();
         return;
       }
 
-      const reducedSource = removePaneFromTree(sourceTab.root, payload.paneId);
-      const nextTargetRoot = insertSplitAtPane(
-        targetTab.root,
-        targetPaneId,
-        direction,
-        sourcePane,
-        placeFirst
-      );
-      const nextTabs = tabs
-        .map((t) => {
-          if (t.id === targetTabId) return { ...t, root: nextTargetRoot };
-          if (t.id === payload.tabId) {
-            return reducedSource ? { ...t, root: reducedSource } : null;
-          }
-          return t;
-        })
-        .filter((t): t is TabItem => t !== null);
-
-      set({
-        tabs: nextTabs,
-        activeTabId: targetTabId,
-        activePaneId: sourcePane.id,
-      });
-      return;
-    }
-
-    if (payload.kind === 'tab') {
-      const sourceTab = tabs.find((t) => t.id === payload.tabId);
-      if (!sourceTab) return;
-      const nextTargetRoot = insertSplitAtPane(
-        targetTab.root,
-        targetPaneId,
-        direction,
-        sourceTab.root,
-        placeFirst
-      );
-      const nextTabs = tabs
-        .filter((t) => t.id !== payload.tabId)
-        .map((t) => (t.id === targetTabId ? { ...t, root: nextTargetRoot } : t));
-      set({
-        tabs: nextTabs,
-        activeTabId: targetTabId,
-        activePaneId: firstPane(sourceTab.root).id,
-      });
-      return;
-    }
-
-    if (payload.kind === 'bookmark') {
-      try {
-        const cfg = await transport.buildConfigFromBookmark(
-          payload.bookmark.id,
-          { cols: 100, rows: 30 }
-        );
-        const newPane = makePane(payload.bookmark.name, cfg);
-        const currentTabs = get().tabs;
-        const latestTarget = currentTabs.find((t) => t.id === targetTabId);
-        if (!latestTarget) return;
-        if (!canSplitPaneAt(latestTarget.root, targetPaneId, direction, 1)) return;
-        const nextRoot = insertSplitAtPane(
-          latestTarget.root,
-          targetPaneId,
-          direction,
-          newPane,
-          placeFirst
-        );
-        set({
-          tabs: currentTabs.map((t) =>
-            t.id === targetTabId ? { ...t, root: nextRoot } : t
-          ),
-          activeTabId: targetTabId,
-          activePaneId: newPane.id,
-        });
-      } catch (err) {
-        console.error('Failed to drop bookmark:', err);
-      }
-    }
-  },
-
-  detachPaneToNewTab: (sourceTabId, paneId) => {
-    const { tabs } = get();
-    const sourceTab = tabs.find((t) => t.id === sourceTabId);
-    if (!sourceTab || sourceTab.root.type === 'pane') return;
-    const pane = findPane(sourceTab.root, paneId);
-    if (!pane) return;
-    const reduced = removePaneFromTree(sourceTab.root, paneId);
-    if (!reduced) return;
-
-    const newTab: TabItem = {
-      id: `tab-${uid()}`,
-      title: pane.title,
-      root: pane,
-    };
-
-    set({
-      tabs: [
-        ...tabs.map((t) => (t.id === sourceTabId ? { ...t, root: reduced } : t)),
-        newTab,
-      ],
-      activeTabId: newTab.id,
-      activePaneId: pane.id,
-    });
-  },
-
-  toggleZoneOpen: (zone) => {
-    const s = get();
-    const views = getViewsInZone(s.viewZone, zone);
-    if (zone === 'left') {
-      if (s.leftOpen) set({ leftOpen: false });
-      else if (views.length > 0) {
-        set({
-          leftOpen: true,
-          leftActiveView:
-            s.leftActiveView && views.includes(s.leftActiveView)
-              ? s.leftActiveView
-              : views[0],
-        });
-      }
-    } else if (zone === 'right') {
-      if (s.rightOpen) set({ rightOpen: false });
-      else if (views.length > 0) {
-        set({
-          rightOpen: true,
-          rightActiveView:
-            s.rightActiveView && views.includes(s.rightActiveView)
-              ? s.rightActiveView
-              : views[0],
-        });
-      }
-    } else {
-      if (s.bottomOpen) set({ bottomOpen: false });
-      else if (views.length > 0) {
-        set({
-          bottomOpen: true,
-          bottomActiveView:
-            s.bottomActiveView && views.includes(s.bottomActiveView)
-              ? s.bottomActiveView
-              : views[0],
-        });
-      }
-    }
-  },
-
-  toggleView: (viewId) => {
-    const s = get();
-    const zone = s.viewZone[viewId];
-    if (zone === 'left') {
-      if (s.leftOpen && s.leftActiveView === viewId) {
-        set({ leftOpen: false });
-      } else {
-        set({ leftOpen: true, leftActiveView: viewId });
-      }
-    } else if (zone === 'right') {
-      if (s.rightOpen && s.rightActiveView === viewId) {
-        set({ rightOpen: false });
-      } else {
-        set({ rightOpen: true, rightActiveView: viewId });
-      }
-    } else {
-      if (s.bottomOpen && s.bottomActiveView === viewId) {
-        set({ bottomOpen: false });
-      } else {
-        set({ bottomOpen: true, bottomActiveView: viewId });
-      }
-    }
-  },
-
-  moveViewToZone: (viewId, targetZone) => {
-    const s = get();
-    const sourceZone = s.viewZone[viewId];
-    if (sourceZone === targetZone) {
-      // Just ensure it is open and active
-      if (targetZone === 'left') set({ leftOpen: true, leftActiveView: viewId });
-      if (targetZone === 'right') set({ rightOpen: true, rightActiveView: viewId });
-      if (targetZone === 'bottom') set({ bottomOpen: true, bottomActiveView: viewId });
-      return;
-    }
-
-    const nextViewZone = { ...s.viewZone, [viewId]: targetZone };
-    const nextState: Partial<AppState> = { viewZone: nextViewZone };
-
-    // Clean up source zone
-    const remainingInSource = getViewsInZone(nextViewZone, sourceZone);
-    if (sourceZone === 'left') {
-      nextState.leftActiveView = remainingInSource[0] ?? null;
-      if (remainingInSource.length === 0) nextState.leftOpen = false;
-    } else if (sourceZone === 'right') {
-      nextState.rightActiveView = remainingInSource[0] ?? null;
-      if (remainingInSource.length === 0) nextState.rightOpen = false;
-    } else {
-      nextState.bottomActiveView = remainingInSource[0] ?? null;
-      if (remainingInSource.length === 0) nextState.bottomOpen = false;
-    }
-
-    // Activate in target zone
-    if (targetZone === 'left') {
-      nextState.leftOpen = true;
-      nextState.leftActiveView = viewId;
-    } else if (targetZone === 'right') {
-      nextState.rightOpen = true;
-      nextState.rightActiveView = viewId;
-    } else {
-      nextState.bottomOpen = true;
-      nextState.bottomActiveView = viewId;
-    }
-
-    set(nextState);
-  },
-
-  setZoneSize: (zone, size) => {
-    if (zone === 'left') {
-      set({ leftWidth: Math.min(520, Math.max(180, size)) });
-    } else if (zone === 'right') {
-      set({ rightWidth: Math.min(520, Math.max(180, size)) });
-    } else {
-      set({ bottomHeight: Math.min(520, Math.max(110, size)) });
-    }
-  },
-
-  setBroadcastMode: (mode) => set({ broadcastMode: mode }),
-
-  getAllConnectedPanes: () => {
-    const { tabs } = get();
-    const result: ConnectedPaneEntry[] = [];
-    for (const tab of tabs) {
-      for (const pane of collectPanes(tab.root)) {
-        if (pane.sessionId !== null) {
-          result.push({ tabId: tab.id, tabTitle: tab.title, pane });
+      if (payload.kind === 'bookmark') {
+        try {
+          const cfg = await transport.buildConfigFromBookmark(
+            payload.bookmark.id,
+            { cols: 100, rows: 30 }
+          );
+          const newPane = makePane(
+            payload.bookmark.name,
+            cfg,
+            payload.bookmark.id
+          );
+          const currentTabs = get().tabs;
+          const latestTarget = currentTabs.find((t) => t.id === targetTabId);
+          if (!latestTarget) return;
+          if (!canSplitPaneAt(latestTarget.root, targetPaneId, direction, 1))
+            return;
+          const nextRoot = insertSplitAtPane(
+            latestTarget.root,
+            targetPaneId,
+            direction,
+            newPane,
+            placeFirst
+          );
+          set({
+            tabs: currentTabs.map((t) =>
+              t.id === targetTabId ? { ...t, root: nextRoot } : t
+            ),
+            activeTabId: targetTabId,
+            activePaneId: newPane.id,
+          });
+          scheduleSaveWorkspaceState();
+        } catch (err) {
+          console.error('Failed to drop bookmark:', err);
         }
       }
-    }
-    return result;
-  },
+    },
 
-  getVisibleConnectedPanes: () => {
-    const { tabs, activeTabId } = get();
-    const tab = tabs.find((t) => t.id === activeTabId);
-    if (!tab) return [];
-    return collectPanes(tab.root).filter((p) => p.sessionId !== null);
-  },
+    detachPaneToNewTab: (sourceTabId, paneId) => {
+      const { tabs } = get();
+      const sourceTab = tabs.find((t) => t.id === sourceTabId);
+      if (!sourceTab || sourceTab.root.type === 'pane') return;
+      const pane = findPane(sourceTab.root, paneId);
+      if (!pane) return;
+      const reduced = removePaneFromTree(sourceTab.root, paneId);
+      if (!reduced) return;
 
-  getBroadcastTargetIds: () => {
-    const { broadcastMode } = get();
-    if (broadcastMode === 'all') {
-      return get()
-        .getAllConnectedPanes()
-        .map((e) => e.pane.sessionId!)
-        .filter((id, i, arr) => arr.indexOf(id) === i);
-    }
-    if (broadcastMode === 'visible') {
-      return get()
-        .getVisibleConnectedPanes()
-        .map((p) => p.sessionId!)
-        .filter((id, i, arr) => arr.indexOf(id) === i);
-    }
-    // 'selected' = currently focused active pane only (same target as direct terminal input)
-    const activePane = get().getActivePane();
-    return activePane?.sessionId !== null && activePane?.sessionId !== undefined
-      ? [activePane.sessionId]
-      : [];
-  },
+      const newTab: TabItem = {
+        id: `tab-${uid()}`,
+        title: pane.title,
+        root: pane,
+      };
 
-  sendBroadcastInput: async (text, appendCr = true) => {
-    const targets = get().getBroadcastTargetIds();
-    if (targets.length === 0) return 0;
-    const payloadText = appendCr ? `${text}\r` : text;
-    const bytes = new TextEncoder().encode(payloadText);
-    await get().transport.broadcast(targets, bytes);
-    return targets.length;
-  },
+      set({
+        tabs: [
+          ...tabs.map((t) =>
+            t.id === sourceTabId ? { ...t, root: reduced } : t
+          ),
+          newTab,
+        ],
+        activeTabId: newTab.id,
+        activePaneId: pane.id,
+      });
+      scheduleSaveWorkspaceState();
+    },
 
-  sendBroadcastCtrlC: async () => {
-    const targets = get().getBroadcastTargetIds();
-    if (targets.length === 0) return 0;
-    await get().transport.broadcast(targets, new Uint8Array([0x03]));
-    return targets.length;
-  },
+    toggleZoneOpen: (zone) => {
+      const s = get();
+      const views = getViewsInZone(s.viewZone, zone);
+      if (zone === 'left') {
+        if (s.leftOpen) set({ leftOpen: false });
+        else if (views.length > 0) {
+          set({
+            leftOpen: true,
+            leftActiveView:
+              s.leftActiveView && views.includes(s.leftActiveView)
+                ? s.leftActiveView
+                : views[0],
+          });
+        }
+      } else if (zone === 'right') {
+        if (s.rightOpen) set({ rightOpen: false });
+        else if (views.length > 0) {
+          set({
+            rightOpen: true,
+            rightActiveView:
+              s.rightActiveView && views.includes(s.rightActiveView)
+                ? s.rightActiveView
+                : views[0],
+          });
+        }
+      } else {
+        if (s.bottomOpen) set({ bottomOpen: false });
+        else if (views.length > 0) {
+          set({
+            bottomOpen: true,
+            bottomActiveView:
+              s.bottomActiveView && views.includes(s.bottomActiveView)
+                ? s.bottomActiveView
+                : views[0],
+          });
+        }
+      }
+      scheduleSaveWorkspaceState();
+    },
 
-  setSettingsOpen: (open) => set({ settingsOpen: open }),
-  openManual: (sectionId) =>
-    set((s) => ({
-      manualOpen: true,
-      manualSectionId: sectionId ?? s.manualSectionId,
-    })),
-  setManualOpen: (open) => set({ manualOpen: open }),
-  setManualSection: (sectionId) => set({ manualSectionId: sectionId }),
+    toggleView: (viewId) => {
+      const s = get();
+      const zone = s.viewZone[viewId];
+      if (zone === 'left') {
+        if (s.leftOpen && s.leftActiveView === viewId) {
+          set({ leftOpen: false });
+        } else {
+          set({ leftOpen: true, leftActiveView: viewId });
+        }
+      } else if (zone === 'right') {
+        if (s.rightOpen && s.rightActiveView === viewId) {
+          set({ rightOpen: false });
+        } else {
+          set({ rightOpen: true, rightActiveView: viewId });
+        }
+      } else {
+        if (s.bottomOpen && s.bottomActiveView === viewId) {
+          set({ bottomOpen: false });
+        } else {
+          set({ bottomOpen: true, bottomActiveView: viewId });
+        }
+      }
+      scheduleSaveWorkspaceState();
+    },
 
-  openQuickConnect: (bookmark = null, defaultFolderId = null) =>
-    set({
-      quickConnectOpen: true,
-      editingBookmark: bookmark,
-      quickConnectDefaultFolderId: defaultFolderId,
-      saveFromPaneDraft: null,
-    }),
+    moveViewToZone: (viewId, targetZone) => {
+      const s = get();
+      const sourceZone = s.viewZone[viewId];
+      if (sourceZone === targetZone) {
+        if (targetZone === 'left')
+          set({ leftOpen: true, leftActiveView: viewId });
+        if (targetZone === 'right')
+          set({ rightOpen: true, rightActiveView: viewId });
+        if (targetZone === 'bottom')
+          set({ bottomOpen: true, bottomActiveView: viewId });
+        scheduleSaveWorkspaceState();
+        return;
+      }
 
-  openSaveBookmarkFromPane: (pane) => {
-    let draft: SaveFromPaneDraft;
-    const encoding = pane.config.encoding ?? 'utf-8';
-    if (pane.config.protocol === 'ssh') {
-      const hostname = pane.detectedHostname?.trim();
-      draft = {
+      const nextViewZone = { ...s.viewZone, [viewId]: targetZone };
+      const nextState: Partial<AppState> = { viewZone: nextViewZone };
+
+      const remainingInSource = getViewsInZone(nextViewZone, sourceZone);
+      if (sourceZone === 'left') {
+        nextState.leftActiveView = remainingInSource[0] ?? null;
+        if (remainingInSource.length === 0) nextState.leftOpen = false;
+      } else if (sourceZone === 'right') {
+        nextState.rightActiveView = remainingInSource[0] ?? null;
+        if (remainingInSource.length === 0) nextState.rightOpen = false;
+      } else {
+        nextState.bottomActiveView = remainingInSource[0] ?? null;
+        if (remainingInSource.length === 0) nextState.bottomOpen = false;
+      }
+
+      if (targetZone === 'left') {
+        nextState.leftOpen = true;
+        nextState.leftActiveView = viewId;
+      } else if (targetZone === 'right') {
+        nextState.rightOpen = true;
+        nextState.rightActiveView = viewId;
+      } else {
+        nextState.bottomOpen = true;
+        nextState.bottomActiveView = viewId;
+      }
+
+      set(nextState);
+      scheduleSaveWorkspaceState();
+    },
+
+    setZoneSize: (zone, size) => {
+      if (zone === 'left') {
+        set({ leftWidth: Math.min(520, Math.max(180, size)) });
+      } else if (zone === 'right') {
+        set({ rightWidth: Math.min(520, Math.max(180, size)) });
+      } else {
+        set({ bottomHeight: Math.min(520, Math.max(110, size)) });
+      }
+      scheduleSaveWorkspaceState();
+    },
+
+    setBroadcastMode: (mode) => {
+      set({ broadcastMode: mode });
+      scheduleSaveWorkspaceState();
+    },
+
+    getAllConnectedPanes: () => {
+      const { tabs } = get();
+      const result: ConnectedPaneEntry[] = [];
+      for (const tab of tabs) {
+        for (const pane of collectPanes(tab.root)) {
+          if (pane.sessionId !== null) {
+            result.push({ tabId: tab.id, tabTitle: tab.title, pane });
+          }
+        }
+      }
+      return result;
+    },
+
+    getVisibleConnectedPanes: () => {
+      const { tabs, activeTabId } = get();
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab) return [];
+      return collectPanes(tab.root).filter((p) => p.sessionId !== null);
+    },
+
+    getBroadcastTargetIds: () => {
+      const { broadcastMode } = get();
+      if (broadcastMode === 'all') {
+        return get()
+          .getAllConnectedPanes()
+          .map((e) => e.pane.sessionId!)
+          .filter((id, i, arr) => arr.indexOf(id) === i);
+      }
+      if (broadcastMode === 'visible') {
+        return get()
+          .getVisibleConnectedPanes()
+          .map((p) => p.sessionId!)
+          .filter((id, i, arr) => arr.indexOf(id) === i);
+      }
+      const activePane = get().getActivePane();
+      return activePane?.sessionId !== null &&
+        activePane?.sessionId !== undefined
+        ? [activePane.sessionId]
+        : [];
+    },
+
+    sendBroadcastInput: async (text, appendCr = true) => {
+      const targets = get().getBroadcastTargetIds();
+      if (targets.length === 0) return 0;
+      const payloadText = appendCr ? `${text}\r` : text;
+      const bytes = new TextEncoder().encode(payloadText);
+      await get().transport.broadcast(targets, bytes);
+      return targets.length;
+    },
+
+    sendBroadcastCtrlC: async () => {
+      const targets = get().getBroadcastTargetIds();
+      if (targets.length === 0) return 0;
+      await get().transport.broadcast(targets, new Uint8Array([0x03]));
+      return targets.length;
+    },
+
+    setSettingsOpen: (open) => set({ settingsOpen: open }),
+    openManual: (sectionId) =>
+      set((s) => ({
+        manualOpen: true,
+        manualSectionId: sectionId ?? s.manualSectionId,
+      })),
+    setManualOpen: (open) => set({ manualOpen: open }),
+    setManualSection: (sectionId) => set({ manualSectionId: sectionId }),
+
+    openQuickConnect: (bookmark = null, defaultFolderId = null) =>
+      set({
+        quickConnectOpen: true,
+        editingBookmark: bookmark,
+        quickConnectDefaultFolderId: defaultFolderId,
+        saveFromPaneDraft: null,
+      }),
+
+    openSaveBookmarkFromPane: (pane) => {
+      let draft: SaveFromPaneDraft;
+      const encoding = pane.config.encoding ?? 'utf-8';
+      if (pane.config.protocol === 'ssh') {
+        const hostname = pane.detectedHostname?.trim();
+        draft = {
+          sourcePaneId: pane.id,
+          protocol: 'ssh',
+          name: hostname || pane.config.host,
+          host: pane.config.host,
+          port: pane.config.port,
+          username: pane.config.username,
+          encoding,
+        };
+      } else if (pane.config.protocol === 'telnet') {
+        draft = {
+          sourcePaneId: pane.id,
+          protocol: 'telnet',
+          name: pane.detectedHostname?.trim() || pane.config.host,
+          host: pane.config.host,
+          port: pane.config.port,
+          encoding,
+        };
+      } else if (pane.config.protocol === 'serial') {
+        draft = {
+          sourcePaneId: pane.id,
+          protocol: 'serial',
+          name: pane.config.port_name,
+          serial_port: pane.config.port_name,
+          baud_rate: pane.config.baud_rate,
+          encoding,
+        };
+      } else {
+        draft = {
+          sourcePaneId: pane.id,
+          protocol: 'local_pty',
+          name: pane.title,
+          shell: pane.config.shell,
+          cwd: pane.config.cwd,
+          encoding,
+        };
+      }
+      set({
+        quickConnectOpen: true,
+        editingBookmark: null,
+        quickConnectDefaultFolderId: null,
+        saveFromPaneDraft: draft,
+      });
+    },
+
+    closeQuickConnect: () =>
+      set({
+        quickConnectOpen: false,
+        editingBookmark: null,
+        quickConnectDefaultFolderId: null,
+        saveFromPaneDraft: null,
+      }),
+
+    openQuickSshModal: () => set({ quickSshModal: { step: 'address' } }),
+    openReconnectSshPrompt: (paneId, target) =>
+      set({
+        quickSshModal: {
+          step: 'password',
+          target: { ...target, reconnectPaneId: paneId },
+        },
+      }),
+    proceedQuickSshToPassword: (target) =>
+      set({ quickSshModal: { step: 'password', target } }),
+    closeQuickSshModal: () => set({ quickSshModal: null }),
+
+    submitSshPassword: (password) => {
+      const modal = get().quickSshModal;
+      if (!modal || modal.step !== 'password') return;
+      const prompt = modal.target;
+      set({ quickSshModal: null });
+
+      if (prompt.reconnectPaneId) {
+        const targetPaneId = prompt.reconnectPaneId;
+        set((s) => ({
+          tabs: s.tabs.map((t) => ({
+            ...t,
+            root: mapPane(t.root, targetPaneId, (p) => ({
+              ...p,
+              status: 'connecting',
+              needsReconnectPrompt: false,
+              errorMessage: undefined,
+              config: {
+                protocol: 'ssh',
+                host: prompt.host,
+                port: prompt.port,
+                username: prompt.username,
+                auth: { auth_type: 'password', password },
+                size: { cols: 100, rows: 30 },
+                encoding: p.config.encoding ?? 'utf-8',
+              },
+            })),
+          })),
+        }));
+        return;
+      }
+
+      const label =
+        prompt.port === 22
+          ? `${prompt.username}@${prompt.host}`
+          : `${prompt.username}@${prompt.host}:${prompt.port}`;
+
+      get().openSessionTab(label, {
         protocol: 'ssh',
-        name: hostname || pane.config.host,
-        host: pane.config.host,
-        port: pane.config.port,
-        username: pane.config.username,
-        encoding,
-      };
-    } else if (pane.config.protocol === 'telnet') {
-      draft = {
-        protocol: 'telnet',
-        name: pane.detectedHostname?.trim() || pane.config.host,
-        host: pane.config.host,
-        port: pane.config.port,
-        encoding,
-      };
-    } else if (pane.config.protocol === 'serial') {
-      draft = {
-        protocol: 'serial',
-        name: pane.config.port_name,
-        serial_port: pane.config.port_name,
-        baud_rate: pane.config.baud_rate,
-        encoding,
-      };
-    } else {
-      draft = {
-        protocol: 'local_pty',
-        name: pane.title,
-        shell: pane.config.shell,
-        cwd: pane.config.cwd,
-        encoding,
-      };
-    }
-    set({
-      quickConnectOpen: true,
-      editingBookmark: null,
-      quickConnectDefaultFolderId: null,
-      saveFromPaneDraft: draft,
-    });
-  },
+        host: prompt.host,
+        port: prompt.port,
+        username: prompt.username,
+        auth: { auth_type: 'password', password },
+        size: { cols: 100, rows: 30 },
+        encoding: 'utf-8',
+      });
+    },
 
-  closeQuickConnect: () =>
-    set({
-      quickConnectOpen: false,
-      editingBookmark: null,
-      quickConnectDefaultFolderId: null,
-      saveFromPaneDraft: null,
-    }),
+    toggleSearchPane: (paneId) =>
+      set((s) => ({
+        searchPaneId: s.searchPaneId === paneId ? null : paneId,
+      })),
 
-  openQuickSshModal: () => set({ quickSshModal: { step: 'address' } }),
-  proceedQuickSshToPassword: (target) =>
-    set({ quickSshModal: { step: 'password', target } }),
-  closeQuickSshModal: () => set({ quickSshModal: null }),
+    refreshBookmarks: async () => {
+      const tree = await get().transport.listBookmarkTree();
+      set({ bookmarkTree: tree });
+    },
 
-  submitSshPassword: (password, remember) => {
-    const modal = get().quickSshModal;
-    if (!modal || modal.step !== 'password') return;
-    const prompt = modal.target;
-    const key = `${prompt.username}@${prompt.host}:${prompt.port}`;
-    set((s) => {
-      const next = { ...s.rememberedSshPasswords };
-      if (remember) next[key] = password;
-      else delete next[key];
-      return {
-        quickSshModal: null,
-        rememberedSshPasswords: next,
-      };
-    });
+    saveFolder: async (folder) => {
+      await get().transport.upsertFolder(folder);
+      await get().refreshBookmarks();
+    },
 
-    const label =
-      prompt.port === 22
-        ? `${prompt.username}@${prompt.host}`
-        : `${prompt.username}@${prompt.host}:${prompt.port}`;
+    removeFolder: async (id) => {
+      await get().transport.deleteFolder(id);
+      await get().refreshBookmarks();
+    },
 
-    get().openSessionTab(label, {
-      protocol: 'ssh',
-      host: prompt.host,
-      port: prompt.port,
-      username: prompt.username,
-      auth: { auth_type: 'password', password },
-      size: { cols: 100, rows: 30 },
-      encoding: 'utf-8',
-    });
-  },
+    saveBookmark: async (bookmark, secret) => {
+      await get().transport.upsertBookmark(bookmark, secret);
+      await get().refreshBookmarks();
+    },
 
-  toggleSearchPane: (paneId) =>
-    set((s) => ({
-      searchPaneId: s.searchPaneId === paneId ? null : paneId,
-    })),
+    removeBookmark: async (id) => {
+      await get().transport.deleteBookmark(id);
+      await get().refreshBookmarks();
+    },
 
-  refreshBookmarks: async () => {
-    const tree = await get().transport.listBookmarkTree();
-    set({ bookmarkTree: tree });
-  },
+    reorderBookmarkTree: async (req) => {
+      await get().transport.reorderBookmarkTree(req);
+      await get().refreshBookmarks();
+    },
 
-  saveFolder: async (folder) => {
-    await get().transport.upsertFolder(folder);
-    await get().refreshBookmarks();
-  },
+    requestDeleteBookmark: (bm) =>
+      set({
+        pendingDelete: { kind: 'bookmark', id: bm.id, name: bm.name },
+      }),
 
-  removeFolder: async (id) => {
-    await get().transport.deleteFolder(id);
-    await get().refreshBookmarks();
-  },
+    requestDeleteFolder: (folder) => {
+      const tree = get().bookmarkTree;
+      const childCount =
+        tree.folders.filter((f) => f.parent_id === folder.id).length +
+        tree.bookmarks.filter((b) => b.folder_id === folder.id).length;
+      set({
+        pendingDelete: {
+          kind: 'folder',
+          id: folder.id,
+          name: folder.name,
+          childCount,
+        },
+      });
+    },
 
-  saveBookmark: async (bookmark, secret) => {
-    await get().transport.upsertBookmark(bookmark, secret);
-    await get().refreshBookmarks();
-  },
+    requestDeleteSftpEntry: (params) =>
+      set({
+        pendingDelete: {
+          kind: 'sftp',
+          ...params,
+        },
+      }),
 
-  removeBookmark: async (id) => {
-    await get().transport.deleteBookmark(id);
-    await get().refreshBookmarks();
-  },
+    confirmPendingDelete: async () => {
+      const pending = get().pendingDelete;
+      if (!pending) return;
+      set({ pendingDelete: null });
+      if (pending.kind === 'bookmark') {
+        await get().removeBookmark(pending.id);
+      } else if (pending.kind === 'folder') {
+        await get().removeFolder(pending.id);
+      } else {
+        await get().transport.sftpRemove(
+          pending.sessionId,
+          pending.path,
+          pending.isDir
+        );
+        pending.onDone();
+      }
+    },
 
-  reorderBookmarkTree: async (req) => {
-    await get().transport.reorderBookmarkTree(req);
-    await get().refreshBookmarks();
-  },
+    cancelPendingDelete: () => set({ pendingDelete: null }),
 
-  requestDeleteBookmark: (bm) =>
-    set({
-      pendingDelete: { kind: 'bookmark', id: bm.id, name: bm.name },
-    }),
+    openBookmarkTransfer: (tab) => set({ bookmarkTransferModal: tab }),
+    closeBookmarkTransfer: () => set({ bookmarkTransferModal: null }),
 
-  requestDeleteFolder: (folder) => {
-    const tree = get().bookmarkTree;
-    const childCount =
-      tree.folders.filter((f) => f.parent_id === folder.id).length +
-      tree.bookmarks.filter((b) => b.folder_id === folder.id).length;
-    set({
-      pendingDelete: {
-        kind: 'folder',
-        id: folder.id,
-        name: folder.name,
-        childCount,
-      },
-    });
-  },
+    exportBookmarksBundle: (includeSecrets) =>
+      get().transport.exportBookmarks(includeSecrets),
 
-  requestDeleteSftpEntry: (params) =>
-    set({
-      pendingDelete: {
-        kind: 'sftp',
-        ...params,
-      },
-    }),
+    importBookmarksBundle: async (bundle, mode) => {
+      const res = await get().transport.importBookmarks(bundle, mode);
+      await get().refreshBookmarks();
+      return res;
+    },
 
-  confirmPendingDelete: async () => {
-    const pending = get().pendingDelete;
-    if (!pending) return;
-    set({ pendingDelete: null });
-    if (pending.kind === 'bookmark') {
-      await get().removeBookmark(pending.id);
-    } else if (pending.kind === 'folder') {
-      await get().removeFolder(pending.id);
-    } else {
-      await get().transport.sftpRemove(
-        pending.sessionId,
-        pending.path,
-        pending.isDir
-      );
-      pending.onDone();
-    }
-  },
+    connectBookmark: async (bookmark) => {
+      const cfg = await get().transport.buildConfigFromBookmark(bookmark.id, {
+        cols: 100,
+        rows: 30,
+      });
+      get().openSessionTab(bookmark.name, cfg, bookmark.id);
+    },
 
-  cancelPendingDelete: () => set({ pendingDelete: null }),
+    updateSettings: async (settings) => {
+      set({ settings });
+      applySettingsToAllTerminals(settings);
+      try {
+        await get().transport.saveSettings(settings);
+      } catch (err) {
+        console.warn('Settings save failed:', err);
+      }
+    },
 
-  openBookmarkTransfer: (tab) => set({ bookmarkTransferModal: tab }),
-  closeBookmarkTransfer: () => set({ bookmarkTransferModal: null }),
+    getActivePane: () => {
+      const { tabs, activeTabId, activePaneId } = get();
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab) return null;
+      if (activePaneId) {
+        const found = findPane(tab.root, activePaneId);
+        if (found) return found;
+      }
+      return firstPane(tab.root);
+    },
+  };
+});
 
-  exportBookmarksBundle: (includeSecrets) =>
-    get().transport.exportBookmarks(includeSecrets),
-
-  importBookmarksBundle: async (bundle, mode) => {
-    const res = await get().transport.importBookmarks(bundle, mode);
-    await get().refreshBookmarks();
-    return res;
-  },
-
-  connectBookmark: async (bookmark) => {
-    const cfg = await get().transport.buildConfigFromBookmark(bookmark.id, {
-      cols: 100,
-      rows: 30,
-    });
-    get().openSessionTab(bookmark.name, cfg);
-  },
-
-  updateSettings: async (settings) => {
-    set({ settings });
-    applySettingsToAllTerminals(settings);
-    try {
-      await get().transport.saveSettings(settings);
-    } catch (err) {
-      console.warn('Settings save failed:', err);
-    }
-  },
-
-  getActivePane: () => {
-    const { tabs, activeTabId, activePaneId } = get();
-    const tab = tabs.find((t) => t.id === activeTabId);
-    if (!tab) return null;
-    if (activePaneId) {
-      const found = findPane(tab.root, activePaneId);
-      if (found) return found;
-    }
-    return firstPane(tab.root);
-  },
-}));
+function mapPaneAll(
+  node: SplitNode,
+  updater: (p: PaneNode) => PaneNode
+): SplitNode {
+  if (node.type === 'pane') return updater(node);
+  return {
+    ...node,
+    first: mapPaneAll(node.first, updater),
+    second: mapPaneAll(node.second, updater),
+  };
+}
 
 export function getProtocolBadge(protocol: ProtocolType): string {
   switch (protocol) {

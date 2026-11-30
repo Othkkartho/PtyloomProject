@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { Lock } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 
 export const MasterPasswordLockScreen: React.FC = () => {
+  const { t } = useI18n();
   const { unlockWithMasterPassword } = useAppStore();
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -16,7 +18,7 @@ export const MasterPasswordLockScreen: React.FC = () => {
     try {
       const ok = await unlockWithMasterPassword(password);
       if (!ok) {
-        setError('마스터 패스워드가 올바르지 않습니다.');
+        setError(t('lockScreenWrongPw'));
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
@@ -33,9 +35,11 @@ export const MasterPasswordLockScreen: React.FC = () => {
             <Lock size={20} />
           </div>
           <div>
-            <div style={{ fontWeight: 700, fontSize: 16 }}>Ptyloom 잠금</div>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>
+              {t('lockScreenTitle')}
+            </div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              프로그램을 사용하려면 마스터 패스워드를 입력해 주세요.
+              {t('lockScreenDesc')}
             </div>
           </div>
         </div>
@@ -43,7 +47,7 @@ export const MasterPasswordLockScreen: React.FC = () => {
         <input
           type="password"
           className="ssh-password-input"
-          placeholder="마스터 패스워드 입력"
+          placeholder={t('lockScreenPlaceholder')}
           autoFocus
           value={password}
           onChange={(e) => {
@@ -64,7 +68,7 @@ export const MasterPasswordLockScreen: React.FC = () => {
           disabled={!password || submitting}
           style={{ width: '100%', padding: '9px 14px' }}
         >
-          {submitting ? '확인 중...' : '잠금 해제'}
+          {submitting ? t('lockScreenChecking') : t('lockScreenUnlockBtn')}
         </button>
       </form>
     </div>

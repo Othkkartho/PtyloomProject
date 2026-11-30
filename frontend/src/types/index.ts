@@ -121,6 +121,31 @@ export interface BookmarkTree {
   bookmarks: Bookmark[];
 }
 
+export type AppLanguage = 'en' | 'ko';
+
+export interface CustomThemeTemplate {
+  id: string;
+  name: string;
+  is_light: boolean;
+  bg_base: string;
+  bg_surface: string;
+  bg_elevated: string;
+  border: string;
+  text_primary: string;
+  text_muted: string;
+  accent: string;
+  background: string;
+  foreground: string;
+  cursor: string;
+  selection_background: string;
+  red: string;
+  green: string;
+  yellow: string;
+  blue: string;
+  magenta: string;
+  cyan: string;
+}
+
 export interface AppSettings {
   theme: string;
   font_family: string;
@@ -131,7 +156,66 @@ export interface AppSettings {
   scrollback: number;
   confirm_on_close?: boolean;
   master_password_enabled?: boolean;
+  language: AppLanguage;
+  copy_on_select: boolean;
+  right_click_paste: boolean;
+  custom_themes: CustomThemeTemplate[];
   shortcuts: Record<string, string>;
+}
+
+export interface LayoutState {
+  view_zone: Record<DockViewId, DockZone>;
+  left_open: boolean;
+  left_active_view: DockViewId | null;
+  left_width: number;
+  right_open: boolean;
+  right_active_view: DockViewId | null;
+  right_width: number;
+  bottom_open: boolean;
+  bottom_active_view: DockViewId | null;
+  bottom_height: number;
+  broadcast_mode: BroadcastMode;
+}
+
+export interface SavedPaneNode {
+  id: string;
+  title: string;
+  protocol: ProtocolType;
+  bookmark_id?: string | null;
+  host?: string | null;
+  port?: number | null;
+  username?: string | null;
+  auth_type?: 'password' | 'private_key' | null;
+  key_path?: string | null;
+  shell?: string | null;
+  cwd?: string | null;
+  serial_port?: string | null;
+  baud_rate?: number | null;
+  encoding: string;
+}
+
+export type SavedSplitNode =
+  | ({ type: 'pane' } & SavedPaneNode)
+  | {
+      type: 'split';
+      id: string;
+      direction: SplitDirection;
+      ratio: number;
+      first: SavedSplitNode;
+      second: SavedSplitNode;
+    };
+
+export interface SavedTabItem {
+  id: string;
+  title: string;
+  root: SavedSplitNode;
+}
+
+export interface WorkspaceState {
+  layout: LayoutState;
+  tabs: SavedTabItem[];
+  active_tab_id: string | null;
+  active_pane_id: string | null;
 }
 
 export interface MasterPasswordStatus {
@@ -166,6 +250,7 @@ export interface QuickSshPromptState {
   host: string;
   port: number;
   username: string;
+  reconnectPaneId?: string;
 }
 
 export type QuickSshModalState =
@@ -173,6 +258,7 @@ export type QuickSshModalState =
   | { step: 'password'; target: QuickSshPromptState };
 
 export interface SaveFromPaneDraft {
+  sourcePaneId?: string;
   protocol: ProtocolType;
   name: string;
   host?: string;
@@ -187,7 +273,8 @@ export interface SaveFromPaneDraft {
 
 export type PendingCloseState =
   | { kind: 'pane'; tabId: string; paneId: string; title: string }
-  | { kind: 'tab'; tabId: string; title: string; paneCount: number };
+  | { kind: 'tab'; tabId: string; title: string; paneCount: number }
+  | { kind: 'app'; sessionCount: number; tabCount: number };
 
 export type PendingDeleteState =
   | { kind: 'bookmark'; id: string; name: string }
@@ -211,7 +298,8 @@ export type HostMenuEvent =
   | 'toggle-bottom-panel'
   | 'toggle-view-bookmarks'
   | 'toggle-view-broadcast'
-  | 'toggle-view-sftp';
+  | 'toggle-view-sftp'
+  | 'app-close-requested';
 
 export interface PaneNode {
   type: 'pane';
@@ -219,6 +307,8 @@ export interface PaneNode {
   title: string;
   protocol: ProtocolType;
   config: SessionConfig;
+  bookmarkId?: string | null;
+  needsReconnectPrompt?: boolean;
   sessionId: SessionId | null;
   status: 'connecting' | 'connected' | 'closed' | 'error';
   errorMessage?: string;

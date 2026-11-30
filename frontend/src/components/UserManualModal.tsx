@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, X } from 'lucide-react';
-import { USER_MANUAL_SECTIONS } from '../manual/manualContent';
+import { useI18n } from '../i18n';
+import { getManualSections } from '../manual/manualContent';
 import { useAppStore } from '../store/useAppStore';
 
 export const UserManualModal: React.FC = () => {
+  const { language, t } = useI18n();
   const {
     manualOpen,
     manualSectionId,
@@ -21,10 +23,12 @@ export const UserManualModal: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [manualOpen, setManualOpen]);
 
+  const sections = useMemo(() => getManualSections(language), [language]);
+
   const filteredSections = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return USER_MANUAL_SECTIONS;
-    return USER_MANUAL_SECTIONS.filter(
+    if (!q) return sections;
+    return sections.filter(
       (sec) =>
         sec.title.toLowerCase().includes(q) ||
         sec.summary.toLowerCase().includes(q) ||
@@ -34,14 +38,14 @@ export const UserManualModal: React.FC = () => {
             b.body.some((p) => p.toLowerCase().includes(q))
         )
     );
-  }, [filter]);
+  }, [filter, sections]);
 
   if (!manualOpen) return null;
 
   const activeSection =
     filteredSections.find((s) => s.id === manualSectionId) ??
     filteredSections[0] ??
-    USER_MANUAL_SECTIONS[0];
+    sections[0];
 
   return (
     <div className="modal-backdrop">
@@ -49,8 +53,8 @@ export const UserManualModal: React.FC = () => {
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <BookOpen size={16} />
-            <span>Ptyloom 사용자 매뉴얼</span>
-            <span className="mode-badge">v0.3.0</span>
+            <span>{t('manualModalTitle')}</span>
+            <span className="mode-badge">v0.4.0</span>
           </div>
           <button className="icon-btn" onClick={() => setManualOpen(false)}>
             <X size={16} />
@@ -61,7 +65,7 @@ export const UserManualModal: React.FC = () => {
           <nav className="manual-nav">
             <input
               type="text"
-              placeholder="매뉴얼 검색..."
+              placeholder={t('manualSearchPlaceholder')}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               style={{ marginBottom: 8 }}

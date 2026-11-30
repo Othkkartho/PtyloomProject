@@ -1,24 +1,25 @@
 import React, { useState } from 'react';
 import { FolderOpen, FolderTree, Radio } from 'lucide-react';
+import { useI18n, type MessageKey } from '../i18n';
 import { getViewsInZone, useAppStore } from '../store/useAppStore';
 import type { DockViewId, DockZone } from '../types';
 
 const VIEW_META: Record<
   DockViewId,
-  { label: string; shortcut: string; icon: React.FC<{ size?: number }> }
+  { labelKey: MessageKey; shortcut: string; icon: React.FC<{ size?: number }> }
 > = {
   bookmarks: {
-    label: '세션 북마크',
+    labelKey: 'viewBookmarks',
     shortcut: 'Ctrl+Shift+B',
     icon: ({ size = 18 }) => <FolderTree size={size} />,
   },
   broadcast: {
-    label: 'Broadcast 입력',
+    labelKey: 'viewBroadcast',
     shortcut: 'Ctrl+Shift+M',
     icon: ({ size = 18 }) => <Radio size={size} />,
   },
   sftp: {
-    label: 'SFTP 탐색기',
+    labelKey: 'viewSftp',
     shortcut: 'Ctrl+Shift+S',
     icon: ({ size = 18 }) => <FolderOpen size={size} />,
   },
@@ -29,6 +30,7 @@ interface ActivityBarProps {
 }
 
 export const ActivityBar: React.FC<ActivityBarProps> = ({ zone }) => {
+  const { t } = useI18n();
   const {
     viewZone,
     leftOpen,
@@ -90,7 +92,7 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ zone }) => {
         const meta = VIEW_META[viewId];
         const Icon = meta.icon;
         const active = isOpen && activeView === viewId;
-        const tooltip = `${meta.label} (${meta.shortcut})`;
+        const tooltip = `${t(meta.labelKey)} (${meta.shortcut})`;
         return (
           <button
             key={viewId}

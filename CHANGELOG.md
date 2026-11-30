@@ -8,10 +8,29 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
-## [Unreleased]
+## [0.4.0] - 2026-11-30
+
+### Added
+- **Session & Layout Persistence (`WorkspaceState`)**: Automatically persists open tabs, split-pane layouts, and Activity Bar dock positions/sizes (including SFTP explorer left/right/bottom placement) to SQLite and restores them on relaunch. Bookmark-backed sessions auto-reconnect; ad-hoc SSH password sessions prompt cleanly without storing plaintext credentials.
+- **Locked Per-Bookmark Encoding**: Changing character encoding inside a bookmark-linked terminal pane automatically updates and persists that encoding onto the bookmark in SQLite.
+- **File-Explorer Folder Picker (`FolderPicker`)**: Replaced the plain `<select>` dropdown in the New Connection / Bookmark modal with a searchable, collapsible nested folder tree picker.
+- **Internationalization (`en` / `ko`)**: Standardized English as the default UI, native menu, manual, and README language while adding full Korean (`한국어`) switching in Terminal Settings (live-updating both the React UI and Tauri native OS menus).
+- **Terminal Log Export**: Added an Export Log button to every terminal pane header to download scrollback contents as a timestamped `.log` file.
+- **Mouse Interaction Settings**: Added ON/OFF toggles in Terminal Settings for **Auto-copy text on drag selection** and **Paste on right-click**.
+- **OS System Font Discovery**: Added pure-Rust SFNT/TTC font parsing (`ptyloom_core::list_system_fonts`) to populate installed OS fonts in a searchable selector instead of manual text entry.
+- **Custom Color Templates (Up to 4)**: Added a modal editor (`CustomThemeModal`) to create, edit, and delete up to 4 custom color templates with full UI and ANSI color customization.
+- **Terminal Settings Tabs & Reset Defaults**: Organized Terminal Settings into **General**, **Colors**, and **Security** tabs and added a **Reset Defaults** button with confirmation.
+- **App Exit Confirmation Guard**: Closing the main window while sessions are active displays an exit confirmation dialog (`Close All & Exit`) before shutting down.
 
 ### Changed
+- **Terminology Standardization**: Renamed `터미널 커스터마이징 설정` -> `터미널 설정` (`Terminal Settings`), `컬러 스킴` -> `색깔 템플릿` (`Color Templates`), and `폰트 패밀리` -> `폰트` (`Font`).
+- **Built-in Color Templates**: Streamlined built-in templates to 4 presets (**GitHub Light**, **Pure White**, **Tokyo Night** [new default], **Dracula**).
+- **Color Template Apply Flow**: Selecting a template now updates the live preview only and applies globally when clicking **Save & Apply**.
+- **Font Size Control**: Replaced the range slider with a numeric input paired with a preset size dropdown (`8px`–`32px`).
 - **Project Rename (Conduit -> Ptyloom)**: Renamed the project, Rust workspace crates (`ptyloom-protocol`, `ptyloom-core`, `ptyloom-storage`), desktop & manager packages (`ptyloom-desktop`, `ptyloom-manager`), Tauri identifier (`dev.ptyloom.terminal`), SQLite DB (`ptyloom.db`), keyring service (`ptyloom-terminal`), master key fallback (`.ptyloom-master.key`), `ptyloom-manager` GitHub release endpoint (`Othkkartho/PtyloomProject`), frontend branding/manual, CI/CD release packaging, and documentation from Conduit to Ptyloom.
+
+### Removed
+- **Quick SSH Password Remembering**: Removed the `Remember` password checkbox and in-memory password retention from the Quick SSH Connect modal.
 
 ## [0.3.0] - 2026-11-26
 
