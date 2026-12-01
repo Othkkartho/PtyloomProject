@@ -9,19 +9,101 @@ use crate::backends::{
 use crate::encoding::{encode_input, resolve_encoding, StreamDecoder};
 use crate::stream::{run_output_pump, FlowController};
 use bytes::Bytes;
-use ptyloom_protocol::{SessionConfig, SessionId, SessionInfo, SftpEntry, TerminalSize};
 use dashmap::DashMap;
 use encoding_rs::Encoding;
-use std::sync::atomic::{AtomicU32, Ordering};
+use ptyloom_protocol::{
+    SessionConfig, SessionId, SessionInfo, SftpEntry, SftpSessionInfo, TerminalSize,
+};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
-use tokio::sync::mpsc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::{mpsc, Notify};
+use tokio::task::AbortHandle;
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn spawn_startup_command_task(
+    backend: Arc<dyn SessionBackend>,
+    encoding: Arc<RwLock<&'static Encoding>>,
+    last_activity_ms: Arc<AtomicU64>,
+    first_output_notify: Arc<Notify>,
+    startup_command: String,
+) -> AbortHandle {
+    let lines: Vec<String> = startup_command
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    let handle = tokio::spawn(async move {
+        if lines.is_empty() {
+            return;
+        }
+        let _ = tokio::time::timeout(
+            Duration::from_millis(1500),
+            first_output_notify.notified(),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        for (idx, line) in lines.iter().enumerate() {
+            let enc = *encoding.read().unwrap_or_else(|e| e.into_inner());
+            let payload = encode_input(enc, Bytes::from(format!("{line}\r")));
+            if backend.write(payload).await.is_err() {
+                break;
+            }
+            last_activity_ms.store(now_epoch_ms(), Ordering::Release);
+            if idx + 1 < lines.len() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    });
+    handle.abort_handle()
+}
+
+fn spawn_keepalive_task(
+    backend: Arc<dyn SessionBackend>,
+    encoding: Arc<RwLock<&'static Encoding>>,
+    last_activity_ms: Arc<AtomicU64>,
+    interval_secs: u32,
+) -> AbortHandle {
+    let threshold_ms = (interval_secs as u64).saturating_mul(1000);
+    let tick_ms = (threshold_ms / 2).clamp(200, 1000);
+    let handle = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_millis(tick_ms));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // Consume initial immediate tick
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let elapsed = now_epoch_ms().saturating_sub(last_activity_ms.load(Ordering::Acquire));
+            if elapsed >= threshold_ms {
+                let enc = *encoding.read().unwrap_or_else(|e| e.into_inner());
+                let payload = encode_input(enc, Bytes::from_static(b"\r"));
+                match backend.write(payload).await {
+                    Ok(()) => {
+                        last_activity_ms.store(now_epoch_ms(), Ordering::Release);
+                    }
+                    Err(SessionError::Closed) | Err(_) => break,
+                }
+            }
+        }
+    });
+    handle.abort_handle()
+}
 
 struct SessionEntry {
     info: SessionInfo,
     backend: Arc<dyn SessionBackend>,
     flow: Arc<FlowController>,
     encoding: Arc<RwLock<&'static Encoding>>,
+    last_activity_ms: Arc<AtomicU64>,
+    bg_tasks: Vec<AbortHandle>,
 }
 
 pub struct SessionManager {
@@ -50,6 +132,8 @@ impl SessionManager {
         let flow = FlowController::new();
         let initial_enc = resolve_encoding(config.encoding());
         let enc_state = Arc::new(RwLock::new(initial_enc));
+        let startup_command = config.startup_command().map(str::to_string);
+        let keepalive_interval_secs = config.keepalive_interval_secs();
 
         let (protocol, label, backend): (String, String, Arc<dyn SessionBackend>) = match config {
             SessionConfig::LocalPty { shell, cwd, size, .. } => {
@@ -83,6 +167,33 @@ impl SessionManager {
             }
         };
 
+        let last_activity_ms = Arc::new(AtomicU64::new(now_epoch_ms()));
+        let first_output_notify = Arc::new(Notify::new());
+        let first_output_seen = Arc::new(AtomicBool::new(false));
+
+        let mut bg_tasks = Vec::new();
+        if let Some(cmd) = startup_command {
+            if !cmd.trim().is_empty() {
+                bg_tasks.push(spawn_startup_command_task(
+                    Arc::clone(&backend),
+                    Arc::clone(&enc_state),
+                    Arc::clone(&last_activity_ms),
+                    Arc::clone(&first_output_notify),
+                    cmd,
+                ));
+            }
+        }
+        if let Some(secs) = keepalive_interval_secs {
+            if secs > 0 {
+                bg_tasks.push(spawn_keepalive_task(
+                    Arc::clone(&backend),
+                    Arc::clone(&enc_state),
+                    Arc::clone(&last_activity_ms),
+                    secs,
+                ));
+            }
+        }
+
         self.sessions.insert(
             id,
             SessionEntry {
@@ -94,6 +205,8 @@ impl SessionManager {
                 backend,
                 flow: Arc::clone(&flow),
                 encoding: Arc::clone(&enc_state),
+                last_activity_ms,
+                bg_tasks,
             },
         );
 
@@ -105,6 +218,9 @@ impl SessionManager {
             let decoded = decoder.decode_chunk(chunk);
             if decoded.is_empty() {
                 return true;
+            }
+            if !first_output_seen.swap(true, Ordering::AcqRel) {
+                first_output_notify.notify_waiters();
             }
             on_output(decoded)
         }));
@@ -185,22 +301,29 @@ impl SessionManager {
     }
 
     pub async fn write(&self, id: SessionId, data: Bytes) -> Result<(), SessionError> {
-        let (backend, enc) = self
+        let (backend, enc, last_activity) = self
             .sessions
             .get(&id)
             .map(|e| {
                 let enc = *e.encoding.read().unwrap_or_else(|err| err.into_inner());
-                (Arc::clone(&e.backend), enc)
+                (
+                    Arc::clone(&e.backend),
+                    enc,
+                    Arc::clone(&e.last_activity_ms),
+                )
             })
             .ok_or(SessionError::NotFound(id))?;
+        last_activity.store(now_epoch_ms(), Ordering::Release);
         let wire = encode_input(enc, data);
         backend.write(wire).await
     }
 
     /// Zero-copy broadcast fan-out using `Bytes::clone`
     pub async fn broadcast(&self, ids: &[SessionId], data: Bytes) {
+        let now = now_epoch_ms();
         for &id in ids {
             if let Some(entry) = self.sessions.get(&id) {
+                entry.last_activity_ms.store(now, Ordering::Release);
                 let backend = Arc::clone(&entry.backend);
                 let enc = *entry.encoding.read().unwrap_or_else(|err| err.into_inner());
                 let payload = encode_input(enc, data.clone());
@@ -228,9 +351,19 @@ impl SessionManager {
 
     pub async fn close(&self, id: SessionId) -> Result<(), SessionError> {
         if let Some((_, entry)) = self.sessions.remove(&id) {
+            for handle in &entry.bg_tasks {
+                handle.abort();
+            }
             entry.backend.close().await?;
         }
         Ok(())
+    }
+
+    pub async fn close_all(&self) {
+        let ids: Vec<SessionId> = self.sessions.iter().map(|e| *e.key()).collect();
+        for id in ids {
+            let _ = self.close(id).await;
+        }
     }
 
     async fn get_sftp(&self, id: SessionId) -> Result<Arc<SftpClient>, SessionError> {
@@ -240,6 +373,10 @@ impl SessionManager {
             .map(|e| Arc::clone(&e.backend))
             .ok_or(SessionError::NotFound(id))?;
         backend.sftp().await
+    }
+
+    pub async fn sftp_init(&self, id: SessionId) -> Result<SftpSessionInfo, SessionError> {
+        Ok(self.get_sftp(id).await?.session_info())
     }
 
     pub async fn sftp_list_dir(&self, id: SessionId, path: &str) -> Result<Vec<SftpEntry>, SessionError> {
@@ -269,6 +406,140 @@ impl SessionManager {
         path: &str,
         is_dir: bool,
     ) -> Result<(), SessionError> {
-        self.get_sftp(id).await?.remove(path, is_dir).await
+        self.get_sftp(id).await?.remove_recursive(path, is_dir).await
+    }
+
+    pub async fn sftp_rename(
+        &self,
+        id: SessionId,
+        from: &str,
+        to: &str,
+    ) -> Result<(), SessionError> {
+        self.get_sftp(id).await?.rename(from, to).await
+    }
+
+    pub async fn sftp_chmod(
+        &self,
+        id: SessionId,
+        path: &str,
+        mode: u32,
+    ) -> Result<(), SessionError> {
+        self.get_sftp(id).await?.chmod(path, mode).await
+    }
+
+    pub async fn sftp_download_to_path(
+        &self,
+        id: SessionId,
+        remote_path: &str,
+        local_path: &Path,
+        is_dir: bool,
+    ) -> Result<u64, SessionError> {
+        self.get_sftp(id)
+            .await?
+            .download_to_local(remote_path, local_path, is_dir)
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use tokio::sync::Mutex;
+
+    struct MockBackend {
+        writes: Mutex<Vec<Bytes>>,
+        closed: AtomicBool,
+    }
+
+    impl MockBackend {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                writes: Mutex::new(Vec::new()),
+                closed: AtomicBool::new(false),
+            })
+        }
+
+        async fn take_writes(&self) -> Vec<Bytes> {
+            let mut g = self.writes.lock().await;
+            std::mem::take(&mut *g)
+        }
+    }
+
+    #[async_trait]
+    impl SessionBackend for MockBackend {
+        async fn write(&self, data: Bytes) -> Result<(), SessionError> {
+            if self.closed.load(Ordering::Acquire) {
+                return Err(SessionError::Closed);
+            }
+            self.writes.lock().await.push(data);
+            Ok(())
+        }
+
+        async fn resize(&self, _size: TerminalSize) -> Result<(), SessionError> {
+            Ok(())
+        }
+
+        async fn close(&self) -> Result<(), SessionError> {
+            self.closed.store(true, Ordering::Release);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_command_sends_lines_with_cr_after_first_output() {
+        let backend = MockBackend::new();
+        let enc = Arc::new(RwLock::new(encoding_rs::UTF_8));
+        let last_activity = Arc::new(AtomicU64::new(now_epoch_ms()));
+        let notify = Arc::new(Notify::new());
+
+        let _handle = spawn_startup_command_task(
+            Arc::clone(&backend) as Arc<dyn SessionBackend>,
+            enc,
+            last_activity,
+            Arc::clone(&notify),
+            "su - testuser\nwhoami\n".into(),
+        );
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(backend.take_writes().await.is_empty());
+
+        notify.notify_waiters();
+        tokio::time::sleep(Duration::from_millis(650)).await;
+
+        let writes = backend.take_writes().await;
+        let combined: Vec<String> = writes
+            .into_iter()
+            .map(|b| String::from_utf8_lossy(&b).to_string())
+            .collect();
+        assert_eq!(combined, vec!["su - testuser\r", "whoami\r"]);
+    }
+
+    #[tokio::test]
+    async fn keepalive_sends_enter_after_idle_and_cancels_on_close() {
+        let backend = MockBackend::new();
+        let enc = Arc::new(RwLock::new(encoding_rs::UTF_8));
+        let last_activity = Arc::new(AtomicU64::new(now_epoch_ms().saturating_sub(1500)));
+
+        let handle = spawn_keepalive_task(
+            Arc::clone(&backend) as Arc<dyn SessionBackend>,
+            enc,
+            last_activity,
+            1,
+        );
+
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let writes = backend.take_writes().await;
+        assert!(
+            !writes.is_empty(),
+            "Expected keepalive CR write after idle threshold"
+        );
+        assert_eq!(writes[0].as_ref(), b"\r");
+
+        handle.abort();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let _ = backend.take_writes().await;
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert!(backend.take_writes().await.is_empty());
     }
 }

@@ -1,10 +1,11 @@
 use crate::backend::{SessionBackend, SessionError};
-use crate::backends::sftp::SftpClient;
+use crate::backends::sftp::{detect_remote_os, parse_etc_passwd_or_group, SftpClient};
 use async_trait::async_trait;
 use bytes::Bytes;
-use ptyloom_protocol::{SshAuth, TerminalSize};
+use ptyloom_protocol::{RemoteOsKind, SshAuth, TerminalSize};
 use russh::{client, ChannelMsg};
 use russh_sftp::client::SftpSession;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -243,6 +244,33 @@ impl SshBackend {
         });
         Ok(())
     }
+
+    /// Runs a short-lived non-interactive command over an exec channel (e.g. OS detection).
+    pub async fn exec_oneshot(&self, command: &str) -> Option<String> {
+        let mut channel = self.handle.channel_open_session().await.ok()?;
+        channel.exec(true, command).await.ok()?;
+        let mut out = Vec::new();
+        let res = tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => out.extend_from_slice(&data),
+                    ChannelMsg::Eof | ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        let _ = channel.close().await;
+        if res.is_err() && out.is_empty() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out).trim().to_string();
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
 }
 
 #[async_trait]
@@ -285,7 +313,42 @@ impl SessionBackend for SshBackend {
         let sftp_session = SftpSession::new(channel.into_stream())
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))?;
-        let client = Arc::new(SftpClient::new(sftp_session));
+
+        let home_dir = sftp_session
+            .canonicalize(".")
+            .await
+            .unwrap_or_else(|_| ".".into());
+
+        let initial_os = detect_remote_os(&home_dir, None);
+        let remote_os = if initial_os == RemoteOsKind::Windows {
+            RemoteOsKind::Windows
+        } else {
+            let uname = self.exec_oneshot("uname -s").await;
+            detect_remote_os(&home_dir, uname.as_deref())
+        };
+
+        let (uid_map, gid_map) = if matches!(remote_os, RemoteOsKind::Linux | RemoteOsKind::Macos)
+        {
+            let passwd_bytes = sftp_session.read("/etc/passwd").await.ok();
+            let group_bytes = sftp_session.read("/etc/group").await.ok();
+            let uids = passwd_bytes
+                .map(|b| parse_etc_passwd_or_group(&String::from_utf8_lossy(&b)))
+                .unwrap_or_default();
+            let gids = group_bytes
+                .map(|b| parse_etc_passwd_or_group(&String::from_utf8_lossy(&b)))
+                .unwrap_or_default();
+            (uids, gids)
+        } else {
+            (HashMap::new(), HashMap::new())
+        };
+
+        let client = Arc::new(SftpClient::new(
+            sftp_session,
+            home_dir,
+            remote_os,
+            uid_map,
+            gid_map,
+        ));
         *guard = Some(Arc::clone(&client));
         Ok(client)
     }

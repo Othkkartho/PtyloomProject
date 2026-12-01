@@ -18,6 +18,32 @@ use subtle::ConstantTimeEq;
 use thiserror::Error;
 
 const MASTER_PW_ITERATIONS: u32 = 100_000;
+pub const MAX_FOLDER_DEPTH: usize = 3;
+
+fn validate_folder_hierarchy(
+    parent_map: &HashMap<String, Option<String>>,
+) -> Result<(), StorageError> {
+    for id in parent_map.keys() {
+        let mut visited = HashSet::new();
+        let mut depth = 0usize;
+        let mut cur = Some(id.as_str());
+        while let Some(node_id) = cur {
+            if !visited.insert(node_id) {
+                return Err(StorageError::Invalid(
+                    "Folder hierarchy cycle detected".into(),
+                ));
+            }
+            depth += 1;
+            if depth > MAX_FOLDER_DEPTH {
+                return Err(StorageError::Invalid(
+                    "group은 3 depth 이상으로 생성이 불가능 합니다.".into(),
+                ));
+            }
+            cur = parent_map.get(node_id).and_then(|p| p.as_deref());
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredMasterPassword {
@@ -118,6 +144,8 @@ impl StorageRepository {
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 port_forwards_json TEXT NOT NULL DEFAULT '[]',
                 notes TEXT NOT NULL DEFAULT '',
+                startup_command TEXT NULL,
+                keepalive_interval_secs INTEGER NULL,
                 updated_at INTEGER NOT NULL
             );
 
@@ -141,9 +169,11 @@ impl StorageRepository {
             ",
         )?;
 
-        // Migrate existing databases created prior to `sort_order` / `encoding` on bookmarks
+        // Migrate existing databases created prior to `sort_order` / `encoding` / `startup_command` / `keepalive_interval_secs` on bookmarks
         let mut has_sort_order = false;
         let mut has_encoding = false;
+        let mut has_startup_command = false;
+        let mut has_keepalive_interval_secs = false;
         {
             let mut stmt = conn.prepare("PRAGMA table_info(bookmarks)")?;
             let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
@@ -151,6 +181,8 @@ impl StorageRepository {
                 match col?.as_str() {
                     "sort_order" => has_sort_order = true,
                     "encoding" => has_encoding = true,
+                    "startup_command" => has_startup_command = true,
+                    "keepalive_interval_secs" => has_keepalive_interval_secs = true,
                     _ => {}
                 }
             }
@@ -164,6 +196,18 @@ impl StorageRepository {
         if !has_encoding {
             conn.execute(
                 "ALTER TABLE bookmarks ADD COLUMN encoding TEXT NOT NULL DEFAULT 'utf-8'",
+                [],
+            )?;
+        }
+        if !has_startup_command {
+            conn.execute(
+                "ALTER TABLE bookmarks ADD COLUMN startup_command TEXT NULL",
+                [],
+            )?;
+        }
+        if !has_keepalive_interval_secs {
+            conn.execute(
+                "ALTER TABLE bookmarks ADD COLUMN keepalive_interval_secs INTEGER NULL",
                 [],
             )?;
         }
@@ -190,7 +234,8 @@ impl StorageRepository {
         let mut b_stmt = conn.prepare(
             "SELECT id, folder_id, name, protocol, host, port, username, shell, cwd,
                     serial_port, baud_rate, auth_type, key_path, credential_id,
-                    encoding, sort_order, port_forwards_json, notes
+                    encoding, sort_order, port_forwards_json, notes,
+                    startup_command, keepalive_interval_secs
              FROM bookmarks ORDER BY sort_order ASC, name ASC",
         )?;
         let bookmarks = b_stmt
@@ -216,6 +261,10 @@ impl StorageRepository {
                     sort_order: row.get(15)?,
                     port_forwards,
                     notes: row.get(17)?,
+                    startup_command: row.get(18)?,
+                    keepalive_interval_secs: row
+                        .get::<_, Option<i64>>(19)?
+                        .and_then(|v| u32::try_from(v).ok()),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -225,6 +274,25 @@ impl StorageRepository {
 
     pub fn upsert_folder(&self, folder: &Folder) -> Result<(), StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+        if folder.parent_id.as_deref() == Some(folder.id.as_str()) {
+            return Err(StorageError::Invalid(
+                "Folder cannot be its own parent".into(),
+            ));
+        }
+        let mut parent_map: HashMap<String, Option<String>> = HashMap::new();
+        {
+            let mut stmt = conn.prepare("SELECT id, parent_id FROM folders")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })?;
+            for row in rows {
+                let (id, pid) = row?;
+                parent_map.insert(id, pid);
+            }
+        }
+        parent_map.insert(folder.id.clone(), folder.parent_id.clone());
+        validate_folder_hierarchy(&parent_map)?;
+
         conn.execute(
             "INSERT INTO folders (id, parent_id, name, sort_order)
              VALUES (?1, ?2, ?3, ?4)
@@ -308,8 +376,9 @@ impl StorageRepository {
             "INSERT INTO bookmarks (
                 id, folder_id, name, protocol, host, port, username, shell, cwd,
                 serial_port, baud_rate, auth_type, key_path, credential_id,
-                encoding, sort_order, port_forwards_json, notes, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                encoding, sort_order, port_forwards_json, notes,
+                startup_command, keepalive_interval_secs, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
              ON CONFLICT(id) DO UPDATE SET
                 folder_id = excluded.folder_id,
                 name = excluded.name,
@@ -328,6 +397,8 @@ impl StorageRepository {
                 sort_order = excluded.sort_order,
                 port_forwards_json = excluded.port_forwards_json,
                 notes = excluded.notes,
+                startup_command = excluded.startup_command,
+                keepalive_interval_secs = excluded.keepalive_interval_secs,
                 updated_at = excluded.updated_at",
             params![
                 bookmark_to_save.id,
@@ -348,6 +419,8 @@ impl StorageRepository {
                 bookmark_to_save.sort_order,
                 pf_json,
                 bookmark_to_save.notes,
+                bookmark_to_save.startup_command,
+                bookmark_to_save.keepalive_interval_secs.map(|v| v as i64),
                 now
             ],
         )?;
@@ -355,11 +428,11 @@ impl StorageRepository {
     }
 
     /// Updates folder parent/sort_order and bookmark folder_id/sort_order atomically,
-    /// rejecting any folder hierarchy cycles.
+    /// rejecting any folder hierarchy cycles or depth > MAX_FOLDER_DEPTH.
     pub fn reorder_tree(&self, req: &TreeReorderRequest) -> Result<(), StorageError> {
         let mut conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
 
-        // Build full folder parent map after applying requested changes to validate cycles
+        // Build full folder parent map after applying requested changes to validate cycles & depth
         let mut parent_map: HashMap<String, Option<String>> = HashMap::new();
         {
             let mut stmt = conn.prepare("SELECT id, parent_id FROM folders")?;
@@ -379,16 +452,7 @@ impl StorageRepository {
                 parent_map.insert(fp.id.clone(), fp.parent_id.clone());
             }
         }
-        for id in parent_map.keys() {
-            let mut visited = HashSet::new();
-            let mut cur = Some(id.as_str());
-            while let Some(node_id) = cur {
-                if !visited.insert(node_id) {
-                    return Err(StorageError::Invalid("Folder hierarchy cycle detected".into()));
-                }
-                cur = parent_map.get(node_id).and_then(|p| p.as_deref());
-            }
-        }
+        validate_folder_hierarchy(&parent_map)?;
 
         let tx = conn.transaction()?;
         for fp in &req.folders {
@@ -853,6 +917,8 @@ impl StorageRepository {
                     auth,
                     size,
                     encoding,
+                    startup_command: bm.startup_command,
+                    keepalive_interval_secs: bm.keepalive_interval_secs,
                 })
             }
             "serial" => Ok(SessionConfig::Serial(SerialConfig {
@@ -862,18 +928,24 @@ impl StorageRepository {
                 parity: Default::default(),
                 stop_bits: 1,
                 encoding,
+                startup_command: bm.startup_command,
+                keepalive_interval_secs: bm.keepalive_interval_secs,
             })),
             "telnet" => Ok(SessionConfig::Telnet(TelnetConfig {
                 host: bm.host.unwrap_or_else(|| "127.0.0.1".into()),
                 port: bm.port.unwrap_or(23),
                 size,
                 encoding,
+                startup_command: bm.startup_command,
+                keepalive_interval_secs: bm.keepalive_interval_secs,
             })),
             _ => Ok(SessionConfig::LocalPty {
                 shell: bm.shell,
                 cwd: bm.cwd,
                 size,
                 encoding,
+                startup_command: bm.startup_command,
+                keepalive_interval_secs: bm.keepalive_interval_secs,
             }),
         }
     }
@@ -913,6 +985,8 @@ mod tests {
             sort_order: 0,
             port_forwards: vec![],
             notes: "Main node".into(),
+            startup_command: None,
+            keepalive_interval_secs: None,
         };
         repo.upsert_bookmark(&bm, Some("my-secret-pass")).unwrap();
 
@@ -1007,6 +1081,8 @@ mod tests {
                 sort_order: 0,
                 port_forwards: vec![],
                 notes: String::new(),
+                startup_command: None,
+                keepalive_interval_secs: None,
             },
             None,
         )
@@ -1059,6 +1135,8 @@ mod tests {
                 sort_order: 1,
                 port_forwards: vec![],
                 notes: String::new(),
+                startup_command: None,
+                keepalive_interval_secs: None,
             },
             None,
         )
@@ -1133,6 +1211,8 @@ mod tests {
                 sort_order: 0,
                 port_forwards: vec![],
                 notes: String::new(),
+                startup_command: None,
+                keepalive_interval_secs: None,
             },
             Some("s3cr3t"),
         )
@@ -1206,6 +1286,8 @@ mod tests {
             sort_order: 0,
             port_forwards: vec![],
             notes: String::new(),
+            startup_command: None,
+            keepalive_interval_secs: None,
         };
         repo.upsert_bookmark(&bm, Some("pw")).unwrap();
         let tree = repo.list_tree().unwrap();
@@ -1239,6 +1321,8 @@ mod tests {
             sort_order: 0,
             port_forwards: vec![],
             notes: String::new(),
+            startup_command: None,
+            keepalive_interval_secs: None,
         };
 
         repo.upsert_bookmark(&make_bm("b1", "Prod Server"), None).unwrap();
@@ -1279,6 +1363,8 @@ mod tests {
                 sort_order: 0,
                 port_forwards: vec![],
                 notes: String::new(),
+                startup_command: None,
+                keepalive_interval_secs: None,
             },
             Some("secret"),
         )
@@ -1357,6 +1443,8 @@ mod tests {
             sort_order: 0,
             port_forwards: vec![],
             notes: String::new(),
+            startup_command: None,
+            keepalive_interval_secs: None,
         };
         repo.upsert_bookmark(&bm, None).unwrap();
 
@@ -1408,6 +1496,8 @@ mod tests {
                 serial_port: None,
                 baud_rate: None,
                 encoding: "euc-kr".into(),
+                startup_command: None,
+                keepalive_interval_secs: None,
             }),
         });
 
@@ -1474,5 +1564,109 @@ mod tests {
         assert!(parsed.copy_on_select);
         assert!(parsed.right_click_paste);
         assert!(parsed.custom_themes.is_empty());
+        assert_eq!(parsed.keepalive_interval_secs, 0);
+    }
+
+    #[test]
+    fn folder_depth_limit_enforced_in_upsert_and_reorder() {
+        use ptyloom_protocol::FolderPosition;
+
+        let repo = StorageRepository::open_in_memory().unwrap();
+        let make_folder = |id: &str, parent_id: Option<&str>, name: &str| Folder {
+            id: id.into(),
+            parent_id: parent_id.map(str::to_string),
+            name: name.into(),
+            sort_order: 0,
+        };
+
+        repo.upsert_folder(&make_folder("f1", None, "test1")).unwrap();
+        repo.upsert_folder(&make_folder("f2", Some("f1"), "test2")).unwrap();
+        repo.upsert_folder(&make_folder("f3", Some("f2"), "test3")).unwrap();
+
+        // Depth 4 must be rejected on upsert_folder
+        let err = repo.upsert_folder(&make_folder("f4", Some("f3"), "test4"));
+        assert!(err.is_err());
+
+        // Creating a bookmark inside a depth-3 folder is allowed
+        repo.upsert_bookmark(
+            &Bookmark {
+                id: "bm-d3".into(),
+                folder_id: Some("f3".into()),
+                name: "Depth 3 Session".into(),
+                protocol: "local_pty".into(),
+                host: None,
+                port: None,
+                username: None,
+                shell: None,
+                cwd: None,
+                serial_port: None,
+                baud_rate: None,
+                auth_type: None,
+                key_path: None,
+                credential_id: None,
+                encoding: "utf-8".into(),
+                sort_order: 0,
+                port_forwards: vec![],
+                notes: String::new(),
+                startup_command: None,
+                keepalive_interval_secs: None,
+            },
+            None,
+        )
+        .unwrap();
+
+        // Moving a root folder with a child underneath a depth-2 folder would create depth 4 -> reject
+        repo.upsert_folder(&make_folder("g1", None, "g1")).unwrap();
+        repo.upsert_folder(&make_folder("g2", Some("g1"), "g2")).unwrap();
+        let bad_move = repo.reorder_tree(&TreeReorderRequest {
+            folders: vec![FolderPosition {
+                id: "g1".into(),
+                parent_id: Some("f2".into()),
+                sort_order: 0,
+            }],
+            bookmarks: vec![],
+        });
+        assert!(bad_move.is_err());
+    }
+
+    #[test]
+    fn startup_command_and_keepalive_persist_in_bookmark_and_config() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        let bm = Bookmark {
+            id: "bm-su".into(),
+            folder_id: None,
+            name: "Su Target".into(),
+            protocol: "ssh".into(),
+            host: Some("10.0.0.15".into()),
+            port: Some(22),
+            username: Some("admin".into()),
+            shell: None,
+            cwd: None,
+            serial_port: None,
+            baud_rate: None,
+            auth_type: Some("password".into()),
+            key_path: None,
+            credential_id: None,
+            encoding: "utf-8".into(),
+            sort_order: 0,
+            port_forwards: vec![],
+            notes: String::new(),
+            startup_command: Some("su - testuser".into()),
+            keepalive_interval_secs: Some(30),
+        };
+        repo.upsert_bookmark(&bm, Some("pw")).unwrap();
+
+        let tree = repo.list_tree().unwrap();
+        assert_eq!(
+            tree.bookmarks[0].startup_command.as_deref(),
+            Some("su - testuser")
+        );
+        assert_eq!(tree.bookmarks[0].keepalive_interval_secs, Some(30));
+
+        let cfg = repo
+            .build_session_config("bm-su", TerminalSize::default())
+            .unwrap();
+        assert_eq!(cfg.startup_command(), Some("su - testuser"));
+        assert_eq!(cfg.keepalive_interval_secs(), Some(30));
     }
 }

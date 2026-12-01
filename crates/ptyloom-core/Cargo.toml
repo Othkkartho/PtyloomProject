@@ -18,3 +18,6 @@ russh-keys.workspace = true
 russh-sftp.workspace = true
 tokio-serial.workspace = true
 encoding_rs.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
