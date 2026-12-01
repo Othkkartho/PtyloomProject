@@ -1,4 +1,4 @@
-# 04. Ptyloom User Manual (v0.4.0)
+# 04. Ptyloom User Manual (v0.5.0)
 
 > This document mirrors the built-in **User Manual modal (`F1` or top-bar `Manual` button)**. You can also switch between **English (default)** and **Korean (`한국어`)** inside **Terminal Settings (`Ctrl+,`) -> General -> Language**.
 
@@ -15,10 +15,11 @@
 
 ## 2. Multi-Protocol, Quick SSH & Encoding Lock
 
-- **Quick SSH Connect (`Ctrl+Shift+E` or `New Connection`)**: Enter `user@host` or `user@host:port`, then supply your password on the next screen to connect immediately without saving a bookmark (password remembering has been removed for security).
-- **Save to Bookmarks (`Ctrl+Shift+D`) & Folder Picker**: Save active sessions or create new bookmarks using the **file-explorer-style Folder Picker** with live folder search and collapsible nested trees.
+- **Quick SSH Connect (`Ctrl+Shift+E` or `New Connection`)**: Enter `user@host` or `user@host:port`, then supply your password (and an optional post-connect startup command such as `su - testuser`) on the next screen to connect immediately without saving a bookmark.
+- **Save to Bookmarks (`Ctrl+Shift+D`) & Folder Picker**: Save active sessions or create new bookmarks using the **file-explorer-style Folder Picker** with live folder search and collapsible nested trees (bookmark folders support up to 3 depth levels).
+- **Startup Commands & Keep-Alive**: Configure a command to run automatically right after connection and an optional keep-alive interval (in seconds, sending periodic Enter input) per bookmark or globally in Settings.
 - **Locked Per-Bookmark Encoding**: Changing character encoding (`UTF-8`, `EUC-KR`, `Shift_JIS`, `GBK`, etc.) in the header of a bookmark-backed terminal automatically updates and locks that encoding onto the bookmark.
-- **Export Terminal Log**: Click the **Export Log** button in any terminal header to download its scrollback buffer as a `.log` file.
+- **Export Terminal Log & Bookmarks**: Click **Export Log** in any terminal header (`.log`) or **Export Bookmarks** (`.json`) to choose a save location via a native Save File dialog.
 
 ---
 
@@ -36,7 +37,11 @@
 ## 4. Activity Bar, SFTP Explorer & Security
 
 - **Dockable Panels**: Drag Activity Bar icons between the left, right, and bottom rails; their positions and sizes persist across restarts.
-- **SFTP File Explorer (`Ctrl+Shift+S`)**: Browse remote directories, drag & drop files to upload, download files, create folders, and delete entries over your active SSH session.
+- **SFTP File Explorer (`Ctrl+Shift+S`)**:
+  - Opens at your active terminal's current working directory (when detected) or the account home directory.
+  - Displays OS-adaptive columns (**Name**, **Size**, **Modified** on Windows; plus **Permissions** and **Owner/Group** on Linux/macOS/Unix), supports column sorting, and lets you switch size units (**B / KB / MB / GB**) by right-clicking the **Size** header.
+  - Right-click any entry to **Download**, **Rename**, **Change Permissions (`chmod`)**, or **Delete** (with confirmation).
+  - Switch to the **History** tab to inspect pending, failed, and succeeded transfers (cleared automatically when closing SFTP/app, or via right-click **Clear All**).
 - **Envelope Encryption & Master Password**: A single 256-bit master key is stored in the OS keyring while bookmark credentials are encrypted with `AES-256-GCM` in SQLite. Startup Master Password lock can be enabled in **Terminal Settings -> Security**.
 
 ---
@@ -45,9 +50,8 @@
 
 - **General Tab**:
   - **Language**: `English` (default) or `한국어`.
-  - **Font**: Searchable list of OS-installed system fonts with live sample preview.
-  - **Font Size**: Direct numeric input (`8`–`48` px) paired with a preset size dropdown.
-  - **Mouse Interaction**, **Ligatures**, **Cursor Style/Blink**, **Scrollback**, and **Session Close Behavior**.
+  - **Font & Font Size**: Compact searchable dropdown comboboxes with LIKE substring filtering and live sample preview.
+  - **Mouse Interaction**, **Ligatures**, **Cursor Style/Blink**, **Scrollback**, **Keep-Alive Input Interval**, and **Session Close Behavior**.
 - **Colors Tab**:
   - **Built-in Color Templates (4)**: `GitHub Light`, `Pure White`, `Tokyo Night` (default), `Dracula`.
   - **Custom Color Templates (Up to 4)**: Create, edit, and delete custom templates with full UI and ANSI color pickers.
@@ -55,6 +59,9 @@
 - **Security Tab & Reset Defaults**:
   - Manage **Master Password** or **Reset Saved Sessions**.
   - Click **Reset Defaults** in the settings footer to restore default terminal settings.
+- **Updates Tab & Uninstaller**:
+  - Check GitHub Releases for new versions and run **Download & Update Now** directly inside **Terminal Settings -> Updates** (the app closes automatically to replace files and relaunches).
+  - Use the bundled `uninstaller` executable (`uninstaller.exe` on Windows, `./uninstaller` on macOS/Linux) when you want to completely remove Ptyloom and its data.
 
 ---
 
