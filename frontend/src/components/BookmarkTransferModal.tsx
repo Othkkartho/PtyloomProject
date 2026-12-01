@@ -7,6 +7,7 @@ import type { BookmarkExportBundle, ImportMode } from '../types';
 export const BookmarkTransferModal: React.FC = () => {
   const { t } = useI18n();
   const {
+    transport,
     bookmarkTransferModal,
     openBookmarkTransfer,
     closeBookmarkTransfer,
@@ -50,19 +51,18 @@ export const BookmarkTransferModal: React.FC = () => {
     try {
       const bundle = await exportBookmarksBundle(includeSecrets);
       const json = JSON.stringify(bundle, null, 2);
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
       const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `ptyloom-bookmarks-${dateStamp}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const savedPath = await transport.saveFileWithDialog(
+        `ptyloom-bookmarks-${dateStamp}.json`,
+        [{ name: 'JSON', extensions: ['json'] }],
+        new TextEncoder().encode(json)
+      );
+      if (!savedPath) return;
       setStatusMsg(
-        t('exportDoneMsg', {
+        `${t('exportDoneMsg', {
           folders: bundle.folders.length,
           bookmarks: bundle.bookmarks.length,
-        })
+        })} (${t('exportSavedPathMsg', { path: savedPath })})`
       );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err));

@@ -6,6 +6,7 @@ import type {
   BookmarkExportBundle,
   BookmarkImportResult,
   BookmarkTree,
+  FileFilterSpec,
   Folder,
   HostMenuEvent,
   ImportMode,
@@ -13,8 +14,10 @@ import type {
   SessionConfig,
   SessionId,
   SftpEntry,
+  SftpSessionInfo,
   TerminalSize,
   TreeReorderRequest,
+  UpdateCheckResult,
   WorkspaceState,
 } from '../types';
 import type { AppTransport } from './index';
@@ -184,6 +187,10 @@ export class TauriTransport implements AppTransport {
     await invoke('confirm_app_exit');
   }
 
+  async sftpInit(sessionId: SessionId): Promise<SftpSessionInfo> {
+    return invoke<SftpSessionInfo>('sftp_init', { sessionId });
+  }
+
   async sftpListDir(sessionId: SessionId, path: string): Promise<SftpEntry[]> {
     return invoke<SftpEntry[]>('sftp_list_dir', { sessionId, path });
   }
@@ -191,6 +198,20 @@ export class TauriTransport implements AppTransport {
   async sftpDownload(sessionId: SessionId, path: string): Promise<Uint8Array> {
     const bytes = await invoke<number[]>('sftp_download', { sessionId, path });
     return new Uint8Array(bytes);
+  }
+
+  async sftpDownloadToPath(
+    sessionId: SessionId,
+    remotePath: string,
+    localPath: string,
+    isDir: boolean
+  ): Promise<number> {
+    return invoke<number>('sftp_download_to_path', {
+      sessionId,
+      remotePath,
+      localPath,
+      isDir,
+    });
   }
 
   async sftpUpload(
@@ -215,6 +236,63 @@ export class TauriTransport implements AppTransport {
     isDir: boolean
   ): Promise<void> {
     await invoke('sftp_remove', { sessionId, path, isDir });
+  }
+
+  async sftpRename(
+    sessionId: SessionId,
+    fromPath: string,
+    toPath: string
+  ): Promise<void> {
+    await invoke('sftp_rename', { sessionId, fromPath, toPath });
+  }
+
+  async sftpChmod(
+    sessionId: SessionId,
+    path: string,
+    mode: number
+  ): Promise<void> {
+    await invoke('sftp_chmod', { sessionId, path, mode });
+  }
+
+  async saveFileWithDialog(
+    defaultFileName: string,
+    filters: FileFilterSpec[],
+    content: Uint8Array
+  ): Promise<string | null> {
+    return invoke<string | null>('save_file_with_dialog', {
+      defaultFileName,
+      filters,
+      content: Array.from(content),
+    });
+  }
+
+  async pickSavePath(
+    defaultFileName: string,
+    filters: FileFilterSpec[]
+  ): Promise<string | null> {
+    return invoke<string | null>('pick_save_path', {
+      defaultFileName,
+      filters,
+    });
+  }
+
+  async pickFolderPath(): Promise<string | null> {
+    return invoke<string | null>('pick_folder_path');
+  }
+
+  async getAppVersion(): Promise<string> {
+    return invoke<string>('get_app_version');
+  }
+
+  async checkForUpdates(): Promise<UpdateCheckResult> {
+    return invoke<UpdateCheckResult>('check_for_updates');
+  }
+
+  async installAppUpdate(
+    downloadUrl: string,
+    assetName: string
+  ): Promise<void> {
+    await invoke('install_app_update', { downloadUrl, assetName });
   }
 
   async onHostMenuEvent(

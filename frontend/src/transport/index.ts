@@ -4,6 +4,7 @@ import type {
   BookmarkExportBundle,
   BookmarkImportResult,
   BookmarkTree,
+  FileFilterSpec,
   Folder,
   HostMenuEvent,
   ImportMode,
@@ -11,8 +12,10 @@ import type {
   SessionConfig,
   SessionId,
   SftpEntry,
+  SftpSessionInfo,
   TerminalSize,
   TreeReorderRequest,
+  UpdateCheckResult,
   WorkspaceState,
 } from '../types';
 
@@ -62,11 +65,35 @@ export interface AppTransport {
   listSerialPorts(): Promise<string[]>;
   listSystemFonts(): Promise<string[]>;
   confirmAppExit(): Promise<void>;
+  sftpInit(sessionId: SessionId): Promise<SftpSessionInfo>;
   sftpListDir(sessionId: SessionId, path: string): Promise<SftpEntry[]>;
   sftpDownload(sessionId: SessionId, path: string): Promise<Uint8Array>;
+  sftpDownloadToPath(
+    sessionId: SessionId,
+    remotePath: string,
+    localPath: string,
+    isDir: boolean
+  ): Promise<number>;
   sftpUpload(sessionId: SessionId, path: string, data: Uint8Array): Promise<void>;
   sftpMkdir(sessionId: SessionId, path: string): Promise<void>;
   sftpRemove(sessionId: SessionId, path: string, isDir: boolean): Promise<void>;
+  sftpRename(sessionId: SessionId, fromPath: string, toPath: string): Promise<void>;
+  sftpChmod(sessionId: SessionId, path: string, mode: number): Promise<void>;
+
+  // Native File Dialogs & In-App Updater
+  saveFileWithDialog(
+    defaultFileName: string,
+    filters: FileFilterSpec[],
+    content: Uint8Array
+  ): Promise<string | null>;
+  pickSavePath(
+    defaultFileName: string,
+    filters: FileFilterSpec[]
+  ): Promise<string | null>;
+  pickFolderPath(): Promise<string | null>;
+  getAppVersion(): Promise<string>;
+  checkForUpdates(): Promise<UpdateCheckResult>;
+  installAppUpdate(downloadUrl: string, assetName: string): Promise<void>;
 
   // Native desktop menu integration
   onHostMenuEvent(handler: (event: HostMenuEvent) => void): Promise<() => void>;

@@ -134,6 +134,47 @@ export const Sidebar: React.FC = () => {
     return map;
   }, [filteredBookmarks]);
 
+  const getFolderDepth = (folderId: string | null): number => {
+    let depth = 0;
+    let cur = folderId;
+    const seen = new Set<string>();
+    while (cur) {
+      if (seen.has(cur)) break;
+      seen.add(cur);
+      depth += 1;
+      cur = folderMap.get(cur)?.parent_id ?? null;
+    }
+    return depth;
+  };
+
+  const getSubtreeMaxHeight = (
+    folderId: string,
+    visited = new Set<string>()
+  ): number => {
+    if (visited.has(folderId)) return 0;
+    visited.add(folderId);
+    const children = foldersByParent.get(folderId) ?? [];
+    if (children.length === 0) return 1;
+    let maxChild = 0;
+    for (const child of children) {
+      maxChild = Math.max(maxChild, getSubtreeMaxHeight(child.id, visited));
+    }
+    return 1 + maxChild;
+  };
+
+  const canMoveFolderToParent = (
+    draggedFolderId: string,
+    targetParentId: string | null
+  ): boolean => {
+    if (draggedFolderId === targetParentId) return false;
+    if (targetParentId && isDescendantFolder(draggedFolderId, targetParentId)) {
+      return false;
+    }
+    const parentDepth = getFolderDepth(targetParentId);
+    const subtreeHeight = getSubtreeMaxHeight(draggedFolderId);
+    return parentDepth + subtreeHeight <= 3;
+  };
+
   const isTreeDrag =
     draggingItem?.kind === 'folder' || draggingItem?.kind === 'bookmark';
 
@@ -147,6 +188,9 @@ export const Sidebar: React.FC = () => {
   };
 
   const handleAddFolder = async (parentId: string | null) => {
+    if (parentId && getFolderDepth(parentId) >= 3) {
+      return;
+    }
     const promptMsg = parentId
       ? t('promptSubfolderName')
       : t('promptFolderName');
@@ -192,6 +236,7 @@ export const Sidebar: React.FC = () => {
       }
 
       if (pos === 'inside') {
+        if (!canMoveFolderToParent(dragged.id, target.id)) return;
         const siblings = (foldersByParent.get(target.id) ?? []).filter(
           (f) => f.id !== dragged.id
         );
@@ -209,6 +254,7 @@ export const Sidebar: React.FC = () => {
       }
 
       const targetParent = target.parent_id ?? null;
+      if (!canMoveFolderToParent(dragged.id, targetParent)) return;
       const siblings = (foldersByParent.get(targetParent) ?? []).filter(
         (f) => f.id !== dragged.id
       );
@@ -297,7 +343,7 @@ export const Sidebar: React.FC = () => {
     if (payload.kind === 'folder') {
       const dragged = payload.folder;
       const destParent = target.folder_id ?? null;
-      if (destParent && isDescendantFolder(dragged.id, destParent)) return;
+      if (!canMoveFolderToParent(dragged.id, destParent)) return;
       const siblings = (foldersByParent.get(destParent) ?? []).filter(
         (f) => f.id !== dragged.id
       );
@@ -474,6 +520,7 @@ export const Sidebar: React.FC = () => {
     const isCollapsed = collapsed.has(folder.id);
     const childFolders = foldersByParent.get(folder.id) ?? [];
     const childBookmarks = bookmarksByFolder.get(folder.id) ?? [];
+    const atMaxDepth = getFolderDepth(folder.id) >= 3;
     const hintPos =
       dropHint?.kind === 'folder' && dropHint.id === folder.id
         ? dropHint.pos
@@ -527,9 +574,6 @@ export const Sidebar: React.FC = () => {
             ) {
               return;
             }
-            e.preventDefault();
-            e.stopPropagation();
-            e.dataTransfer.dropEffect = 'move';
             const rect = e.currentTarget.getBoundingClientRect();
             const ry = (e.clientY - rect.top) / Math.max(1, rect.height);
             const pos =
@@ -540,6 +584,16 @@ export const Sidebar: React.FC = () => {
                   : ry > 0.78
                     ? 'after'
                     : 'inside';
+            if (payload.kind === 'folder') {
+              const candidateParent =
+                pos === 'inside' ? folder.id : folder.parent_id ?? null;
+              if (!canMoveFolderToParent(payload.folder.id, candidateParent)) {
+                return;
+              }
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'move';
             setDropHint({ kind: 'folder', id: folder.id, pos });
           }}
           onDrop={(e) => {
@@ -601,14 +655,26 @@ export const Sidebar: React.FC = () => {
             <span className="row-label folder-name">{folder.name}</span>
           </div>
           <div className="row-actions">
-            <button
-              className="icon-btn"
-              style={{ padding: 3 }}
-              onClick={() => void handleAddFolder(folder.id)}
-              title={t('addSubfolderTooltip')}
+            <span
+              className={atMaxDepth ? 'depth-disabled-wrap' : undefined}
+              data-tooltip={atMaxDepth ? t('folderMaxDepthError') : undefined}
+              title={
+                atMaxDepth ? t('folderMaxDepthError') : t('addSubfolderTooltip')
+              }
             >
-              <FolderPlus size={12} />
-            </button>
+              <button
+                className="icon-btn"
+                style={{
+                  padding: 3,
+                  opacity: atMaxDepth ? 0.35 : 1,
+                  cursor: atMaxDepth ? 'not-allowed' : 'pointer',
+                }}
+                disabled={atMaxDepth}
+                onClick={() => void handleAddFolder(folder.id)}
+              >
+                <FolderPlus size={12} />
+              </button>
+            </span>
             <button
               className="icon-btn"
               style={{ padding: 3 }}
@@ -747,17 +813,41 @@ export const Sidebar: React.FC = () => {
               <div className="context-menu-title">
                 {t('contextFolderPrefix', { name: contextMenu.folder.name })}
               </div>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  const targetId = contextMenu.folder.id;
-                  setContextMenu(null);
-                  void handleAddFolder(targetId);
-                }}
-              >
-                <FolderPlus size={13} />
-                <span>{t('addSubfolderTooltip')}</span>
-              </button>
+              {(() => {
+                const ctxMaxDepth = getFolderDepth(contextMenu.folder.id) >= 3;
+                return (
+                  <span
+                    className={ctxMaxDepth ? 'depth-disabled-wrap' : undefined}
+                    data-tooltip={
+                      ctxMaxDepth ? t('folderMaxDepthError') : undefined
+                    }
+                    title={
+                      ctxMaxDepth
+                        ? t('folderMaxDepthError')
+                        : t('addSubfolderTooltip')
+                    }
+                    style={{ display: 'flex' }}
+                  >
+                    <button
+                      className="context-menu-item"
+                      style={{
+                        width: '100%',
+                        opacity: ctxMaxDepth ? 0.4 : 1,
+                        cursor: ctxMaxDepth ? 'not-allowed' : 'pointer',
+                      }}
+                      disabled={ctxMaxDepth}
+                      onClick={() => {
+                        const targetId = contextMenu.folder.id;
+                        setContextMenu(null);
+                        void handleAddFolder(targetId);
+                      }}
+                    >
+                      <FolderPlus size={13} />
+                      <span>{t('addSubfolderTooltip')}</span>
+                    </button>
+                  </span>
+                );
+              })()}
               <button
                 className="context-menu-item"
                 onClick={() => {

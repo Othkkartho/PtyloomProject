@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import {
+  Download,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import {
@@ -8,19 +16,26 @@ import {
   customTemplateToPreset,
   getThemePreset,
 } from '../themes/presets';
-import type { AppLanguage, AppSettings, CustomThemeTemplate } from '../types';
+import type {
+  AppLanguage,
+  AppSettings,
+  CustomThemeTemplate,
+  UpdateCheckResult,
+} from '../types';
 import {
   FONT_SIZE_PRESETS,
   extractPrimaryFontName,
   formatFontFamilyValue,
 } from '../utils/fontUtils';
 import { CustomThemeModal } from './CustomThemeModal';
+import { SearchableComboBox } from './SearchableComboBox';
 
-type SettingsTab = 'general' | 'colors' | 'security';
+type SettingsTab = 'general' | 'colors' | 'security' | 'updates';
 
 export const SettingsModal: React.FC = () => {
   const { t } = useI18n();
   const {
+    transport,
     settingsOpen,
     setSettingsOpen,
     settings,
@@ -37,7 +52,6 @@ export const SettingsModal: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [draft, setDraft] = useState<AppSettings>(settings);
-  const [fontFilter, setFontFilter] = useState('');
 
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [editingCustomTheme, setEditingCustomTheme] =
@@ -62,11 +76,18 @@ export const SettingsModal: React.FC = () => {
   const [mpError, setMpError] = useState<string | null>(null);
   const [mpStatusMessage, setMpStatusMessage] = useState<string | null>(null);
 
+  const [appVersion, setAppVersion] = useState('');
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
+    null
+  );
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
   useEffect(() => {
     if (settingsOpen) {
       setDraft(settings);
       setActiveTab('general');
-      setFontFilter('');
       setCustomModalOpen(false);
       setEditingCustomTheme(null);
       setResetDefaultsConfirmOpen(false);
@@ -80,9 +101,17 @@ export const SettingsModal: React.FC = () => {
       setMpConfirm('');
       setMpError(null);
       setMpStatusMessage(null);
+      setUpdateResult(null);
+      setUpdateError(null);
+      setUpdateChecking(false);
+      setUpdateInstalling(false);
       void loadSystemFonts();
+      void transport
+        .getAppVersion()
+        .then(setAppVersion)
+        .catch(() => setAppVersion('0.5.0'));
     }
-  }, [settingsOpen, settings, loadSystemFonts]);
+  }, [settingsOpen, settings, loadSystemFonts, transport]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -114,16 +143,23 @@ export const SettingsModal: React.FC = () => {
     [draft.font_family]
   );
 
-  const fontOptions = useMemo(() => {
+  const fontComboOptions = useMemo(() => {
     const base = systemFonts.length > 0 ? systemFonts : [currentFontName];
     const seen = new Set(base.map((f) => f.toLowerCase()));
     const combined = seen.has(currentFontName.toLowerCase())
       ? base
       : [currentFontName, ...base];
-    const q = fontFilter.trim().toLowerCase();
-    if (!q) return combined;
-    return combined.filter((f) => f.toLowerCase().includes(q));
-  }, [systemFonts, currentFontName, fontFilter]);
+    return combined.map((name) => ({ value: name, label: name }));
+  }, [systemFonts, currentFontName]);
+
+  const fontSizeOptions = useMemo(
+    () =>
+      FONT_SIZE_PRESETS.map((sz) => ({
+        value: String(sz),
+        label: `${sz}px`,
+      })),
+    []
+  );
 
   const previewPreset = useMemo(
     () => getThemePreset(draft.theme, draft.custom_themes),
@@ -131,6 +167,42 @@ export const SettingsModal: React.FC = () => {
   );
 
   if (!settingsOpen) return null;
+
+  const handleCheckUpdates = async () => {
+    if (updateChecking || updateInstalling) return;
+    setUpdateChecking(true);
+    setUpdateError(null);
+    try {
+      const res = await transport.checkForUpdates();
+      setUpdateResult(res);
+    } catch (err: unknown) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUpdateChecking(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (
+      !updateResult?.has_update ||
+      !updateResult.download_url ||
+      !updateResult.asset_name ||
+      updateInstalling
+    ) {
+      return;
+    }
+    setUpdateInstalling(true);
+    setUpdateError(null);
+    try {
+      await transport.installAppUpdate(
+        updateResult.download_url,
+        updateResult.asset_name
+      );
+    } catch (err: unknown) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+      setUpdateInstalling(false);
+    }
+  };
 
   const resetKeyword = t('dangerResetKeyword');
   const canConfirmReset =
@@ -264,6 +336,13 @@ export const SettingsModal: React.FC = () => {
           >
             {t('tabSecurity')}
           </button>
+          <button
+            type="button"
+            className={`settings-tab-btn ${activeTab === 'updates' ? 'active' : ''}`}
+            onClick={() => setActiveTab('updates')}
+          >
+            {t('tabUpdates')}
+          </button>
         </div>
 
         <div className="modal-body">
@@ -297,80 +376,39 @@ export const SettingsModal: React.FC = () => {
 
                 <div className="form-field">
                   <label>{t('fieldFontSize')}</label>
-                  <div className="font-size-combo">
-                    <input
-                      type="number"
-                      min={8}
-                      max={48}
-                      value={draft.font_size}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          font_size: Number(e.target.value),
-                        })
-                      }
-                    />
-                    <select
-                      aria-label={t('fontSizePresetLabel')}
-                      value={
-                        FONT_SIZE_PRESETS.includes(draft.font_size)
-                          ? String(draft.font_size)
-                          : ''
-                      }
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          setDraft({
-                            ...draft,
-                            font_size: Number(e.target.value),
-                          });
-                        }
-                      }}
-                    >
-                      <option value="">{t('fontSizePresetLabel')}</option>
-                      {FONT_SIZE_PRESETS.map((sz) => (
-                        <option key={sz} value={sz}>
-                          {sz}px
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <SearchableComboBox
+                    options={fontSizeOptions}
+                    value={String(draft.font_size || 14)}
+                    displayLabel={`${draft.font_size || 14}px`}
+                    onChange={(val) =>
+                      setDraft({
+                        ...draft,
+                        font_size: Number(val) || 14,
+                      })
+                    }
+                    searchPlaceholder={t('fontSizePresetLabel')}
+                    emptyText={t('noMatchingFonts')}
+                    allowCustomNumeric={{ min: 8, max: 48, suffix: 'px' }}
+                  />
                 </div>
 
                 <div className="form-field full">
                   <label>{t('fieldFont')}</label>
-                  <div className="font-picker-box">
-                    <input
-                      type="text"
-                      placeholder={t('fontSearchPlaceholder')}
-                      value={fontFilter}
-                      onChange={(e) => setFontFilter(e.target.value)}
-                    />
-                    <select
-                      value={currentFontName}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          font_family: formatFontFamilyValue(e.target.value),
-                        })
-                      }
-                    >
-                      {systemFontsLoading ? (
-                        <option value={currentFontName}>
-                          {t('loadingFonts')}
-                        </option>
-                      ) : fontOptions.length === 0 ? (
-                        <option value={currentFontName}>
-                          {t('noMatchingFonts')}
-                        </option>
-                      ) : (
-                        fontOptions.map((fontName) => (
-                          <option key={fontName} value={fontName}>
-                            {fontName}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
+                  <SearchableComboBox
+                    options={fontComboOptions}
+                    value={currentFontName}
+                    displayLabel={currentFontName}
+                    onChange={(fontName) =>
+                      setDraft({
+                        ...draft,
+                        font_family: formatFontFamilyValue(fontName),
+                      })
+                    }
+                    searchPlaceholder={t('fontSearchPlaceholder')}
+                    emptyText={t('noMatchingFonts')}
+                    loading={systemFontsLoading}
+                    loadingText={t('loadingFonts')}
+                  />
                   <div
                     className="font-sample-preview"
                     style={{
@@ -414,7 +452,7 @@ export const SettingsModal: React.FC = () => {
                   />
                 </div>
 
-                <div className="form-field full">
+                <div className="form-field">
                   <label>{t('fieldCloseBehavior')}</label>
                   <select
                     value={draft.confirm_on_close ? 'ask' : 'immediate'}
@@ -430,6 +468,28 @@ export const SettingsModal: React.FC = () => {
                     </option>
                     <option value="ask">{t('closeBehaviorAsk')}</option>
                   </select>
+                </div>
+
+                <div className="form-field">
+                  <label>{t('fieldKeepaliveInterval')}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={86400}
+                    value={draft.keepalive_interval_secs ?? 0}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        keepalive_interval_secs: Math.max(
+                          0,
+                          Number(e.target.value) || 0
+                        ),
+                      })
+                    }
+                  />
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    {t('keepaliveIntervalHint')}
+                  </span>
                 </div>
 
                 <div
@@ -955,6 +1015,121 @@ export const SettingsModal: React.FC = () => {
                 </button>
               </div>
             </>
+          )}
+
+          {activeTab === 'updates' && (
+            <div className="settings-section-card" style={{ gap: 14 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    {t('updateCurrentVersionLabel')}
+                  </span>
+                  <strong style={{ fontSize: 16 }}>
+                    v{updateResult?.current_version ?? (appVersion || '0.5.0')}
+                  </strong>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  disabled={updateChecking || updateInstalling}
+                  onClick={() => void handleCheckUpdates()}
+                >
+                  <RefreshCw size={13} />
+                  <span>
+                    {updateChecking ? t('updateCheckingBtn') : t('updateCheckBtn')}
+                  </span>
+                </button>
+              </div>
+
+              {updateError && (
+                <div className="modal-error-banner">{updateError}</div>
+              )}
+
+              {updateResult && !updateResult.has_update && (
+                <div className="manual-tip" style={{ marginTop: 0 }}>
+                  {t('updateUpToDateMsg', {
+                    version: updateResult.current_version,
+                  })}
+                </div>
+              )}
+
+              {updateResult && updateResult.has_update && (
+                <div className="update-available-card">
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 700, color: 'var(--accent)' }}>
+                        {t('updateAvailableTitle', {
+                          version: updateResult.latest_version,
+                        })}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                        {t('updateLatestVersionLabel')}: v
+                        {updateResult.latest_version}
+                        {updateResult.asset_name
+                          ? ` (${updateResult.asset_name})`
+                          : ''}
+                      </div>
+                    </div>
+
+                    {updateResult.download_url ? (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                        disabled={updateInstalling}
+                        onClick={() => void handleInstallUpdate()}
+                      >
+                        <Download size={14} />
+                        <span>
+                          {updateInstalling
+                            ? t('updateInstallingBtn')
+                            : t('updateInstallBtn')}
+                        </span>
+                      </button>
+                    ) : (
+                      <div style={{ color: 'var(--danger)', fontSize: 12 }}>
+                        {t('updateNoAssetErr')}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    {t('updateAutoCloseNotice')}
+                  </div>
+
+                  {updateResult.release_notes && (
+                    <div className="form-field">
+                      <label>{t('updateReleaseNotesLabel')}</label>
+                      <pre className="update-release-notes">
+                        {updateResult.release_notes}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
 

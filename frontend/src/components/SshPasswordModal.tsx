@@ -16,6 +16,7 @@ export const SshPasswordModal: React.FC = () => {
   const [address, setAddress] = useState('');
   const [addressError, setAddressError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
+  const [startupCommand, setStartupCommand] = useState('');
 
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
@@ -28,6 +29,7 @@ export const SshPasswordModal: React.FC = () => {
       window.setTimeout(() => addressInputRef.current?.focus(), 20);
     } else {
       setPassword('');
+      setStartupCommand('');
       window.setTimeout(() => passwordInputRef.current?.focus(), 20);
     }
   }, [quickSshModal]);
@@ -114,7 +116,7 @@ export const SshPasswordModal: React.FC = () => {
 
   const handlePasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    submitSshPassword(password);
+    submitSshPassword(password, startupCommand);
   };
 
   return (
@@ -128,6 +130,15 @@ export const SshPasswordModal: React.FC = () => {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
+        {!target.reconnectPaneId && (
+          <input
+            type="text"
+            placeholder={t('quickSshStartupCmdPlaceholder')}
+            value={startupCommand}
+            onChange={(e) => setStartupCommand(e.target.value)}
+            style={{ width: '100%', fontSize: 12 }}
+          />
+        )}
         <div
           className="ssh-password-footer"
           style={{ justifyContent: 'flex-end', gap: 8 }}

@@ -57,6 +57,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
     setActivePane,
     setPaneSession,
     setPaneDetectedHostname,
+    setPaneDetectedCwd,
     setPaneEncoding,
     openSaveBookmarkFromPane,
     openReconnectSshPrompt,
@@ -97,6 +98,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
         onSessionClosed: (sid) => setPaneSession(pane.id, sid, 'closed'),
         onSessionError: (msg) => setPaneSession(pane.id, null, 'error', msg),
         onTitleChange: (hostname) => setPaneDetectedHostname(pane.id, hostname),
+        onCwdChange: (cwd) => setPaneDetectedCwd(pane.id, cwd),
       }
     );
 
@@ -120,9 +122,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
     transport,
     setPaneSession,
     setPaneDetectedHostname,
+    setPaneDetectedCwd,
   ]);
 
-  const handleExportLog = () => {
+  const handleExportLog = async () => {
     const content = exportTerminalLog(pane.id);
     if (content === null) return;
     const now = new Date();
@@ -133,13 +136,15 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
     const safeTitle =
       pane.title.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') ||
       'session';
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `ptyloom-${safeTitle}-${stamp}.log`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      await transport.saveFileWithDialog(
+        `ptyloom-${safeTitle}-${stamp}.log`,
+        [{ name: 'Log File', extensions: ['log', 'txt'] }],
+        new TextEncoder().encode(content)
+      );
+    } catch (err) {
+      console.error('Export log failed:', err);
+    }
   };
 
   const zoneLabel: Record<DropZone, string> = {
@@ -299,7 +304,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
             style={{ padding: 3 }}
             onClick={(e) => {
               e.stopPropagation();
-              handleExportLog();
+              void handleExportLog();
             }}
             title={t('exportLogTooltip')}
           >
