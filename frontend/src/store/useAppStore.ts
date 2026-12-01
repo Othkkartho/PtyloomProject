@@ -55,6 +55,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   language: 'en',
   copy_on_select: true,
   right_click_paste: true,
+  keepalive_interval_secs: 0,
   custom_themes: [],
   shortcuts: {
     manual: 'F1',
@@ -364,6 +365,10 @@ function normalizeSettings(
     confirm_on_close: loaded.confirm_on_close ?? true,
     copy_on_select: loaded.copy_on_select ?? true,
     right_click_paste: loaded.right_click_paste ?? true,
+    keepalive_interval_secs: Math.max(
+      0,
+      Number(loaded.keepalive_interval_secs ?? 0) || 0
+    ),
     custom_themes: Array.isArray(loaded.custom_themes)
       ? loaded.custom_themes.slice(0, 4)
       : [],
@@ -379,6 +384,8 @@ function serializePane(pane: PaneNode): SavedPaneNode {
     protocol: pane.protocol,
     bookmark_id: pane.bookmarkId ?? null,
     encoding: cfg.encoding ?? 'utf-8',
+    startup_command: cfg.startup_command ?? null,
+    keepalive_interval_secs: cfg.keepalive_interval_secs ?? null,
   };
   if (cfg.protocol === 'ssh') {
     base.host = cfg.host;
@@ -411,6 +418,16 @@ function serializeSplitNode(node: SplitNode): SavedSplitNode {
     first: serializeSplitNode(node.first),
     second: serializeSplitNode(node.second),
   };
+}
+
+const SFTP_MIN_SIDE_WIDTH = 240;
+
+function getMinSideWidth(activeView: DockViewId | null): number {
+  return activeView === 'sftp' ? SFTP_MIN_SIDE_WIDTH : 180;
+}
+
+function clampSideWidth(width: number, activeView: DockViewId | null): number {
+  return Math.min(640, Math.max(getMinSideWidth(activeView), width));
 }
 
 function normalizeLayoutState(raw?: Partial<LayoutState>): {
@@ -465,10 +482,10 @@ function normalizeLayoutState(raw?: Partial<LayoutState>): {
     viewZone,
     leftOpen: Boolean(raw?.left_open ?? true) && leftActiveView !== null,
     leftActiveView,
-    leftWidth: Math.min(520, Math.max(180, raw?.left_width ?? 260)),
+    leftWidth: clampSideWidth(raw?.left_width ?? 260, leftActiveView),
     rightOpen: Boolean(raw?.right_open ?? false) && rightActiveView !== null,
     rightActiveView,
-    rightWidth: Math.min(520, Math.max(180, raw?.right_width ?? 260)),
+    rightWidth: clampSideWidth(raw?.right_width ?? 260, rightActiveView),
     bottomOpen: Boolean(raw?.bottom_open ?? false) && bottomActiveView !== null,
     bottomActiveView,
     bottomHeight: Math.min(520, Math.max(110, raw?.bottom_height ?? 195)),
@@ -498,6 +515,8 @@ async function restoreSplitNode(
 
   const paneId = saved.id || `pane-${uid()}`;
   const encoding = saved.encoding || 'utf-8';
+  const startup_command = saved.startup_command ?? null;
+  const keepalive_interval_secs = saved.keepalive_interval_secs ?? null;
   const size = { cols: 100, rows: 30 };
 
   if (saved.bookmark_id) {
@@ -527,6 +546,8 @@ async function restoreSplitNode(
           auth: { auth_type: 'private_key', key_path: saved.key_path },
           size,
           encoding,
+          startup_command,
+          keepalive_interval_secs,
         },
         null,
         { id: paneId }
@@ -542,6 +563,8 @@ async function restoreSplitNode(
         auth: { auth_type: 'password', password: '' },
         size,
         encoding,
+        startup_command,
+        keepalive_interval_secs,
       },
       null,
       { id: paneId, status: 'closed', needsReconnectPrompt: true }
@@ -556,6 +579,8 @@ async function restoreSplitNode(
         port_name: saved.serial_port || '',
         baud_rate: saved.baud_rate || 115200,
         encoding,
+        startup_command,
+        keepalive_interval_secs,
       },
       null,
       { id: paneId }
@@ -571,6 +596,8 @@ async function restoreSplitNode(
         port: saved.port || 23,
         size,
         encoding,
+        startup_command,
+        keepalive_interval_secs,
       },
       null,
       { id: paneId }
@@ -585,6 +612,8 @@ async function restoreSplitNode(
       cwd: saved.cwd ?? undefined,
       size,
       encoding,
+      startup_command,
+      keepalive_interval_secs,
     },
     null,
     { id: paneId }
@@ -677,6 +706,7 @@ interface AppState {
     errorMessage?: string
   ) => void;
   setPaneDetectedHostname: (paneId: string, hostname: string) => void;
+  setPaneDetectedCwd: (paneId: string, cwd: string) => void;
   setPaneEncoding: (paneId: string, encoding: string) => Promise<void>;
   linkPaneToBookmark: (paneId: string, bookmarkId: string) => void;
   resetSavedSessions: () => Promise<void>;
@@ -720,7 +750,7 @@ interface AppState {
   openReconnectSshPrompt: (paneId: string, target: QuickSshPromptState) => void;
   proceedQuickSshToPassword: (target: QuickSshPromptState) => void;
   closeQuickSshModal: () => void;
-  submitSshPassword: (password: string) => void;
+  submitSshPassword: (password: string, startupCommand?: string) => void;
   toggleSearchPane: (paneId: string | null) => void;
 
   // Storage & Delete Confirmation / Import-Export
@@ -1026,7 +1056,12 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openSessionTab: (title, config, bookmarkId = null) => {
-      const pane = makePane(title, config, bookmarkId);
+      const globalKeepalive = get().settings.keepalive_interval_secs ?? 0;
+      const effectiveConfig: SessionConfig =
+        config.keepalive_interval_secs === undefined && globalKeepalive > 0
+          ? { ...config, keepalive_interval_secs: globalKeepalive }
+          : config;
+      const pane = makePane(title, effectiveConfig, bookmarkId);
       const tab: TabItem = {
         id: `tab-${uid()}`,
         title,
@@ -1262,6 +1297,18 @@ export const useAppStore = create<AppState>((set, get) => {
           root: mapPane(t.root, paneId, (p) => ({
             ...p,
             detectedHostname: hostname,
+          })),
+        })),
+      }));
+    },
+
+    setPaneDetectedCwd: (paneId, cwd) => {
+      set((s) => ({
+        tabs: s.tabs.map((t) => ({
+          ...t,
+          root: mapPane(t.root, paneId, (p) => ({
+            ...p,
+            detectedCwd: cwd,
           })),
         })),
       }));
@@ -1538,23 +1585,27 @@ export const useAppStore = create<AppState>((set, get) => {
       if (zone === 'left') {
         if (s.leftOpen) set({ leftOpen: false });
         else if (views.length > 0) {
+          const nextView =
+            s.leftActiveView && views.includes(s.leftActiveView)
+              ? s.leftActiveView
+              : views[0];
           set({
             leftOpen: true,
-            leftActiveView:
-              s.leftActiveView && views.includes(s.leftActiveView)
-                ? s.leftActiveView
-                : views[0],
+            leftActiveView: nextView,
+            leftWidth: clampSideWidth(s.leftWidth, nextView),
           });
         }
       } else if (zone === 'right') {
         if (s.rightOpen) set({ rightOpen: false });
         else if (views.length > 0) {
+          const nextView =
+            s.rightActiveView && views.includes(s.rightActiveView)
+              ? s.rightActiveView
+              : views[0];
           set({
             rightOpen: true,
-            rightActiveView:
-              s.rightActiveView && views.includes(s.rightActiveView)
-                ? s.rightActiveView
-                : views[0],
+            rightActiveView: nextView,
+            rightWidth: clampSideWidth(s.rightWidth, nextView),
           });
         }
       } else {
@@ -1579,13 +1630,21 @@ export const useAppStore = create<AppState>((set, get) => {
         if (s.leftOpen && s.leftActiveView === viewId) {
           set({ leftOpen: false });
         } else {
-          set({ leftOpen: true, leftActiveView: viewId });
+          set({
+            leftOpen: true,
+            leftActiveView: viewId,
+            leftWidth: clampSideWidth(s.leftWidth, viewId),
+          });
         }
       } else if (zone === 'right') {
         if (s.rightOpen && s.rightActiveView === viewId) {
           set({ rightOpen: false });
         } else {
-          set({ rightOpen: true, rightActiveView: viewId });
+          set({
+            rightOpen: true,
+            rightActiveView: viewId,
+            rightWidth: clampSideWidth(s.rightWidth, viewId),
+          });
         }
       } else {
         if (s.bottomOpen && s.bottomActiveView === viewId) {
@@ -1602,9 +1661,17 @@ export const useAppStore = create<AppState>((set, get) => {
       const sourceZone = s.viewZone[viewId];
       if (sourceZone === targetZone) {
         if (targetZone === 'left')
-          set({ leftOpen: true, leftActiveView: viewId });
+          set({
+            leftOpen: true,
+            leftActiveView: viewId,
+            leftWidth: clampSideWidth(s.leftWidth, viewId),
+          });
         if (targetZone === 'right')
-          set({ rightOpen: true, rightActiveView: viewId });
+          set({
+            rightOpen: true,
+            rightActiveView: viewId,
+            rightWidth: clampSideWidth(s.rightWidth, viewId),
+          });
         if (targetZone === 'bottom')
           set({ bottomOpen: true, bottomActiveView: viewId });
         scheduleSaveWorkspaceState();
@@ -1629,9 +1696,11 @@ export const useAppStore = create<AppState>((set, get) => {
       if (targetZone === 'left') {
         nextState.leftOpen = true;
         nextState.leftActiveView = viewId;
+        nextState.leftWidth = clampSideWidth(s.leftWidth, viewId);
       } else if (targetZone === 'right') {
         nextState.rightOpen = true;
         nextState.rightActiveView = viewId;
+        nextState.rightWidth = clampSideWidth(s.rightWidth, viewId);
       } else {
         nextState.bottomOpen = true;
         nextState.bottomActiveView = viewId;
@@ -1642,10 +1711,11 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setZoneSize: (zone, size) => {
+      const s = get();
       if (zone === 'left') {
-        set({ leftWidth: Math.min(520, Math.max(180, size)) });
+        set({ leftWidth: clampSideWidth(size, s.leftActiveView) });
       } else if (zone === 'right') {
-        set({ rightWidth: Math.min(520, Math.max(180, size)) });
+        set({ rightWidth: clampSideWidth(size, s.rightActiveView) });
       } else {
         set({ bottomHeight: Math.min(520, Math.max(110, size)) });
       }
@@ -1734,6 +1804,9 @@ export const useAppStore = create<AppState>((set, get) => {
     openSaveBookmarkFromPane: (pane) => {
       let draft: SaveFromPaneDraft;
       const encoding = pane.config.encoding ?? 'utf-8';
+      const startup_command = pane.config.startup_command ?? undefined;
+      const keepalive_interval_secs =
+        pane.config.keepalive_interval_secs ?? undefined;
       if (pane.config.protocol === 'ssh') {
         const hostname = pane.detectedHostname?.trim();
         draft = {
@@ -1744,6 +1817,8 @@ export const useAppStore = create<AppState>((set, get) => {
           port: pane.config.port,
           username: pane.config.username,
           encoding,
+          startup_command,
+          keepalive_interval_secs,
         };
       } else if (pane.config.protocol === 'telnet') {
         draft = {
@@ -1753,6 +1828,8 @@ export const useAppStore = create<AppState>((set, get) => {
           host: pane.config.host,
           port: pane.config.port,
           encoding,
+          startup_command,
+          keepalive_interval_secs,
         };
       } else if (pane.config.protocol === 'serial') {
         draft = {
@@ -1762,6 +1839,8 @@ export const useAppStore = create<AppState>((set, get) => {
           serial_port: pane.config.port_name,
           baud_rate: pane.config.baud_rate,
           encoding,
+          startup_command,
+          keepalive_interval_secs,
         };
       } else {
         draft = {
@@ -1771,6 +1850,8 @@ export const useAppStore = create<AppState>((set, get) => {
           shell: pane.config.shell,
           cwd: pane.config.cwd,
           encoding,
+          startup_command,
+          keepalive_interval_secs,
         };
       }
       set({
@@ -1801,11 +1882,12 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ quickSshModal: { step: 'password', target } }),
     closeQuickSshModal: () => set({ quickSshModal: null }),
 
-    submitSshPassword: (password) => {
+    submitSshPassword: (password, startupCommand) => {
       const modal = get().quickSshModal;
       if (!modal || modal.step !== 'password') return;
       const prompt = modal.target;
       set({ quickSshModal: null });
+      const cleanCmd = startupCommand?.trim() || null;
 
       if (prompt.reconnectPaneId) {
         const targetPaneId = prompt.reconnectPaneId;
@@ -1825,6 +1907,10 @@ export const useAppStore = create<AppState>((set, get) => {
                 auth: { auth_type: 'password', password },
                 size: { cols: 100, rows: 30 },
                 encoding: p.config.encoding ?? 'utf-8',
+                startup_command: cleanCmd ?? p.config.startup_command ?? null,
+                keepalive_interval_secs:
+                  p.config.keepalive_interval_secs ??
+                  (get().settings.keepalive_interval_secs || null),
               },
             })),
           })),
@@ -1845,6 +1931,7 @@ export const useAppStore = create<AppState>((set, get) => {
         auth: { auth_type: 'password', password },
         size: { cols: 100, rows: 30 },
         encoding: 'utf-8',
+        startup_command: cleanCmd,
       });
     },
 

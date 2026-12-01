@@ -19,6 +19,7 @@ interface RegistryEntry {
   disposed: boolean;
   disposeDataSub: () => void;
   disposeTitleSub: () => void;
+  disposeOsc7Sub: () => void;
   disposeMouseListeners: () => void;
 }
 
@@ -27,6 +28,7 @@ export interface AttachCallbacks {
   onSessionClosed: (sessionId: SessionId | null) => void;
   onSessionError: (message: string) => void;
   onTitleChange?: (hostname: string) => void;
+  onCwdChange?: (cwd: string) => void;
 }
 
 const registry = new Map<string, RegistryEntry>();
@@ -72,6 +74,47 @@ function extractHostnameFromTitle(rawTitle: string): string | null {
   const firstToken = t.split(/[:\s]/)[0]?.trim();
   if (firstToken && !firstToken.includes('\\') && !firstToken.includes('/')) {
     return firstToken;
+  }
+  return null;
+}
+
+function extractCwdFromTitle(rawTitle: string): string | null {
+  const t = rawTitle.trim();
+  if (!t) return null;
+  const colonIdx = t.indexOf(':');
+  if (colonIdx !== -1) {
+    const candidate = t.slice(colonIdx + 1).trim();
+    if (
+      candidate.startsWith('/') ||
+      candidate.startsWith('~') ||
+      /^[A-Za-z]:[\\/]/.test(candidate)
+    ) {
+      return candidate;
+    }
+  }
+  if (t.startsWith('/') || t.startsWith('~') || /^[A-Za-z]:[\\/]/.test(t)) {
+    return t;
+  }
+  return null;
+}
+
+function parseOsc7Cwd(data: string): string | null {
+  const trimmed = data.trim();
+  if (!trimmed) return null;
+  try {
+    if (trimmed.startsWith('file://')) {
+      const url = new URL(trimmed);
+      let decoded = decodeURIComponent(url.pathname);
+      if (/^\/[A-Za-z]:/.test(decoded)) {
+        decoded = decoded.slice(1);
+      }
+      return decoded || null;
+    }
+  } catch {
+    // Fallback below
+  }
+  if (trimmed.startsWith('/') || /^[A-Za-z]:[\\/]/.test(trimmed)) {
+    return trimmed;
   }
   return null;
 }
@@ -155,6 +198,7 @@ export function ensureAndAttachTerminal(
     disposed: false,
     disposeDataSub: () => {},
     disposeTitleSub: () => {},
+    disposeOsc7Sub: () => {},
     disposeMouseListeners: () => {},
   };
 
@@ -206,8 +250,23 @@ export function ensureAndAttachTerminal(
     if (host) {
       callbacks.onTitleChange?.(host);
     }
+    const cwd = extractCwdFromTitle(rawTitle);
+    if (cwd) {
+      callbacks.onCwdChange?.(cwd);
+    }
   });
   entry.disposeTitleSub = () => titleSub.dispose();
+
+  const osc7Sub = term.parser.registerOscHandler(7, (data) => {
+    if (!entry.disposed) {
+      const cwd = parseOsc7Cwd(data);
+      if (cwd) {
+        callbacks.onCwdChange?.(cwd);
+      }
+    }
+    return false;
+  });
+  entry.disposeOsc7Sub = () => osc7Sub.dispose();
 
   registry.set(paneId, entry);
 
@@ -343,6 +402,7 @@ export function disposeTerminal(paneId: string): void {
   entry.disposed = true;
   entry.disposeDataSub();
   entry.disposeTitleSub();
+  entry.disposeOsc7Sub();
   entry.disposeMouseListeners();
   if (entry.hostEl.parentElement) {
     entry.hostEl.parentElement.removeChild(entry.hostEl);

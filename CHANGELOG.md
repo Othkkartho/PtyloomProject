@@ -8,6 +8,27 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.5.0] - 2026-12-01
+
+### Added
+- **Post-Connect Startup Command**: Added optional startup commands (e.g., `su - testuser`) in both New Connection / Bookmark editing and Quick SSH Connect so commands run automatically right after session establishment.
+- **Session Keep-Alive Input**: Added configurable keep-alive interval (in seconds, sending periodic Enter/`\r` input when idle) globally in Terminal Settings and per bookmark/session.
+- **In-App Updater (`Settings -> Updates`)**: Moved GitHub Releases update checking and self-updating from the external manager executable into Terminal Settings, automatically closing active sessions and the running app to replace files cleanly and relaunch.
+- **SFTP Explorer Overhaul**:
+  - Starts in the active terminal's current working directory (via OSC 7 / title detection) or falls back to the remote account's home directory (`canonicalize(".")`).
+  - Added a **History** sub-tab tracking pending, failed, and succeeded uploads/downloads (automatically reset when closing SFTP or restarting the app, with right-click **Clear All**).
+  - Added OS-adaptive file metadata columns (**Name**, **Size**, **Modified** on Windows; plus **Permissions** and **Owner/Group** on Linux/macOS/Unix).
+  - Added column header sorting (ascending / descending / default), Size column unit switcher via right-click (**B / KB / MB / GB**), and entry right-click context menu (**Download** with save/folder dialog, **Rename**, **Change Permissions (`chmod`)**, and **Delete** with confirmation).
+
+### Changed
+- **Native Save Dialogs for Exports**: Exporting session bookmarks (JSON) and terminal output logs (`.log`) now opens a native OS Save File dialog so users can choose the destination path.
+- **Compact Searchable Font & Font-Size Dropdowns**: Replaced the separate font filter input and size numeric/preset pair in Terminal Settings with compact searchable dropdown comboboxes (`SearchableComboBox`) supporting LIKE substring matching.
+- **Dedicated `uninstaller` Binary (`apps/uninstaller`)**: Renamed `ptyloom-manager` to `uninstaller` (`ptyloom-uninstaller`) and stripped update logic so it solely handles safe application and data removal.
+- **Bookmark Group Depth Limit (Max 3)**: Restricted nested bookmark folders to 3 depth levels (depth-3 folders can still contain sessions, disable nested folder creation, and show a hover constraint message).
+
+### Fixed
+- **SFTP Narrow Sidebar Clipping**: Added `min-width: 0` containment, flexible path input shrinking, responsive icon-only compact mode for **New Folder** and **Upload** buttons below 360px, and enforced a `240px` minimum width when SFTP Explorer is docked left or right.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

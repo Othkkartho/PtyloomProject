@@ -4,6 +4,7 @@ pub mod encoding;
 pub mod fonts;
 pub mod manager;
 pub mod stream;
+pub mod updater;
 
 pub use backend::{SessionBackend, SessionError};
 pub use backends::sftp::SftpClient;

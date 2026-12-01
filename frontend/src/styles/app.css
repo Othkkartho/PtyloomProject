@@ -323,10 +323,12 @@ textarea:focus {
 /* Side Dock Panels (Left / Right) */
 .dock-side-panel {
   flex-shrink: 0;
+  min-width: 0;
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
 .dock-side-panel.left {
@@ -346,6 +348,7 @@ textarea:focus {
 
 .dock-panel-body {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -851,6 +854,7 @@ textarea:focus {
 /* SFTP Drawer */
 .sftp-drawer {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -861,17 +865,62 @@ textarea:focus {
   outline-offset: -4px;
 }
 
+.sftp-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px 0;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-base);
+}
+
+.sftp-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.sftp-tab-btn.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.sftp-tab-badge {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
 .sftp-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 4px;
+  padding: 6px 8px;
+  min-width: 0;
   border-bottom: 1px solid var(--border-color);
+}
+
+.sftp-path-input {
+  flex: 1 1 60px;
+  min-width: 60px;
+  padding: 4px 8px;
+  font-size: 12px;
 }
 
 .sftp-table-wrap {
   flex: 1;
-  overflow-y: auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
 }
 
 .sftp-table {
@@ -886,8 +935,93 @@ textarea:focus {
   border-bottom: 1px solid var(--border-color);
 }
 
+.sftp-th-sortable {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.sftp-th-sortable:hover {
+  color: var(--accent);
+}
+
+.sftp-th-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .sftp-table tr:hover {
   background: var(--bg-elevated);
+}
+
+.sftp-history-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sftp-history-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.sftp-status-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border-color);
+}
+
+.sftp-status-badge.status-pending {
+  color: var(--broadcast);
+  border-color: var(--broadcast);
+}
+
+.sftp-status-badge.status-success {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.sftp-status-badge.status-failed {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.chmod-grid {
+  display: grid;
+  grid-template-columns: 1fr repeat(3, 68px);
+  gap: 6px 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-base);
+}
+
+.chmod-head {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.chmod-row-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chmod-cell {
+  display: flex;
+  justify-content: center;
+  cursor: pointer;
 }
 
 /* Modals */
@@ -1518,4 +1652,64 @@ textarea:focus {
   text-align: center;
   font-size: 12px;
   color: var(--text-muted);
+}
+
+/* Searchable Combobox & Depth Tooltip & Updates Tab */
+.searchable-combobox {
+  position: relative;
+}
+
+.searchable-combobox-popover {
+  min-width: 100%;
+}
+
+.folder-picker-row.highlighted {
+  background: var(--bg-surface);
+}
+
+.depth-disabled-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.depth-disabled-wrap[data-tooltip]:hover::after {
+  content: attr(data-tooltip);
+  position: fixed;
+  transform: translateY(-28px);
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 500;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 400;
+}
+
+.update-available-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: var(--bg-base);
+}
+
+.update-release-notes {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
 }

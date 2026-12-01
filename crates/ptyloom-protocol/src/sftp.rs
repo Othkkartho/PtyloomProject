@@ -1,5 +1,20 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteOsKind {
+    Linux,
+    Windows,
+    Macos,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpSessionInfo {
+    pub home_dir: String,
+    pub remote_os: RemoteOsKind,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SftpEntry {
     pub name: String,
@@ -8,4 +23,8 @@ pub struct SftpEntry {
     pub size: u64,
     pub modified: Option<u64>,
     pub permissions: Option<u32>,
+    #[serde(default)]
+    pub owner: Option<String>,
+    #[serde(default)]
+    pub group: Option<String>,
 }

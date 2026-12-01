@@ -80,6 +80,7 @@ export const EN_MESSAGES = {
   promptSubfolderName: 'Enter subfolder name:',
   promptFolderName: 'Enter folder name:',
   addSubfolderTooltip: 'Add subfolder here',
+  folderMaxDepthError: 'Groups cannot be created beyond 3 depth levels.',
   addSessionInFolderTooltip: 'Add session to this folder',
   deleteFolderTooltip: 'Delete Folder',
   contextFolderPrefix: 'Folder: {name}',
@@ -110,13 +111,46 @@ export const EN_MESSAGES = {
   sftpParentTooltip: 'Parent Folder',
   sftpRefreshTooltip: 'Refresh',
   sftpNewFolderTooltip: 'New Folder',
+  sftpNewFolderBtn: 'New Folder',
   sftpUploadTooltip: 'Upload Files (or Drag & Drop)',
   sftpUploadBtn: 'Upload',
   sftpPromptMkdir: 'Enter new directory name:',
+  sftpFilesTab: 'Files',
+  sftpHistoryTab: 'History',
   sftpColName: 'Name',
   sftpColSize: 'Size',
+  sftpColModified: 'Modified',
+  sftpColPermissions: 'Permissions',
+  sftpColOwnerGroup: 'Owner/Group',
   sftpColActions: 'Actions',
   sftpDownloadTooltip: 'Download',
+  sftpRename: 'Rename',
+  sftpRenameTitle: 'Rename Item',
+  sftpRenamePrompt: 'Enter new name:',
+  sftpChmod: 'Change Permissions',
+  sftpChmodTitle: 'Change Permissions (chmod)',
+  sftpChmodOctal: 'Octal Mode',
+  sftpPermRead: 'Read',
+  sftpPermWrite: 'Write',
+  sftpPermExec: 'Execute',
+  sftpPermOwner: 'Owner',
+  sftpPermGroup: 'Group',
+  sftpPermOther: 'Other',
+  sftpSizeUnitMenuTitle: 'Size Unit',
+  sftpHistoryAll: 'All',
+  sftpHistoryPending: 'Pending',
+  sftpHistorySuccess: 'Success',
+  sftpHistoryFailed: 'Failed',
+  sftpHistoryClearAll: 'Clear All',
+  sftpHistoryEmpty: 'No transfer history in this session.',
+  sftpHistoryColDirection: 'Type',
+  sftpHistoryColFile: 'File',
+  sftpHistoryColPath: 'Remote Path',
+  sftpHistoryColSize: 'Size',
+  sftpHistoryColStatus: 'Status',
+  sftpHistoryColTime: 'Time',
+  sftpDirEmpty: 'Directory is empty.',
+  sftpErrNameRequired: 'Please enter a valid name.',
 
   // Quick Connect / Bookmark Modal
   modalEditBookmark: 'Edit Bookmark',
@@ -153,6 +187,10 @@ export const EN_MESSAGES = {
   fieldSerialPort: 'Serial Port',
   serialPortPlaceholder: 'COM3 or /dev/ttyUSB0',
   fieldBaudRate: 'Baud Rate',
+  fieldStartupCommand: 'Startup Command (optional)',
+  startupCommandPlaceholder: 'Runs immediately after connect (e.g. su - testuser)',
+  fieldSessionKeepalive: 'Keep-Alive Interval (sec, 0 = off)',
+  sessionKeepalivePlaceholder: 'Inherit global / 0',
   saveToBookmarksCheckbox:
     'Save to Session Bookmarks (verifies connectivity before saving)',
   saveOnlyBtn: 'Save Only',
@@ -175,6 +213,7 @@ export const EN_MESSAGES = {
     'Enter target in format: user@192.168.0.1 or user@192.168.0.1:2222',
   quickSshNoBookmarkHint: 'Connect immediately without saving a bookmark',
   passwordPromptPlaceholder: 'Password for {target}',
+  quickSshStartupCmdPlaceholder: 'Startup command (optional, e.g. su - testuser)',
 
   // Confirm Close Modal
   confirmCloseTitle: 'Confirm Close',
@@ -214,6 +253,7 @@ export const EN_MESSAGES = {
     '{fileName} — {folders} folder(s), {bookmarks} bookmark(s)',
   exportDoneMsg:
     'Exported {folders} folder(s) and {bookmarks} bookmark(s).',
+  exportSavedPathMsg: 'Saved to {path}',
   importDoneMsg:
     'Imported {folders} folder(s) and {bookmarks} bookmark(s).',
   invalidBookmarkJsonErr: 'Not a valid Ptyloom bookmark JSON file.',
@@ -233,6 +273,7 @@ export const EN_MESSAGES = {
   tabGeneral: 'General',
   tabColors: 'Colors',
   tabSecurity: 'Security',
+  tabUpdates: 'Updates',
 
   // Settings - General
   fieldLanguage: 'Language',
@@ -249,6 +290,9 @@ export const EN_MESSAGES = {
   fieldCloseBehavior: 'Behavior on Session Close',
   closeBehaviorImmediate: 'Close immediately',
   closeBehaviorAsk: 'Ask before closing active session',
+  fieldKeepaliveInterval: 'Keep-Alive Input Interval (sec)',
+  keepaliveIntervalHint:
+    'Sends periodic Enter input to keep idle sessions alive (0 = disabled).',
   optLigatures: 'Enable Font Ligatures',
   optCursorBlink: 'Cursor Blink',
   mouseInteractionTitle: 'Mouse Interaction',
@@ -334,6 +378,21 @@ export const EN_MESSAGES = {
   resetDefaultsConfirmBody:
     'Language, font, font size, cursor, mouse interaction, and color template selection will be restored to default values. Custom templates and master password settings are preserved.',
   resetDefaultsDoneMsg: 'Terminal settings have been restored to defaults.',
+
+  // Settings - Updates
+  updateCurrentVersionLabel: 'Current Version',
+  updateLatestVersionLabel: 'Latest Version',
+  updateCheckBtn: 'Check for Updates',
+  updateCheckingBtn: 'Checking...',
+  updateUpToDateMsg: 'You are using the latest version (v{version}).',
+  updateAvailableTitle: 'New version v{version} is available!',
+  updateReleaseNotesLabel: 'Release Notes',
+  updateInstallBtn: 'Download & Update Now',
+  updateInstallingBtn: 'Downloading & Preparing Update...',
+  updateAutoCloseNotice:
+    'Ptyloom will automatically close to replace application files and relaunch when the update finishes.',
+  updateNoAssetErr:
+    'No matching release archive was found for your OS/architecture.',
 
   // User Manual
   manualModalTitle: 'Ptyloom User Manual',
@@ -422,6 +481,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   promptSubfolderName: '하위 폴더 이름을 입력하세요:',
   promptFolderName: '새 폴더 이름을 입력하세요:',
   addSubfolderTooltip: '이 폴더에 하위 폴더 추가',
+  folderMaxDepthError: 'group은 3 depth 이상으로 생성이 불가능 합니다.',
   addSessionInFolderTooltip: '이 폴더에 세션 추가',
   deleteFolderTooltip: '폴더 삭제',
   contextFolderPrefix: '폴더: {name}',
@@ -452,13 +512,46 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   sftpParentTooltip: '상위 폴더',
   sftpRefreshTooltip: '새로고침',
   sftpNewFolderTooltip: '새 폴더',
+  sftpNewFolderBtn: '새 폴더',
   sftpUploadTooltip: '파일 업로드 (또는 드래그 앤 드롭)',
   sftpUploadBtn: '업로드',
   sftpPromptMkdir: '생성할 디렉토리 이름:',
-  sftpColName: '이름',
+  sftpFilesTab: '파일',
+  sftpHistoryTab: '히스토리',
+  sftpColName: '파일명',
   sftpColSize: '크기',
+  sftpColModified: '최종 수정',
+  sftpColPermissions: '권한',
+  sftpColOwnerGroup: '소유자/그룹',
   sftpColActions: '작업',
   sftpDownloadTooltip: '다운로드',
+  sftpRename: '이름 변경',
+  sftpRenameTitle: '이름 변경',
+  sftpRenamePrompt: '새 이름을 입력하세요:',
+  sftpChmod: '파일 권한 변경',
+  sftpChmodTitle: '파일 권한 변경 (chmod)',
+  sftpChmodOctal: '8진수 권한',
+  sftpPermRead: '읽기 (r)',
+  sftpPermWrite: '쓰기 (w)',
+  sftpPermExec: '실행 (x)',
+  sftpPermOwner: '소유자 (Owner)',
+  sftpPermGroup: '그룹 (Group)',
+  sftpPermOther: '기타 (Other)',
+  sftpSizeUnitMenuTitle: '크기 단위',
+  sftpHistoryAll: '전체',
+  sftpHistoryPending: '대기',
+  sftpHistorySuccess: '성공',
+  sftpHistoryFailed: '실패',
+  sftpHistoryClearAll: '모두 삭제',
+  sftpHistoryEmpty: '현재 SFTP 세션의 전송 히스토리가 없습니다.',
+  sftpHistoryColDirection: '유형',
+  sftpHistoryColFile: '파일명',
+  sftpHistoryColPath: '원격 경로',
+  sftpHistoryColSize: '크기',
+  sftpHistoryColStatus: '상태',
+  sftpHistoryColTime: '시간',
+  sftpDirEmpty: '폴더가 비어 있습니다.',
+  sftpErrNameRequired: '올바른 이름을 입력해 주세요.',
 
   // Quick Connect / Bookmark Modal
   modalEditBookmark: '북마크 편집',
@@ -496,6 +589,10 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   fieldSerialPort: '시리얼 포트',
   serialPortPlaceholder: 'COM3 또는 /dev/ttyUSB0',
   fieldBaudRate: 'Baud Rate',
+  fieldStartupCommand: '연결 직후 실행 명령어 (선택)',
+  startupCommandPlaceholder: '연결되자마자 실행할 명령어 (예: su - testuser)',
+  fieldSessionKeepalive: '세션 유지 주기 (초, 0 = 끔)',
+  sessionKeepalivePlaceholder: '전역 설정 상속 / 0',
   saveToBookmarksCheckbox:
     '세션 북마크에 저장 (저장 전 연결 가능 여부를 확인합니다)',
   saveOnlyBtn: '저장만 하기',
@@ -518,6 +615,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
     '예: test@192.168.0.1 또는 test@192.168.0.1:2222 형식으로 입력하세요.',
   quickSshNoBookmarkHint: '북마크 저장 없이 즉시 연결',
   passwordPromptPlaceholder: 'Password for {target}',
+  quickSshStartupCmdPlaceholder: '연결 직후 실행 명령어 (선택, 예: su - testuser)',
 
   // Confirm Close Modal
   confirmCloseTitle: '세션 종료 확인',
@@ -558,6 +656,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
     '{fileName} — 폴더 {folders}개, 북마크 {bookmarks}개',
   exportDoneMsg:
     '내보내기 완료: 폴더 {folders}개, 북마크 {bookmarks}개',
+  exportSavedPathMsg: '저장 경로: {path}',
   importDoneMsg:
     '가져오기 완료: 폴더 {folders}개, 북마크 {bookmarks}개',
   invalidBookmarkJsonErr: '올바른 Ptyloom 북마크 JSON 형식이 아닙니다.',
@@ -577,6 +676,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   tabGeneral: '일반',
   tabColors: '색깔',
   tabSecurity: '보안',
+  tabUpdates: '업데이트',
 
   // Settings - General
   fieldLanguage: '언어 (Language)',
@@ -593,6 +693,9 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   fieldCloseBehavior: '세션 종료 시 동작',
   closeBehaviorImmediate: '바로 닫기',
   closeBehaviorAsk: '종료 전 한 번 물어보기',
+  fieldKeepaliveInterval: '세션 유지 입력 주기 (초)',
+  keepaliveIntervalHint:
+    '세션이 끊기지 않도록 지정된 초마다 Enter 입력을 전송합니다 (0 = 비활성화).',
   optLigatures: '폰트 합자(Ligatures) 사용',
   optCursorBlink: '커서 깜빡임',
   mouseInteractionTitle: '마우스 인터랙션',
@@ -677,6 +780,21 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   resetDefaultsConfirmBody:
     '언어, 폰트, 폰트 크기, 커서, 마우스 인터랙션 및 색깔 템플릿 선택이 기본값으로 초기화됩니다. 커스텀 템플릿과 마스터 패스워드 설정은 유지됩니다.',
   resetDefaultsDoneMsg: '터미널 설정이 기본값으로 초기화되었습니다.',
+
+  // Settings - Updates
+  updateCurrentVersionLabel: '현재 버전',
+  updateLatestVersionLabel: '최신 버전',
+  updateCheckBtn: '업데이트 확인',
+  updateCheckingBtn: '확인 중...',
+  updateUpToDateMsg: '현재 최신 버전(v{version})을 사용 중입니다.',
+  updateAvailableTitle: '새 버전 v{version} 업데이트가 있습니다!',
+  updateReleaseNotesLabel: '릴리즈 노트',
+  updateInstallBtn: '다운로드 및 업데이트',
+  updateInstallingBtn: '업데이트 다운로드 및 준비 중...',
+  updateAutoCloseNotice:
+    '업데이트 적용을 위해 파일 교체 시 실행 중인 Ptyloom이 자동으로 종료되며, 완료 후 다시 실행됩니다.',
+  updateNoAssetErr:
+    '현재 OS 및 아키텍처에 맞는 릴리즈 파일을 찾을 수 없습니다.',
 
   // User Manual
   manualModalTitle: 'Ptyloom 사용자 매뉴얼',

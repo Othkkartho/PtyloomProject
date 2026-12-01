@@ -43,6 +43,8 @@ export const QuickConnectModal: React.FC = () => {
   const [serialPort, setSerialPort] = useState('');
   const [baudRate, setBaudRate] = useState(115200);
   const [encoding, setEncoding] = useState(DEFAULT_ENCODING);
+  const [startupCommand, setStartupCommand] = useState('');
+  const [keepaliveInterval, setKeepaliveInterval] = useState('');
   const [serialPorts, setSerialPorts] = useState<string[]>([]);
   const [saveToBookmarks, setSaveToBookmarks] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -82,6 +84,13 @@ export const QuickConnectModal: React.FC = () => {
       setSerialPort(editingBookmark.serial_port ?? '');
       setBaudRate(editingBookmark.baud_rate ?? 115200);
       setEncoding(editingBookmark.encoding ?? DEFAULT_ENCODING);
+      setStartupCommand(editingBookmark.startup_command ?? '');
+      setKeepaliveInterval(
+        editingBookmark.keepalive_interval_secs !== null &&
+          editingBookmark.keepalive_interval_secs !== undefined
+          ? String(editingBookmark.keepalive_interval_secs)
+          : ''
+      );
       setPassword('');
       setSaveToBookmarks(true);
     } else if (saveFromPaneDraft) {
@@ -101,6 +110,12 @@ export const QuickConnectModal: React.FC = () => {
       setSerialPort(saveFromPaneDraft.serial_port ?? '');
       setBaudRate(saveFromPaneDraft.baud_rate ?? 115200);
       setEncoding(saveFromPaneDraft.encoding ?? DEFAULT_ENCODING);
+      setStartupCommand(saveFromPaneDraft.startup_command ?? '');
+      setKeepaliveInterval(
+        saveFromPaneDraft.keepalive_interval_secs !== undefined
+          ? String(saveFromPaneDraft.keepalive_interval_secs)
+          : ''
+      );
       setPassword('');
       setSaveToBookmarks(true);
       if (saveFromPaneDraft.protocol === 'ssh') {
@@ -118,6 +133,8 @@ export const QuickConnectModal: React.FC = () => {
       setShell('');
       setCwd('');
       setEncoding(DEFAULT_ENCODING);
+      setStartupCommand('');
+      setKeepaliveInterval('');
       setPassword('');
       setSaveToBookmarks(true);
     }
@@ -147,6 +164,12 @@ export const QuickConnectModal: React.FC = () => {
 
   if (!quickConnectOpen) return null;
 
+  const parsedStartupCmd = startupCommand.trim() ? startupCommand.trim() : null;
+  const parsedKeepalive: number | null =
+    keepaliveInterval.trim() === ''
+      ? null
+      : Math.max(0, Math.floor(Number(keepaliveInterval) || 0));
+
   const buildConfig = (): SessionConfig => {
     const size = { cols: 100, rows: 30 };
     if (protocol === 'local_pty') {
@@ -156,6 +179,8 @@ export const QuickConnectModal: React.FC = () => {
         cwd: cwd.trim() || undefined,
         size,
         encoding,
+        startup_command: parsedStartupCmd,
+        keepalive_interval_secs: parsedKeepalive ?? undefined,
       };
     }
     if (protocol === 'ssh') {
@@ -174,6 +199,8 @@ export const QuickConnectModal: React.FC = () => {
               },
         size,
         encoding,
+        startup_command: parsedStartupCmd,
+        keepalive_interval_secs: parsedKeepalive ?? undefined,
       };
     }
     if (protocol === 'serial') {
@@ -182,6 +209,8 @@ export const QuickConnectModal: React.FC = () => {
         port_name: serialPort.trim(),
         baud_rate: Number(baudRate) || 115200,
         encoding,
+        startup_command: parsedStartupCmd,
+        keepalive_interval_secs: parsedKeepalive ?? undefined,
       };
     }
     return {
@@ -190,6 +219,8 @@ export const QuickConnectModal: React.FC = () => {
       port: Number(port) || 23,
       size,
       encoding,
+      startup_command: parsedStartupCmd,
+      keepalive_interval_secs: parsedKeepalive ?? undefined,
     };
   };
 
@@ -260,6 +291,8 @@ export const QuickConnectModal: React.FC = () => {
         sort_order: defaultOrder,
         port_forwards: editingBookmark?.port_forwards ?? [],
         notes: editingBookmark?.notes ?? '',
+        startup_command: parsedStartupCmd,
+        keepalive_interval_secs: parsedKeepalive,
       };
 
       setTesting(true);
@@ -538,6 +571,29 @@ export const QuickConnectModal: React.FC = () => {
                 </div>
               </>
             )}
+
+            <div className="form-field full">
+              <label>{t('fieldStartupCommand')}</label>
+              <textarea
+                rows={2}
+                placeholder={t('startupCommandPlaceholder')}
+                value={startupCommand}
+                onChange={(e) => setStartupCommand(e.target.value)}
+                style={{ resize: 'vertical' }}
+              />
+            </div>
+
+            <div className="form-field full">
+              <label>{t('fieldSessionKeepalive')}</label>
+              <input
+                type="number"
+                min={0}
+                max={86400}
+                placeholder={t('sessionKeepalivePlaceholder')}
+                value={keepaliveInterval}
+                onChange={(e) => setKeepaliveInterval(e.target.value)}
+              />
+            </div>
           </div>
 
           <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

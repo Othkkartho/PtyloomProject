@@ -55,6 +55,10 @@ pub struct Bookmark {
     pub port_forwards: Vec<PortForwardRule>,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub startup_command: Option<String>,
+    #[serde(default)]
+    pub keepalive_interval_secs: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,6 +188,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub right_click_paste: bool,
     #[serde(default)]
+    pub keepalive_interval_secs: u32,
+    #[serde(default)]
     pub custom_themes: Vec<CustomThemeTemplate>,
     pub shortcuts: HashMap<String, String>,
 }
@@ -226,6 +232,7 @@ impl Default for AppSettings {
             language: "en".into(),
             copy_on_select: true,
             right_click_paste: true,
+            keepalive_interval_secs: 0,
             custom_themes: Vec::new(),
             shortcuts,
         }
@@ -297,6 +304,10 @@ pub struct SavedPaneNode {
     pub baud_rate: Option<u32>,
     #[serde(default = "default_encoding")]
     pub encoding: String,
+    #[serde(default)]
+    pub startup_command: Option<String>,
+    #[serde(default)]
+    pub keepalive_interval_secs: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -64,6 +64,10 @@ pub struct SerialConfig {
     pub stop_bits: u8,
     #[serde(default = "default_encoding")]
     pub encoding: String,
+    #[serde(default)]
+    pub startup_command: Option<String>,
+    #[serde(default)]
+    pub keepalive_interval_secs: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,6 +77,10 @@ pub struct TelnetConfig {
     pub size: TerminalSize,
     #[serde(default = "default_encoding")]
     pub encoding: String,
+    #[serde(default)]
+    pub startup_command: Option<String>,
+    #[serde(default)]
+    pub keepalive_interval_secs: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +92,10 @@ pub enum SessionConfig {
         size: TerminalSize,
         #[serde(default = "default_encoding")]
         encoding: String,
+        #[serde(default)]
+        startup_command: Option<String>,
+        #[serde(default)]
+        keepalive_interval_secs: Option<u32>,
     },
     Ssh {
         host: String,
@@ -93,6 +105,10 @@ pub enum SessionConfig {
         size: TerminalSize,
         #[serde(default = "default_encoding")]
         encoding: String,
+        #[serde(default)]
+        startup_command: Option<String>,
+        #[serde(default)]
+        keepalive_interval_secs: Option<u32>,
     },
     Serial(SerialConfig),
     Telnet(TelnetConfig),
@@ -105,6 +121,34 @@ impl SessionConfig {
             | SessionConfig::Ssh { encoding, .. } => encoding,
             SessionConfig::Serial(cfg) => &cfg.encoding,
             SessionConfig::Telnet(cfg) => &cfg.encoding,
+        }
+    }
+
+    pub fn startup_command(&self) -> Option<&str> {
+        match self {
+            SessionConfig::LocalPty {
+                startup_command, ..
+            }
+            | SessionConfig::Ssh {
+                startup_command, ..
+            } => startup_command.as_deref(),
+            SessionConfig::Serial(cfg) => cfg.startup_command.as_deref(),
+            SessionConfig::Telnet(cfg) => cfg.startup_command.as_deref(),
+        }
+    }
+
+    pub fn keepalive_interval_secs(&self) -> Option<u32> {
+        match self {
+            SessionConfig::LocalPty {
+                keepalive_interval_secs,
+                ..
+            }
+            | SessionConfig::Ssh {
+                keepalive_interval_secs,
+                ..
+            } => *keepalive_interval_secs,
+            SessionConfig::Serial(cfg) => cfg.keepalive_interval_secs,
+            SessionConfig::Telnet(cfg) => cfg.keepalive_interval_secs,
         }
     }
 }

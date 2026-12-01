@@ -10,8 +10,8 @@ Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator a
 
 - **Multi-Protocol Session Management**
   - **Local PTY**: Native OS shells including Windows PowerShell / CMD, macOS Zsh, and Linux Bash (`portable-pty`).
-  - **SSH**: Password and private-key (passphrase supported) authentication, keepalive, port forwarding infrastructure (`russh`, `russh-keys`), and Quick SSH Connect (`Ctrl+Shift+E`).
-  - **SFTP**: GUI file explorer multiplexed over the active SSH connection with drag-and-drop upload, download, directory creation, and deletion (`russh-sftp`).
+  - **SSH**: Password and private-key (passphrase supported) authentication, post-connect startup commands, periodic keepalive input, port forwarding infrastructure (`russh`, `russh-keys`), and Quick SSH Connect (`Ctrl+Shift+E`).
+  - **SFTP**: GUI file explorer multiplexed over the active SSH connection with CWD/home start, OS-adaptive columns, sorting, unit switching (`B/KB/MB/GB`), rename/chmod/download/delete context menu, transfer history tab, and drag-and-drop upload (`russh-sftp`).
   - **Serial**: Automatic local serial port enumeration with configurable baud rate (`tokio-serial`).
   - **Telnet**: RFC 854 IAC negotiation and NAWS window resize synchronization (`tokio::net`).
 - **Workspace & Session Persistence**
@@ -21,17 +21,17 @@ Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator a
 - **Tabs, 2×2 Drag-to-Split, Broadcast & Log Export**
   - Drag tabs, terminal headers, or bookmarks to split panes up to **2×2**, swap panes, or detach into new tabs.
   - **Bottom Broadcast Input (`Ctrl+Shift+M`)**: Zero-copy (`Bytes::clone`) broadcast across **All Sessions**, **Visible Panes**, or **Focused Session Only**.
-  - **Terminal Log Export**: Download full scrollback output from any pane as a `.log` file.
+  - **Terminal Log & Bookmark Export**: Save full scrollback output (`.log`) or bookmark backups (`.json`) to any chosen path via a native OS Save dialog.
   - **Active Session Exit Guard**: Prompts for confirmation when closing the application while sessions are connected.
 - **VS Code-Style Activity Bar & Nested Folder Bookmarks**
-  - Searchable **file-explorer-style Folder Picker** when saving or editing bookmarks.
+  - Searchable **file-explorer-style Folder Picker** when saving or editing bookmarks (nested folders up to 3 levels deep).
   - SQLite persistence for nested folders, drag-to-reorder, JSON import/export, and SSH `known_hosts` TOFU (`rusqlite`).
   - **Envelope Encryption** (`keyring` 256-bit master key + `AES-256-GCM`) plus optional startup **Master Password** lock.
 - **Terminal Settings & Customization (`Ctrl+,`)**
-  - Organized into **General**, **Colors**, and **Security** tabs with a **Reset Defaults** button.
+  - Organized into **General**, **Colors**, **Security**, and **Updates** tabs with a **Reset Defaults** button and in-app self-update support.
   - **Language**: English (default) and Korean (`한국어`), updating both the UI and native OS menus.
   - **Color Templates**: 4 built-in templates (**GitHub Light**, **Pure White**, **Tokyo Night**, **Dracula**) + up to **4 Custom Color Templates** with live preview before **Save & Apply**.
-  - **OS System Fonts & Size**: Searchable selector populated from installed OS fonts, numeric + dropdown font size selector, ligatures, cursor style, and **Mouse Interaction** toggles (auto-copy on selection & right-click paste).
+  - **OS System Fonts & Size**: Compact searchable dropdown comboboxes for installed OS fonts and font size, ligatures, cursor style, periodic keepalive, and **Mouse Interaction** toggles (auto-copy on selection & right-click paste).
   - **Built-in User Manual**: Press `F1` or click **Manual** anytime.
 
 ---
@@ -82,7 +82,7 @@ ptyloom/
 │   └── ptyloom-storage/        # SQLite bookmarks/settings/workspace/known_hosts + Keyring AES-256-GCM Vault
 ├── apps/
 │   ├── desktop/                # Tauri v2 desktop app host (native menu & exit guard)
-│   └── manager/                # Cross-platform update/uninstall manager (ptyloom-manager)
+│   └── uninstaller/            # Cross-platform clean uninstaller (uninstaller)
 └── frontend/                   # React + TypeScript + Zustand + xterm.js UI
 ```
 
@@ -92,9 +92,9 @@ ptyloom/
 
 ### Option 1. Download Release Archive (Recommended)
 Download the archive for your OS from GitHub [Releases](../../releases), extract it, and run the binary directly:
-- **Windows (`x86_64`)**: Extract `.zip` and run `ptyloom.exe` (update/uninstall: `ptyloom-manager.exe`)
-- **macOS (`arm64`)**: Extract `.tar.gz` or `.zip` and open `Ptyloom Terminal.app` (run `xattr -cr "Ptyloom Terminal.app"` if blocked by Gatekeeper; update/uninstall: `./ptyloom-manager`)
-- **Linux (`x86_64`)**: Extract `.tar.gz` and run `./ptyloom` (requires `libwebkit2gtk-4.1`; update/uninstall: `./ptyloom-manager`)
+- **Windows (`x86_64`)**: Extract `.zip` and run `ptyloom.exe` (update via Settings -> Updates; uninstall: `uninstaller.exe`)
+- **macOS (`arm64`)**: Extract `.tar.gz` or `.zip` and open `Ptyloom Terminal.app` (run `xattr -cr "Ptyloom Terminal.app"` if blocked by Gatekeeper; update via Settings -> Updates; uninstall: `./uninstaller`)
+- **Linux (`x86_64`)**: Extract `.tar.gz` and run `./ptyloom` (requires `libwebkit2gtk-4.1`; update via Settings -> Updates; uninstall: `./uninstaller`)
 
 ### Option 2. Build & Run from Source
 

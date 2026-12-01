@@ -44,12 +44,12 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
         heading: 'Quick SSH Connect (user@host)',
         body: [
           'Press Ctrl+Shift+E or click [New Connection] in the top bar to open Quick SSH Connect.',
-          'Enter `user@192.168.0.1` or `user@192.168.0.1:2222`, then enter your password on the next step to connect immediately without saving a bookmark or remembering plaintext passwords.',
-          'Use the Bookmark button in the pane header (Ctrl+Shift+D) to save an active session with an interactive file-explorer folder picker.',
+          'Enter `user@192.168.0.1` or `user@192.168.0.1:2222`, then enter your password (and optional startup command like `su - testuser`) on the next step to connect immediately without saving a bookmark.',
+          'Use the Bookmark button in the pane header (Ctrl+Shift+D) to save an active session with an interactive file-explorer folder picker, startup command, and keep-alive interval.',
           'Changing character encoding (UTF-8, EUC-KR, Shift_JIS, etc.) in a bookmark-backed pane automatically updates and locks that encoding onto the bookmark.',
         ],
         tips: [
-          'Use the Export Log button in each terminal header to download the full scrollback output as a `.log` file.',
+          'Exporting terminal logs (.log) or bookmarks (.json) opens a native Save dialog so you can choose any save path.',
         ],
       },
       {
@@ -105,7 +105,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
       {
         heading: 'Folder Tree & Envelope Encryption',
         body: [
-          'Right-click folders or empty space in Session Bookmarks to add nested folders/sessions, drag to reorder, or export/import JSON backups.',
+          'Right-click folders or empty space in Session Bookmarks to add nested folders (up to 3 depth levels) or sessions, drag to reorder, or export/import JSON backups via native file dialogs.',
           'A single 256-bit master key resides in your OS keyring while saved passwords are encrypted with AES-256-GCM in SQLite.',
         ],
       },
@@ -116,29 +116,31 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
     title: '5. SFTP File Explorer',
     badge: 'File Transfer',
     summary:
-      'Browse, upload (drag & drop), download, create directories, and delete remote files over your active SSH session.',
+      'OS-adaptive SFTP explorer with CWD/home startup, sorting, unit switching, rename/chmod/download/delete, and transfer history.',
     blocks: [
       {
-        heading: 'Drag & Drop File Transfer',
+        heading: 'Files, Context Actions & Transfer History',
         body: [
-          'Focus any connected SSH pane and open the SFTP Explorer (Ctrl+Shift+S). Drag files into the explorer to upload directly to the current remote path.',
+          'Opens automatically at the active terminal working directory or remote account home directory. Narrow sidebars collapse toolbar labels to icons while enforcing a minimum width.',
+          'Click column headers to sort, right-click the Size header to switch units (B / KB / MB / GB), and right-click entries to Download, Rename, Change Permissions (chmod), or Delete.',
+          'Use the History tab to inspect pending, failed, and succeeded transfers (resets on panel/app close, or right-click to Clear All).',
         ],
       },
     ],
   },
   {
     id: 'customization',
-    title: '6. Terminal Settings & Templates',
+    title: '6. Terminal Settings, Templates & Updates',
     badge: 'Customization',
     summary:
-      'Tabbed Terminal Settings for Language, OS System Fonts, Font Size, Mouse Interaction, Color Templates, and Security.',
+      'Tabbed Terminal Settings for Language, searchable Font/Size dropdowns, Keep-Alive, Color Templates, Security, and Updates.',
     blocks: [
       {
-        heading: 'General, Colors, and Security Tabs',
+        heading: 'General, Colors, Security & Updates Tabs',
         body: [
-          'General: Choose UI Language (English / 한국어), select from installed OS system fonts, enter or pick Font Size, toggle Ligatures/Cursor Blink, configure Mouse Interaction (Copy on Select / Right-Click Paste), and set Session Close behavior.',
+          'General: Choose UI Language (English / 한국어), search installed OS system fonts and font size inside compact dropdown comboboxes, configure Keep-Alive periodic Enter interval, toggle Ligatures/Cursor Blink, and configure Mouse Interaction.',
           'Colors: Choose from 4 built-in Color Templates (GitHub Light, Pure White, Tokyo Night, Dracula) or create up to 4 Custom Templates. Preview changes live and click [Save & Apply] to commit.',
-          'Security: Configure startup Master Password lock or reset saved sessions. Use [Reset Defaults] in the footer anytime to restore default terminal settings.',
+          'Security & Updates: Manage Master Password lock or reset saved sessions, or check for new GitHub Releases and auto-update from the Updates tab (uses uninstaller executable for app removal).',
         ],
       },
     ],
@@ -199,14 +201,14 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
     summary: '간편 SSH 입력창과 북마크 생성 창으로 모든 프로토콜에 빠르게 접속합니다.',
     blocks: [
       {
-        heading: '간편 SSH 연결 및 인코딩 고정',
+        heading: '간편 SSH 연결, 시작 명령어 & 인코딩 고정',
         body: [
-          'Ctrl+Shift+E 또는 상단의 [새 연결] 버튼을 눌러 `user@host` 또는 `user@host:port` 형식으로 입력하고 비밀번호를 입력하면 즉시 연결됩니다(보안을 위해 비밀번호 기억 옵션은 제공되지 않습니다).',
-          '연결 후 터미널 헤더의 북마크 저장 버튼(Ctrl+Shift+D)을 누르면 폴더 탐색기 UI를 통해 원하는 폴더에 쉽게 저장할 수 있습니다.',
+          'Ctrl+Shift+E 또는 상단의 [새 연결] 버튼을 눌러 `user@host` 또는 `user@host:port` 형식으로 입력하고 비밀번호(선택적으로 `su - testuser` 같은 시작 명령어)를 입력하면 즉시 연결됩니다.',
+          '연결 후 터미널 헤더의 북마크 저장 버튼(Ctrl+Shift+D)을 누르면 폴더 탐색기 UI, 시작 명령어, 세션 유지(Keep-Alive) 입력 주기를 함께 저장할 수 있습니다.',
           '북마크로 연 터미널 헤더에서 문자 인코딩(UTF-8, EUC-KR 등)을 변경하면 해당 북마크의 인코딩 설정도 자동으로 업데이트되어 고정됩니다.',
         ],
         tips: [
-          '각 터미널 헤더의 로그 내보내기 버튼을 클릭하면 현재 터미널 출력 내용을 `.log` 파일로 다운로드할 수 있습니다.',
+          '터미널 로그 내보내기(.log) 및 북마크 내보내기(.json) 시 네이티브 저장 위치 선택 창이 열립니다.',
         ],
       },
       {
@@ -258,7 +260,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
       {
         heading: '폴더 트리 & Envelope Encryption 보안',
         body: [
-          '저장 폴더 선택 시 파일 탐색기 형태의 검색 가능한 트리 UI를 통해 빠르게 폴더를 지정할 수 있습니다.',
+          '저장 폴더는 최대 3 depth까지 생성 가능하며(3 depth 폴더 아래에는 세션만 추가 가능), 파일 탐색기 형태의 검색 가능한 트리 UI로 빠르게 지정할 수 있습니다.',
           'OS 기본 키체인에는 256-bit 마스터 키 단 1개만 보관되고, 저장된 비밀번호는 AES-256-GCM으로 암호화되어 SQLite에 저장됩니다.',
         ],
       },
@@ -268,28 +270,30 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
     id: 'sftp-explorer',
     title: '5. SFTP 파일 탐색기',
     badge: '파일 전송',
-    summary: 'SSH 접속 중 재인증 없이 SFTP 탐색기를 열어 파일을 주고받을 수 있습니다.',
+    summary: '현재 위치/홈 시작, OS별 컬럼, 정렬, 크기 단위 전환, 우클릭 메뉴 및 전송 히스토리를 지원합니다.',
     blocks: [
       {
-        heading: '드래그 앤 드롭 파일 전송',
+        heading: '파일 작업 & 히스토리 탭',
         body: [
-          'SSH 패인이 포커스된 상태에서 SFTP 탐색기(Ctrl+Shift+S)를 열고 로컬 PC의 파일을 드래그 앤 드롭하면 즉시 업로드됩니다.',
+          'SFTP 탐색기(Ctrl+Shift+S)를 열면 현재 터미널 위치 또는 계정 홈 디렉토리에서 시작합니다. 좁은 사이드바에서는 최소 너비가 유지되며 새 폴더·업로드 버튼이 아이콘 모드로 자동 축소됩니다.',
+          '컬럼 헤더 클릭으로 정렬하고, 크기 헤더 우클릭으로 B/KB/MB/GB 단위를 변경할 수 있습니다. 항목 우클릭으로 다운로드, 이름 변경, 파일 권한 변경(chmod), 삭제(확인창)가 가능합니다.',
+          '히스토리 탭에서 대기/성공/실패 내역을 확인할 수 있으며 창·앱 종료 시 초기화되고 우클릭 [모두 삭제]로 비울 수 있습니다.',
         ],
       },
     ],
   },
   {
     id: 'customization',
-    title: '6. 터미널 설정 & 색깔 템플릿',
+    title: '6. 터미널 설정, 색깔 템플릿 & 업데이트',
     badge: '커스터마이징',
-    summary: '일반 / 색깔 / 보안 탭으로 구분된 터미널 설정에서 OS 폰트, 커스텀 템플릿, 초기화를 관리합니다.',
+    summary: '일반 / 색깔 / 보안 / 업데이트 탭으로 구분된 터미널 설정에서 검색형 폰트 드롭박스, Keep-Alive, 인앱 업데이트를 관리합니다.',
     blocks: [
       {
-        heading: '일반 · 색깔 · 보안 탭 및 커스텀 템플릿',
+        heading: '일반 · 색깔 · 보안 · 업데이트 탭',
         body: [
-          '일반 탭: 언어(English / 한국어), OS 설치 폰트 목록 선택 및 검색, 폰트 크기 직접 입력/드롭다운 선택, 마우스 인터랙션(드래그 자동 복사/우클릭 붙여넣기), 세션 종료 동작을 설정합니다.',
-          '색깔 탭: 기본 4종 템플릿(GitHub Light, Pure White, Tokyo Night, Dracula)과 최대 4개의 커스텀 색깔 템플릿을 관리합니다. 미리보기 화면으로 확인한 뒤 [저장 및 적용] 버튼을 눌러야 실제 화면에 반영됩니다.',
-          '보안 탭 & 초기화: 마스터 패스워드 잠금 및 저장된 세션 초기화, 하단 [설정 초기화] 버튼으로 터미널 설정 기본값 복원을 지원합니다.',
+          '일반 탭: 언어(English / 한국어), 드롭박스 내 LIKE 검색 지원 시스템 폰트 및 폰트 크기 콤보박스, 세션 유지(Keep-Alive) 주기, 마우스 인터랙션, 세션 종료 동작을 설정합니다.',
+          '색깔 탭: 기본 4종 템플릿(GitHub Light, Pure White, Tokyo Night, Dracula)과 최대 4개의 커스텀 색깔 템플릿을 관리합니다. 미리보기 후 [저장 및 적용] 클릭 시 반영됩니다.',
+          '보안 & 업데이트 탭: 마스터 패스워드·세션 초기화를 관리하고, 업데이트 탭에서 최신 버전을 확인해 앱 자동 종료 후 업데이트를 진행할 수 있습니다 (앱 제거는 uninstaller 사용).',
         ],
       },
     ],

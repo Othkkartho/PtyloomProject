@@ -96,8 +96,8 @@ jobs:
       - name: Build release binary
         run: cargo build --release -p ptyloom-desktop
 
-      - name: Build ptyloom-manager binary
-        run: cargo build --release -p ptyloom-manager
+      - name: Build uninstaller binary
+        run: cargo build --release -p ptyloom-uninstaller
 
       - name: Package Windows zip archive
         if: matrix.os == 'windows-latest'
@@ -110,7 +110,7 @@ jobs:
           $stage = "staging/$pkg"
           New-Item -ItemType Directory -Force -Path $stage, "artifacts" | Out-Null
           Copy-Item "target/release/ptyloom-desktop.exe" "$stage/ptyloom.exe"
-          Copy-Item "target/release/ptyloom-manager.exe" "$stage/ptyloom-manager.exe"
+          Copy-Item "target/release/uninstaller.exe" "$stage/uninstaller.exe"
           Copy-Item "README.md", "LICENSE" "$stage/"
           Compress-Archive -Path $stage -DestinationPath "artifacts/$pkg.zip" -Force
 
@@ -127,8 +127,8 @@ jobs:
           mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources" artifacts
           cp target/release/ptyloom-desktop "${APP}/Contents/MacOS/ptyloom-desktop"
           chmod +x "${APP}/Contents/MacOS/ptyloom-desktop"
-          cp target/release/ptyloom-manager "${STAGE}/ptyloom-manager"
-          chmod +x "${STAGE}/ptyloom-manager"
+          cp target/release/uninstaller "${STAGE}/uninstaller"
+          chmod +x "${STAGE}/uninstaller"
           cp apps/desktop/src-tauri/icons/icon.png "${APP}/Contents/Resources/icon.png"
           cat > "${APP}/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -162,8 +162,8 @@ jobs:
           mkdir -p "${STAGE}" artifacts
           cp target/release/ptyloom-desktop "${STAGE}/ptyloom"
           chmod +x "${STAGE}/ptyloom"
-          cp target/release/ptyloom-manager "${STAGE}/ptyloom-manager"
-          chmod +x "${STAGE}/ptyloom-manager"
+          cp target/release/uninstaller "${STAGE}/uninstaller"
+          chmod +x "${STAGE}/uninstaller"
           cp README.md LICENSE "${STAGE}/"
           tar -czf "artifacts/${PKG}.tar.gz" -C staging "${PKG}"
 
@@ -207,9 +207,9 @@ jobs:
               "---",
               "",
               "## 실행 방법 (압축 해제 후 바로 실행)",
-              "- **Windows (`x86_64`)**: `ptyloom-" + tag + "-windows-x86_64.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트 `1` / 제거 `2` -> `y`: `ptyloom-manager.exe`)",
-              "- **macOS (`arm64`)**: `ptyloom-" + tag + "-macos-arm64.tar.gz` 또는 `.zip` 압축 해제 후 `Ptyloom Terminal.app` 실행 (최초 실행 시 보안 경고가 뜨면 `xattr -cr \"Ptyloom Terminal.app\"`, 업데이트/제거: `./ptyloom-manager`)",
-              "- **Linux (`x86_64`)**: `ptyloom-" + tag + "-linux-x86_64.tar.gz` 압축 해제 후 `./ptyloom` 실행 (시스템에 `libwebkit2gtk-4.1` 필요, 업데이트/제거: `./ptyloom-manager`)"
+              "- **Windows (`x86_64`)**: `ptyloom-" + tag + "-windows-x86_64.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
+              "- **macOS (`arm64`)**: `ptyloom-" + tag + "-macos-arm64.tar.gz` 또는 `.zip` 압축 해제 후 `Ptyloom Terminal.app` 실행 (최초 실행 시 보안 경고가 뜨면 `xattr -cr \"Ptyloom Terminal.app\"`, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)",
+              "- **Linux (`x86_64`)**: `ptyloom-" + tag + "-linux-x86_64.tar.gz` 압축 해제 후 `./ptyloom` 실행 (시스템에 `libwebkit2gtk-4.1` 필요, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)"
             ].join("\n");
             fs.writeFileSync("release-notes.md", section + "\n" + usage + "\n");
           '

@@ -17,6 +17,8 @@ export type SessionConfig =
       cwd?: string;
       size: TerminalSize;
       encoding?: string;
+      startup_command?: string | null;
+      keepalive_interval_secs?: number | null;
     }
   | {
       protocol: 'ssh';
@@ -26,6 +28,8 @@ export type SessionConfig =
       auth: SshAuth;
       size: TerminalSize;
       encoding?: string;
+      startup_command?: string | null;
+      keepalive_interval_secs?: number | null;
     }
   | {
       protocol: 'serial';
@@ -35,6 +39,8 @@ export type SessionConfig =
       parity?: 'none' | 'odd' | 'even';
       stop_bits?: number;
       encoding?: string;
+      startup_command?: string | null;
+      keepalive_interval_secs?: number | null;
     }
   | {
       protocol: 'telnet';
@@ -42,6 +48,8 @@ export type SessionConfig =
       port: number;
       size: TerminalSize;
       encoding?: string;
+      startup_command?: string | null;
+      keepalive_interval_secs?: number | null;
     };
 
 export interface Folder {
@@ -79,6 +87,8 @@ export interface Bookmark {
   sort_order?: number;
   port_forwards: PortForwardRule[];
   notes: string;
+  startup_command?: string | null;
+  keepalive_interval_secs?: number | null;
 }
 
 export interface FolderPosition {
@@ -159,6 +169,7 @@ export interface AppSettings {
   language: AppLanguage;
   copy_on_select: boolean;
   right_click_paste: boolean;
+  keepalive_interval_secs: number;
   custom_themes: CustomThemeTemplate[];
   shortcuts: Record<string, string>;
 }
@@ -192,6 +203,8 @@ export interface SavedPaneNode {
   serial_port?: string | null;
   baud_rate?: number | null;
   encoding: string;
+  startup_command?: string | null;
+  keepalive_interval_secs?: number | null;
 }
 
 export type SavedSplitNode =
@@ -224,6 +237,13 @@ export interface MasterPasswordStatus {
   unlocked: boolean;
 }
 
+export type RemoteOsKind = 'linux' | 'windows' | 'macos' | 'unknown';
+
+export interface SftpSessionInfo {
+  home_dir: string;
+  remote_os: RemoteOsKind;
+}
+
 export interface SftpEntry {
   name: string;
   path: string;
@@ -231,6 +251,37 @@ export interface SftpEntry {
   size: number;
   modified?: number | null;
   permissions?: number | null;
+  owner?: string | null;
+  group?: string | null;
+}
+
+export type SftpSizeUnit = 'B' | 'KB' | 'MB' | 'GB';
+
+export interface SftpTransferItem {
+  id: string;
+  direction: 'upload' | 'download';
+  fileName: string;
+  remotePath: string;
+  localPath?: string;
+  size: number;
+  status: 'pending' | 'success' | 'failed';
+  error?: string;
+  timestamp: number;
+}
+
+export interface FileFilterSpec {
+  name: string;
+  extensions: string[];
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url: string;
+  release_notes: string;
+  asset_name: string | null;
+  download_url: string | null;
 }
 
 export type SplitDirection = 'horizontal' | 'vertical';
@@ -269,6 +320,8 @@ export interface SaveFromPaneDraft {
   serial_port?: string;
   baud_rate?: number;
   encoding?: string;
+  startup_command?: string;
+  keepalive_interval_secs?: number;
 }
 
 export type PendingCloseState =
@@ -313,6 +366,7 @@ export interface PaneNode {
   status: 'connecting' | 'connected' | 'closed' | 'error';
   errorMessage?: string;
   detectedHostname?: string;
+  detectedCwd?: string;
 }
 
 export interface SplitContainerNode {
