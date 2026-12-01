@@ -1,15 +1,27 @@
 use bytes::Bytes;
+use ptyloom_core::updater::{
+    check_for_updates as core_check_for_updates, download_and_stage_update, resolve_install_dir,
+    spawn_detached_update_applier, UpdateCheckResult,
+};
 use ptyloom_core::SessionManager;
 use ptyloom_protocol::{
     AppSettings, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult, BookmarkTree,
     BookmarkUpsertRequest, Folder, MasterPasswordStatus, SessionConfig, SessionId, SftpEntry,
-    SshAuth, TerminalSize, TreeReorderRequest, WorkspaceState,
+    SftpSessionInfo, SshAuth, TerminalSize, TreeReorderRequest, WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
+use serde::Deserialize;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{Manager, State};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FileFilterSpec {
+    pub name: String,
+    pub extensions: Vec<String>,
+}
 
 pub struct AppState {
     pub sessions: Arc<SessionManager>,
@@ -435,4 +447,160 @@ pub async fn sftp_remove(
         .sftp_remove(session_id, &path, is_dir)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sftp_init(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+) -> Result<SftpSessionInfo, String> {
+    state
+        .sessions
+        .sftp_init(session_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sftp_rename(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    from_path: String,
+    to_path: String,
+) -> Result<(), String> {
+    state
+        .sessions
+        .sftp_rename(session_id, &from_path, &to_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sftp_chmod(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    path: String,
+    mode: u32,
+) -> Result<(), String> {
+    state
+        .sessions
+        .sftp_chmod(session_id, &path, mode)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sftp_download_to_path(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    remote_path: String,
+    local_path: String,
+    is_dir: bool,
+) -> Result<u64, String> {
+    state
+        .sessions
+        .sftp_download_to_path(session_id, &remote_path, &PathBuf::from(local_path), is_dir)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn save_file_with_dialog(
+    default_file_name: String,
+    filters: Vec<FileFilterSpec>,
+    content: Vec<u8>,
+) -> Result<Option<String>, String> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_file_name(&default_file_name);
+    for filter in &filters {
+        let exts: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
+        if !exts.is_empty() {
+            dialog = dialog.add_filter(&filter.name, &exts);
+        }
+    }
+    let Some(handle) = dialog.save_file().await else {
+        return Ok(None);
+    };
+    let path = handle.path().to_path_buf();
+    tokio::fs::write(&path, &content)
+        .await
+        .map_err(|e| format!("파일 저장 실패: {e}"))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub async fn pick_save_path(
+    default_file_name: String,
+    filters: Vec<FileFilterSpec>,
+) -> Result<Option<String>, String> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_file_name(&default_file_name);
+    for filter in &filters {
+        let exts: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
+        if !exts.is_empty() {
+            dialog = dialog.add_filter(&filter.name, &exts);
+        }
+    }
+    Ok(dialog
+        .save_file()
+        .await
+        .map(|h| h.path().to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub async fn pick_folder_path() -> Result<Option<String>, String> {
+    Ok(rfd::AsyncFileDialog::new()
+        .pick_folder()
+        .await
+        .map(|h| h.path().to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    tokio::task::spawn_blocking(|| core_check_for_updates(env!("CARGO_PKG_VERSION")))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn install_app_update(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    download_url: String,
+    asset_name: String,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let current_exe = std::env::current_exe()
+            .map_err(|e| format!("실행 파일 경로를 확인할 수 없습니다: {e}"))?;
+        let install_dir = resolve_install_dir(&current_exe)
+            .ok_or_else(|| "설치 디렉토리를 확인할 수 없습니다.".to_string())?;
+        let staged = download_and_stage_update(&download_url, &asset_name)?;
+        if let Err(err) =
+            spawn_detached_update_applier(&staged, &install_dir, &current_exe, std::process::id())
+        {
+            let _ = std::fs::remove_dir_all(&staged.temp_root);
+            return Err(err);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    state.allow_close.store(true, Ordering::Release);
+    state.sessions.close_all().await;
+
+    let app_handle = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        if let Some(win) = app_handle.get_webview_window("main") {
+            let _ = win.destroy();
+        } else {
+            app_handle.exit(0);
+        }
+    });
+
+    Ok(())
 }

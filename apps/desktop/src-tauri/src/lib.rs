@@ -261,6 +261,16 @@ pub fn run() {
             commands::sftp_upload,
             commands::sftp_mkdir,
             commands::sftp_remove,
+            commands::sftp_init,
+            commands::sftp_rename,
+            commands::sftp_chmod,
+            commands::sftp_download_to_path,
+            commands::save_file_with_dialog,
+            commands::pick_save_path,
+            commands::pick_folder_path,
+            commands::get_app_version,
+            commands::check_for_updates,
+            commands::install_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ptyloom desktop application");
