@@ -47,8 +47,8 @@ sha2 = "0.10"
 subtle = "2"
 
 # Application Frameworks
-tauri = { version = "2", features = [] }
-tauri-build = { version = "2", features = [] }
+tauri = { version = "2.12", features = [] }
+tauri-build = { version = "2.7", features = [] }
 
 # Internal Crates
 ptyloom-protocol = { path = "crates/ptyloom-protocol" }
