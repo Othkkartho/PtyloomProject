@@ -36,7 +36,7 @@ fn validate_folder_hierarchy(
             depth += 1;
             if depth > MAX_FOLDER_DEPTH {
                 return Err(StorageError::Invalid(
-                    "group은 3 depth 이상으로 생성이 불가능 합니다.".into(),
+                    "더 이상 하위 폴더를 만들 수 없습니다.".into(),
                 ));
             }
             cur = parent_map.get(node_id).and_then(|p| p.as_deref());
@@ -1584,8 +1584,12 @@ mod tests {
         repo.upsert_folder(&make_folder("f3", Some("f2"), "test3")).unwrap();
 
         // Depth 4 must be rejected on upsert_folder
-        let err = repo.upsert_folder(&make_folder("f4", Some("f3"), "test4"));
-        assert!(err.is_err());
+        let err = repo
+            .upsert_folder(&make_folder("f4", Some("f3"), "test4"))
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("더 이상 하위 폴더를 만들 수 없습니다."));
 
         // Creating a bookmark inside a depth-3 folder is allowed
         repo.upsert_bookmark(
