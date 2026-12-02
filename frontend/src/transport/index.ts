@@ -8,11 +8,13 @@ import type {
   Folder,
   HostMenuEvent,
   ImportMode,
+  LocalUploadFile,
   MasterPasswordStatus,
   SessionConfig,
   SessionId,
   SftpEntry,
   SftpSessionInfo,
+  SftpWindowMeta,
   TerminalSize,
   TreeReorderRequest,
   UpdateCheckResult,
@@ -79,6 +81,23 @@ export interface AppTransport {
   sftpRemove(sessionId: SessionId, path: string, isDir: boolean): Promise<void>;
   sftpRename(sessionId: SessionId, fromPath: string, toPath: string): Promise<void>;
   sftpChmod(sessionId: SessionId, path: string, mode: number): Promise<void>;
+  openSftpWindow(
+    sessionId: SessionId,
+    title: string,
+    initialCwd?: string | null
+  ): Promise<void>;
+  getSftpWindowMeta(sessionId: SessionId): Promise<SftpWindowMeta | null>;
+  pickUploadFiles(): Promise<LocalUploadFile[]>;
+  getLocalPathMeta(path: string): Promise<LocalUploadFile>;
+  sftpUploadFromPath(
+    sessionId: SessionId,
+    localPath: string,
+    remotePath: string
+  ): Promise<number>;
+  sftpUploadChunkBegin(sessionId: SessionId, remotePath: string): Promise<string>;
+  sftpUploadChunkWrite(transferId: string, chunkB64: string): Promise<void>;
+  sftpUploadChunkFinish(transferId: string): Promise<void>;
+  sftpUploadChunkAbort(transferId: string): Promise<void>;
 
   // Native File Dialogs & In-App Updater
   saveFileWithDialog(
@@ -95,6 +114,8 @@ export interface AppTransport {
   checkForUpdates(): Promise<UpdateCheckResult>;
   installAppUpdate(downloadUrl: string, assetName: string): Promise<void>;
 
-  // Native desktop menu integration
+  // Native desktop menu & window sync integration
   onHostMenuEvent(handler: (event: HostMenuEvent) => void): Promise<() => void>;
+  onSettingsUpdated?(handler: (settings: AppSettings) => void): Promise<() => void>;
+  onSftpSessionClosed?(handler: (sessionId: SessionId) => void): Promise<() => void>;
 }

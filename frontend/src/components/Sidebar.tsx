@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   ChevronRight,
@@ -52,10 +53,38 @@ export const Sidebar: React.FC = () => {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [dropHint, setDropHint] = useState<TreeDropHint>(null);
+  const [floatingTooltip, setFloatingTooltip] = useState<{
+    text: string;
+    left: number;
+    top: number;
+    alignLeftward: boolean;
+    placeAbove: boolean;
+  } | null>(null);
+
+  const showMaxDepthTooltip = (e: React.MouseEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const alignLeftward = rect.right >= 240;
+    const placeAbove = rect.top > 42;
+    setFloatingTooltip({
+      text: t('folderMaxDepthError'),
+      left: alignLeftward ? Math.min(window.innerWidth - 8, rect.right) : Math.max(8, rect.left),
+      top: placeAbove ? rect.top - 6 : rect.bottom + 6,
+      alignLeftward,
+      placeAbove,
+    });
+  };
+
+  const hideMaxDepthTooltip = () => setFloatingTooltip(null);
 
   useEffect(() => {
-    if (!contextMenu) return;
-    const close = () => setContextMenu(null);
+    if (!contextMenu) {
+      setFloatingTooltip(null);
+      return;
+    }
+    const close = () => {
+      setContextMenu(null);
+      setFloatingTooltip(null);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close();
     };
@@ -656,11 +685,10 @@ export const Sidebar: React.FC = () => {
           </div>
           <div className="row-actions">
             <span
-              className={atMaxDepth ? 'depth-disabled-wrap' : undefined}
-              data-tooltip={atMaxDepth ? t('folderMaxDepthError') : undefined}
-              title={
-                atMaxDepth ? t('folderMaxDepthError') : t('addSubfolderTooltip')
-              }
+              style={{ display: 'inline-flex', alignItems: 'center' }}
+              title={atMaxDepth ? undefined : t('addSubfolderTooltip')}
+              onMouseEnter={atMaxDepth ? showMaxDepthTooltip : undefined}
+              onMouseLeave={atMaxDepth ? hideMaxDepthTooltip : undefined}
             >
               <button
                 className="icon-btn"
@@ -760,6 +788,7 @@ export const Sidebar: React.FC = () => {
         className={`sidebar-tree ${
           dropHint?.kind === 'root' ? 'tree-drop-root' : ''
         }`}
+        onScroll={hideMaxDepthTooltip}
         onDragEnter={(e) => {
           if (isTreeDrag) e.preventDefault();
         }}
@@ -817,16 +846,10 @@ export const Sidebar: React.FC = () => {
                 const ctxMaxDepth = getFolderDepth(contextMenu.folder.id) >= 3;
                 return (
                   <span
-                    className={ctxMaxDepth ? 'depth-disabled-wrap' : undefined}
-                    data-tooltip={
-                      ctxMaxDepth ? t('folderMaxDepthError') : undefined
-                    }
-                    title={
-                      ctxMaxDepth
-                        ? t('folderMaxDepthError')
-                        : t('addSubfolderTooltip')
-                    }
+                    title={ctxMaxDepth ? undefined : t('addSubfolderTooltip')}
                     style={{ display: 'flex' }}
+                    onMouseEnter={ctxMaxDepth ? showMaxDepthTooltip : undefined}
+                    onMouseLeave={ctxMaxDepth ? hideMaxDepthTooltip : undefined}
                   >
                     <button
                       className="context-menu-item"
@@ -839,6 +862,7 @@ export const Sidebar: React.FC = () => {
                       onClick={() => {
                         const targetId = contextMenu.folder.id;
                         setContextMenu(null);
+                        hideMaxDepthTooltip();
                         void handleAddFolder(targetId);
                       }}
                     >
@@ -926,6 +950,23 @@ export const Sidebar: React.FC = () => {
           )}
         </div>
       )}
+
+      {floatingTooltip &&
+        createPortal(
+          <div
+            className="floating-danger-tooltip"
+            style={{
+              left: floatingTooltip.left,
+              top: floatingTooltip.top,
+              transform: `translate(${
+                floatingTooltip.alignLeftward ? '-100%' : '0'
+              }, ${floatingTooltip.placeAbove ? '-100%' : '0'})`,
+            }}
+          >
+            {floatingTooltip.text}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

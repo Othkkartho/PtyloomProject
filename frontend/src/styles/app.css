@@ -1667,27 +1667,312 @@ textarea:focus {
   background: var(--bg-surface);
 }
 
-.depth-disabled-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.depth-disabled-wrap[data-tooltip]:hover::after {
-  content: attr(data-tooltip);
+.floating-danger-tooltip {
   position: fixed;
-  transform: translateY(-28px);
+  transform: translate(-100%, -100%);
   white-space: nowrap;
-  padding: 4px 8px;
-  border-radius: 5px;
+  padding: 5px 10px;
+  border-radius: 6px;
   background: var(--bg-elevated);
   border: 1px solid var(--danger);
   color: var(--danger);
   font-size: 11px;
   font-weight: 500;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
   pointer-events: none;
-  z-index: 400;
+  z-index: 9999;
+}
+
+/* Obsidian-Style Two-Pane Settings & Session Layout */
+.obsidian-settings-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.obsidian-settings-sidebar {
+  width: 235px;
+  flex-shrink: 0;
+  background: var(--bg-base);
+  border-right: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.obsidian-settings-sidebar.compact {
+  width: 205px;
+}
+
+.obsidian-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+}
+
+.obsidian-search-box:focus-within {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.obsidian-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.obsidian-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.obsidian-search-clear:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.obsidian-nav-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 6px 8px 2px;
+}
+
+.obsidian-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.obsidian-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+
+.obsidian-nav-item:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.obsidian-nav-item.active {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.obsidian-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.obsidian-search-cat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.obsidian-search-cat-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.obsidian-search-hit {
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px 5px 26px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.obsidian-search-hit:hover {
+  background: var(--bg-elevated);
+}
+
+.obsidian-search-hit strong {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.obsidian-settings-content {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background: var(--bg-surface);
+}
+
+.obsidian-section-heading {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 4px 0 -6px 2px;
+}
+
+.obsidian-settings-group {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+}
+
+.obsidian-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border-color);
+  transition: background 0.25s;
+}
+
+.obsidian-setting-row:last-child {
+  border-bottom: none;
+}
+
+.obsidian-setting-row.vertical {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.obsidian-setting-row.highlighted {
+  background: rgba(122, 162, 247, 0.14);
+}
+
+.obsidian-setting-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.obsidian-setting-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.obsidian-setting-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.obsidian-setting-control {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.obsidian-setting-control input[type='text'],
+.obsidian-setting-control input[type='number'],
+.obsidian-setting-control input[type='password'],
+.obsidian-setting-control select {
+  min-width: 170px;
+}
+
+.obsidian-switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--bg-base);
+  border: 1px solid var(--border-color);
+  padding: 0;
+  transition: background 0.16s, border-color 0.16s;
+  flex-shrink: 0;
+}
+
+.obsidian-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--text-muted);
+  transition: transform 0.16s, background 0.16s;
+}
+
+.obsidian-switch.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.obsidian-switch.on::after {
+  transform: translateX(18px);
+  background: var(--accent-text);
+}
+
+/* Standalone SFTP Window */
+.sftp-standalone-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.sftp-standalone-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--bg-base);
+  border-bottom: 1px solid var(--border-color);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.sftp-standalone-closed {
+  padding: 8px 12px;
+  background: rgba(247, 118, 142, 0.15);
+  border-bottom: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 12px;
 }
 
 .update-available-card {

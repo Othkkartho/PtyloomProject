@@ -1056,12 +1056,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openSessionTab: (title, config, bookmarkId = null) => {
-      const globalKeepalive = get().settings.keepalive_interval_secs ?? 0;
-      const effectiveConfig: SessionConfig =
-        config.keepalive_interval_secs === undefined && globalKeepalive > 0
-          ? { ...config, keepalive_interval_secs: globalKeepalive }
-          : config;
-      const pane = makePane(title, effectiveConfig, bookmarkId);
+      const pane = makePane(title, config, bookmarkId);
       const tab: TabItem = {
         id: `tab-${uid()}`,
         title,
@@ -1908,9 +1903,7 @@ export const useAppStore = create<AppState>((set, get) => {
                 size: { cols: 100, rows: 30 },
                 encoding: p.config.encoding ?? 'utf-8',
                 startup_command: cleanCmd ?? p.config.startup_command ?? null,
-                keepalive_interval_secs:
-                  p.config.keepalive_interval_secs ??
-                  (get().settings.keepalive_interval_secs || null),
+                keepalive_interval_secs: p.config.keepalive_interval_secs ?? null,
               },
             })),
           })),
