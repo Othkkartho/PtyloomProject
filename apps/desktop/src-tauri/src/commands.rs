@@ -1,4 +1,6 @@
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use bytes::Bytes;
+use dashmap::DashMap;
 use ptyloom_core::updater::{
     check_for_updates as core_check_for_updates, download_and_stage_update, resolve_install_dir,
     spawn_detached_update_applier, UpdateCheckResult,
@@ -10,17 +12,32 @@ use ptyloom_protocol::{
     SftpSessionInfo, SshAuth, TerminalSize, TreeReorderRequest, WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct FileFilterSpec {
     pub name: String,
     pub extensions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalUploadFile {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SftpWindowMeta {
+    pub session_id: SessionId,
+    pub title: String,
+    pub initial_cwd: Option<String>,
 }
 
 pub struct AppState {
@@ -30,6 +47,7 @@ pub struct AppState {
     pub allow_close: AtomicBool,
     pub frontend_ready: AtomicBool,
     pub cached_fonts: tokio::sync::OnceCell<Vec<String>>,
+    pub sftp_windows: DashMap<SessionId, SftpWindowMeta>,
 }
 
 fn ensure_unlocked(state: &AppState) -> Result<(), String> {
@@ -102,14 +120,18 @@ pub fn ack_session(state: State<'_, AppState>, session_id: SessionId, bytes: usi
 
 #[tauri::command]
 pub async fn close_session(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     session_id: SessionId,
 ) -> Result<(), String> {
-    state
+    let res = state
         .sessions
         .close(session_id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    state.sftp_windows.remove(&session_id);
+    let _ = app.emit("sftp-session-closed", session_id);
+    res
 }
 
 #[tauri::command]
@@ -277,9 +299,13 @@ pub fn save_settings(
         .storage
         .save_settings(&settings)
         .map_err(|e| e.to_string())?;
+    state
+        .sessions
+        .set_global_keepalive(settings.keepalive_interval_secs);
     if let Ok(menu) = crate::build_app_menu(&app, &settings.language) {
         let _ = app.set_menu(menu);
     }
+    let _ = app.emit("settings-updated", &settings);
     Ok(())
 }
 
@@ -375,11 +401,10 @@ pub async fn list_system_fonts(state: State<'_, AppState>) -> Result<Vec<String>
 #[tauri::command]
 pub fn confirm_app_exit(app: tauri::AppHandle, state: State<'_, AppState>) {
     state.allow_close.store(true, Ordering::Release);
-    if let Some(win) = app.get_webview_window("main") {
+    for (_, win) in app.webview_windows() {
         let _ = win.destroy();
-    } else {
-        app.exit(0);
     }
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -595,12 +620,158 @@ pub async fn install_app_update(
     let app_handle = app.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        if let Some(win) = app_handle.get_webview_window("main") {
+        for (_, win) in app_handle.webview_windows() {
             let _ = win.destroy();
-        } else {
-            app_handle.exit(0);
         }
+        app_handle.exit(0);
     });
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn open_sftp_window(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    title: String,
+    initial_cwd: Option<String>,
+) -> Result<(), String> {
+    ensure_unlocked(&state)?;
+    let meta = SftpWindowMeta {
+        session_id,
+        title: title.clone(),
+        initial_cwd,
+    };
+    state.sftp_windows.insert(session_id, meta);
+
+    let label = format!("sftp-{session_id}");
+    let window_title = format!("SFTP — {title}");
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.set_title(&window_title);
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+
+    let url = PathBuf::from(format!("index.html?mode=sftp&sessionId={session_id}"));
+    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url))
+        .title(&window_title)
+        .inner_size(900.0, 600.0)
+        .min_inner_size(520.0, 380.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_sftp_window_meta(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+) -> Option<SftpWindowMeta> {
+    state.sftp_windows.get(&session_id).map(|m| m.clone())
+}
+
+#[tauri::command]
+pub async fn pick_upload_files() -> Result<Vec<LocalUploadFile>, String> {
+    let Some(handles) = rfd::AsyncFileDialog::new().pick_files().await else {
+        return Ok(Vec::new());
+    };
+    let mut files = Vec::with_capacity(handles.len());
+    for handle in handles {
+        let path = handle.path().to_path_buf();
+        let meta = tokio::fs::metadata(&path).await.ok();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        files.push(LocalUploadFile {
+            path: path.to_string_lossy().into_owned(),
+            name,
+            size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+            is_dir: meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+        });
+    }
+    Ok(files)
+}
+
+#[tauri::command]
+pub async fn get_local_path_meta(path: String) -> Result<LocalUploadFile, String> {
+    let pb = PathBuf::from(&path);
+    let meta = tokio::fs::metadata(&pb)
+        .await
+        .map_err(|e| format!("파일 정보를 읽을 수 없습니다: {e}"))?;
+    let name = pb
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_string();
+    Ok(LocalUploadFile {
+        path,
+        name,
+        size: if meta.is_dir() { 0 } else { meta.len() },
+        is_dir: meta.is_dir(),
+    })
+}
+
+#[tauri::command]
+pub async fn sftp_upload_from_path(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    local_path: String,
+    remote_path: String,
+) -> Result<u64, String> {
+    state
+        .sessions
+        .sftp_upload_from_path(session_id, &PathBuf::from(local_path), &remote_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sftp_upload_chunk_begin(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    remote_path: String,
+) -> Result<String, String> {
+    state
+        .sessions
+        .sftp_upload_chunk_begin(session_id, &remote_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sftp_upload_chunk_write(
+    state: State<'_, AppState>,
+    transfer_id: String,
+    chunk_b64: String,
+) -> Result<(), String> {
+    let bytes = B64
+        .decode(chunk_b64.as_bytes())
+        .map_err(|e| format!("Invalid base64 chunk: {e}"))?;
+    state
+        .sessions
+        .sftp_upload_chunk_write(&transfer_id, &bytes)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sftp_upload_chunk_finish(
+    state: State<'_, AppState>,
+    transfer_id: String,
+) -> Result<(), String> {
+    state
+        .sessions
+        .sftp_upload_chunk_finish(&transfer_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn sftp_upload_chunk_abort(state: State<'_, AppState>, transfer_id: String) {
+    state.sessions.sftp_upload_chunk_abort(&transfer_id);
 }

@@ -161,12 +161,11 @@ pub fn run() {
             let mp_status = storage
                 .get_master_password_status()
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
-            let initial_lang = storage
-                .get_settings()
-                .map(|s| s.language)
-                .unwrap_or_else(|_| "en".into());
+            let initial_settings = storage.get_settings().unwrap_or_default();
+            let initial_lang = initial_settings.language.clone();
             let initially_unlocked = !(mp_status.enabled && mp_status.configured);
             let sessions = SessionManager::new();
+            sessions.set_global_keepalive(initial_settings.keepalive_interval_secs);
             app.manage(AppState {
                 sessions,
                 storage,
@@ -174,6 +173,7 @@ pub fn run() {
                 allow_close: AtomicBool::new(false),
                 frontend_ready: AtomicBool::new(false),
                 cached_fonts: tokio::sync::OnceCell::new(),
+                sftp_windows: dashmap::DashMap::new(),
             });
 
             let menu = build_app_menu(app.handle(), &initial_lang)?;
@@ -183,12 +183,14 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<AppState>();
-                if state.frontend_ready.load(Ordering::Acquire)
-                    && !state.allow_close.load(Ordering::Acquire)
-                {
-                    api.prevent_close();
-                    let _ = window.emit("app-close-requested", ());
+                if window.label() == "main" {
+                    let state = window.state::<AppState>();
+                    if state.frontend_ready.load(Ordering::Acquire)
+                        && !state.allow_close.load(Ordering::Acquire)
+                    {
+                        api.prevent_close();
+                        let _ = window.emit("app-close-requested", ());
+                    }
                 }
             }
         })
@@ -265,6 +267,15 @@ pub fn run() {
             commands::sftp_rename,
             commands::sftp_chmod,
             commands::sftp_download_to_path,
+            commands::open_sftp_window,
+            commands::get_sftp_window_meta,
+            commands::pick_upload_files,
+            commands::get_local_path_meta,
+            commands::sftp_upload_from_path,
+            commands::sftp_upload_chunk_begin,
+            commands::sftp_upload_chunk_write,
+            commands::sftp_upload_chunk_finish,
+            commands::sftp_upload_chunk_abort,
             commands::save_file_with_dialog,
             commands::pick_save_path,
             commands::pick_folder_path,
