@@ -8,6 +8,19 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.6.0] - 2026-12-02
+
+### Added
+- **Obsidian-Style Two-Pane Settings & Session Modals**: Redesigned both Terminal Settings (`SettingsModal`) and Session Settings (`QuickConnectModal`) with a left navigation rail and grouped right-hand setting cards.
+- **Searchable Terminal Settings**: Added live keyword search in Terminal Settings that filters settings across categories, highlights matching terms, and jumps directly to the selected option.
+- **Standalone SFTP Explorer Window**: Added a **New Window** pop-out button to open SFTP in a dedicated Tauri window (`sftp-<sessionId>`) with synchronized theme/language and native file drag-and-drop support.
+- **Per-Session SFTP Last-Path Memory**: `SftpClient` now remembers the last visited remote directory per SSH session for the lifetime of the app session, restoring it automatically when closing and reopening SFTP (falling back to detected CWD or `~` on first open).
+
+### Fixed
+- **Keep-Alive Priority & Default Inheritance**: Fixed Terminal Settings keep-alive interval not taking effect unless set on the session. Priority is now strictly `Session Setting -> Terminal Setting` (supporting live updates for inheriting sessions), and new sessions pre-fill the keep-alive input with the Terminal Settings default.
+- **Bookmark Folder Max-Depth Warning Tooltip**: Replaced the clipped CSS tooltip with a viewport-aware portal tooltip (`z-index: 9999`) so the full warning renders cleanly above the main workspace without clipping, updated the message to *"더 이상 하위 폴더를 만들 수 없습니다."* / *"Cannot create any more subfolders."*, and suppressed native browser `title` popups when custom tooltips are shown.
+- **Non-Blocking Streaming SFTP Uploads**: Eliminated UI freezes during SFTP file uploads by streaming local files and chunked drag-and-drop uploads directly from Rust over an isolated SFTP transfer channel (`open_sftp_transfer_session`) in 64KB–256KB chunks without blocking terminal I/O or directory browsing.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added
