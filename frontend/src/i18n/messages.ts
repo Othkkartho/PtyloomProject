@@ -80,7 +80,7 @@ export const EN_MESSAGES = {
   promptSubfolderName: 'Enter subfolder name:',
   promptFolderName: 'Enter folder name:',
   addSubfolderTooltip: 'Add subfolder here',
-  folderMaxDepthError: 'Groups cannot be created beyond 3 depth levels.',
+  folderMaxDepthError: 'Cannot create any more subfolders.',
   addSessionInFolderTooltip: 'Add session to this folder',
   deleteFolderTooltip: 'Delete Folder',
   contextFolderPrefix: 'Folder: {name}',
@@ -151,6 +151,10 @@ export const EN_MESSAGES = {
   sftpHistoryColTime: 'Time',
   sftpDirEmpty: 'Directory is empty.',
   sftpErrNameRequired: 'Please enter a valid name.',
+  sftpPopoutTooltip: 'Open SFTP in New Window',
+  sftpPopoutBtn: 'New Window',
+  sftpSessionClosedBanner: 'The SSH session has been closed.',
+  sftpUploadingNotice: 'Uploading {count} file(s) in background...',
 
   // Quick Connect / Bookmark Modal
   modalEditBookmark: 'Edit Bookmark',
@@ -205,6 +209,32 @@ export const EN_MESSAGES = {
   forceSaveBody:
     'Could not connect to session "{name}". Do you still want to save this bookmark?',
   forceSaveConfirmBtn: 'Save Anyway',
+  sessionSettingsGroup: 'Session Settings',
+  sessionTabConnection: 'Connection',
+  sessionTabAuth: 'Authentication',
+  sessionTabTerminal: 'Terminal',
+  sessionSectionBasic: 'Basic Info',
+  sessionSectionEndpoint: 'Endpoint',
+  sessionSectionAutomation: 'Encoding & Automation',
+  sessionKeepaliveGlobalHint:
+    'Default follows Terminal Settings ({secs}s). Clear to inherit dynamically.',
+  sessionProtocolDesc: 'Choose the transport protocol for this session.',
+  sessionNameDesc: 'Display name shown in bookmarks and tabs.',
+  sessionFolderDesc: 'Select the bookmark folder to store this session in.',
+  sessionHostDesc: 'IP address or domain name of the remote host.',
+  sessionPortDesc: 'TCP port number used by the remote service.',
+  sessionUsernameDesc: 'Login username for SSH authentication.',
+  sessionAuthMethodDesc: 'Authenticate using a password or SSH private key.',
+  sessionPrivateKeyPathDesc: 'Path to your local SSH private key file.',
+  sessionPasswordDesc:
+    'Stored encrypted with AES-256-GCM when saved to bookmarks.',
+  sessionShellDesc: 'Optional custom shell executable path.',
+  sessionCwdDesc: 'Optional initial working directory for the local shell.',
+  sessionSerialPortDesc: 'Select or enter the serial device port.',
+  sessionBaudRateDesc: 'Serial communication speed in bits per second.',
+  sessionEncodingDesc: 'Character encoding used for terminal input and output.',
+  sessionStartupCommandDesc:
+    'Optional commands executed automatically after connecting.',
 
   // Quick SSH Password Modal
   quickSshTitle: 'Quick SSH Connect',
@@ -270,10 +300,36 @@ export const EN_MESSAGES = {
 
   // Settings Modal (Tabbed + Standardized Terminology)
   settingsTitle: 'Terminal Settings',
+  settingsSearchPlaceholder: 'Search settings...',
+  settingsSearchEmpty: 'No matching settings found.',
+  settingsGroupOptions: 'Options',
   tabGeneral: 'General',
+  tabAppearance: 'Appearance',
+  tabTerminal: 'Terminal',
   tabColors: 'Colors',
   tabSecurity: 'Security',
   tabUpdates: 'Updates',
+  fieldLanguageDesc: 'Select the display language for UI and native menus.',
+  fieldCloseBehaviorDesc:
+    'Choose whether to confirm before closing an active session.',
+  fieldKeepaliveIntervalDesc:
+    'Sends periodic Enter input to keep idle sessions alive (0 = disabled).',
+  fieldFontDesc: 'Choose an installed OS monospace font for terminals.',
+  fieldFontSizeDesc: 'Adjust terminal text size in pixels.',
+  optLigaturesDesc:
+    'Render programming ligatures when supported by the selected font.',
+  fieldCursorStyleDesc: 'Choose the visual shape of the terminal cursor.',
+  optCursorBlinkDesc: 'Enable blinking animation for the terminal cursor.',
+  fieldScrollbackDesc:
+    'Maximum number of output lines kept in terminal history.',
+  fieldColorTemplatesDesc:
+    'Choose a built-in color template or customize up to 4 themes.',
+  masterPwDesc: 'Prompt for your master password on application launch.',
+  updateSectionDesc:
+    'Check GitHub Releases for newer versions and update in-place.',
+  resetDefaultsRowTitle: 'Restore Default Settings',
+  resetDefaultsRowDesc:
+    'Restore language, font, cursor, mouse, and color selection to defaults.',
 
   // Settings - General
   fieldLanguage: 'Language',
@@ -481,7 +537,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   promptSubfolderName: '하위 폴더 이름을 입력하세요:',
   promptFolderName: '새 폴더 이름을 입력하세요:',
   addSubfolderTooltip: '이 폴더에 하위 폴더 추가',
-  folderMaxDepthError: 'group은 3 depth 이상으로 생성이 불가능 합니다.',
+  folderMaxDepthError: '더 이상 하위 폴더를 만들 수 없습니다.',
   addSessionInFolderTooltip: '이 폴더에 세션 추가',
   deleteFolderTooltip: '폴더 삭제',
   contextFolderPrefix: '폴더: {name}',
@@ -552,6 +608,10 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   sftpHistoryColTime: '시간',
   sftpDirEmpty: '폴더가 비어 있습니다.',
   sftpErrNameRequired: '올바른 이름을 입력해 주세요.',
+  sftpPopoutTooltip: 'SFTP를 새 창으로 열기',
+  sftpPopoutBtn: '새 창',
+  sftpSessionClosedBanner: 'SSH 세션이 종료되었습니다.',
+  sftpUploadingNotice: '{count}개 파일을 백그라운드에서 업로드 중...',
 
   // Quick Connect / Bookmark Modal
   modalEditBookmark: '북마크 편집',
@@ -607,6 +667,31 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   forceSaveBody:
     '세션 "{name}" 연결 확인 중 오류가 발생했습니다. 그래도 북마크에 저장하시겠습니까?',
   forceSaveConfirmBtn: '그래도 저장',
+  sessionSettingsGroup: '세션 설정',
+  sessionTabConnection: '연결',
+  sessionTabAuth: '인증',
+  sessionTabTerminal: '터미널',
+  sessionSectionBasic: '기본 정보',
+  sessionSectionEndpoint: '접속 대상',
+  sessionSectionAutomation: '인코딩 및 자동화',
+  sessionKeepaliveGlobalHint:
+    '기본값은 터미널 설정({secs}초)을 따릅니다. 비워두면 전역 설정을 동적으로 상속합니다.',
+  sessionProtocolDesc: '이 세션에서 사용할 접속 프로토콜을 선택합니다.',
+  sessionNameDesc: '북마크와 탭에 표시되는 세션 이름입니다.',
+  sessionFolderDesc: '이 세션을 저장할 북마크 폴더를 선택합니다.',
+  sessionHostDesc: '원격 호스트의 IP 주소 또는 도메인 이름입니다.',
+  sessionPortDesc: '원격 서비스가 사용하는 TCP 포트 번호입니다.',
+  sessionUsernameDesc: 'SSH 인증에 사용할 사용자 계정명입니다.',
+  sessionAuthMethodDesc: '비밀번호 또는 SSH 개인키 인증 방식을 선택합니다.',
+  sessionPrivateKeyPathDesc: '로컬 SSH 개인키 파일 경로를 입력합니다.',
+  sessionPasswordDesc:
+    '북마크 저장 시 AES-256-GCM으로 안전하게 암호화되어 보관됩니다.',
+  sessionShellDesc: '사용할 커스텀 쉘 실행 파일 경로입니다.',
+  sessionCwdDesc: '로컬 쉘 시작 시 이동할 작업 디렉토리입니다.',
+  sessionSerialPortDesc: '연결할 시리얼 장치 포트를 선택하거나 입력합니다.',
+  sessionBaudRateDesc: '시리얼 통신 속도(bps)를 설정합니다.',
+  sessionEncodingDesc: '터미널 입출력에 사용할 문자 인코딩입니다.',
+  sessionStartupCommandDesc: '연결 직후 자동으로 실행할 명령어입니다.',
 
   // Quick SSH Password Modal
   quickSshTitle: '간편 SSH 연결',
@@ -673,10 +758,34 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
 
   // Settings Modal (Tabbed + Standardized Terminology)
   settingsTitle: '터미널 설정',
+  settingsSearchPlaceholder: '설정 검색...',
+  settingsSearchEmpty: '일치하는 설정이 없습니다.',
+  settingsGroupOptions: '옵션',
   tabGeneral: '일반',
+  tabAppearance: '외형',
+  tabTerminal: '터미널',
   tabColors: '색깔',
   tabSecurity: '보안',
   tabUpdates: '업데이트',
+  fieldLanguageDesc: '앱 인터페이스 및 상단 메뉴에 표시할 언어를 선택합니다.',
+  fieldCloseBehaviorDesc: '연결된 세션을 닫기 전 확인 창을 표시할지 설정합니다.',
+  fieldKeepaliveIntervalDesc:
+    '유휴 세션이 끊기지 않도록 주기적으로 Enter 입력을 전송합니다 (0 = 비활성화).',
+  fieldFontDesc: '터미널에 적용할 OS 설치 폰트를 선택합니다.',
+  fieldFontSizeDesc: '터미널 글자 크기를 픽셀 단위로 조절합니다.',
+  optLigaturesDesc:
+    '선택한 폰트가 합자를 지원하는 경우 결합 문자로 렌더링합니다.',
+  fieldCursorStyleDesc: '터미널 커서의 모양을 선택합니다.',
+  optCursorBlinkDesc: '터미널 커서가 주기적으로 깜빡이도록 설정합니다.',
+  fieldScrollbackDesc: '터미널 버퍼에 보관할 최대 출력 줄 수입니다.',
+  fieldColorTemplatesDesc:
+    '기본 제공 색깔 템플릿을 선택하거나 최대 4개의 커스텀 템플릿을 관리합니다.',
+  masterPwDesc: '프로그램 실행 시 마스터 패스워드 잠금 화면을 표시합니다.',
+  updateSectionDesc:
+    'GitHub Releases에서 최신 버전을 확인하고 인앱 업데이트를 진행합니다.',
+  resetDefaultsRowTitle: '터미널 설정 초기화',
+  resetDefaultsRowDesc:
+    '언어, 폰트, 커서, 마우스 및 색깔 템플릿 선택을 기본값으로 되돌립니다.',
 
   // Settings - General
   fieldLanguage: '언어 (Language)',

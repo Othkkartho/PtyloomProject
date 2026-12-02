@@ -2,7 +2,7 @@ use crate::backend::{SessionBackend, SessionError};
 use crate::backends::{
     pty::PtyBackend,
     serial::{list_serial_ports, SerialBackend},
-    sftp::SftpClient,
+    sftp::{stream_download_to_local, stream_upload_from_path, ActiveChunkedUpload, SftpClient},
     ssh::SshBackend,
     telnet::TelnetBackend,
 };
@@ -16,10 +16,11 @@ use ptyloom_protocol::{
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{mpsc, Mutex as AsyncMutex, Notify};
 use tokio::task::AbortHandle;
+use uuid::Uuid;
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -103,20 +104,55 @@ struct SessionEntry {
     flow: Arc<FlowController>,
     encoding: Arc<RwLock<&'static Encoding>>,
     last_activity_ms: Arc<AtomicU64>,
+    uses_global_keepalive: bool,
+    keepalive_task: StdMutex<Option<AbortHandle>>,
     bg_tasks: Vec<AbortHandle>,
 }
 
 pub struct SessionManager {
     next_id: AtomicU32,
+    global_keepalive_secs: AtomicU32,
     sessions: DashMap<SessionId, SessionEntry>,
+    active_uploads: DashMap<String, Arc<AsyncMutex<Option<ActiveChunkedUpload>>>>,
 }
 
 impl SessionManager {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             next_id: AtomicU32::new(1),
+            global_keepalive_secs: AtomicU32::new(0),
             sessions: DashMap::new(),
+            active_uploads: DashMap::new(),
         })
+    }
+
+    pub fn resolve_effective_keepalive(session_override: Option<u32>, global_default: u32) -> u32 {
+        session_override.unwrap_or(global_default)
+    }
+
+    pub fn set_global_keepalive(&self, interval_secs: u32) {
+        self.global_keepalive_secs
+            .store(interval_secs, Ordering::Release);
+        for entry in self.sessions.iter() {
+            if !entry.uses_global_keepalive {
+                continue;
+            }
+            let mut guard = entry
+                .keepalive_task
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(handle) = guard.take() {
+                handle.abort();
+            }
+            if interval_secs > 0 {
+                *guard = Some(spawn_keepalive_task(
+                    Arc::clone(&entry.backend),
+                    Arc::clone(&entry.encoding),
+                    Arc::clone(&entry.last_activity_ms),
+                    interval_secs,
+                ));
+            }
+        }
     }
 
     pub async fn create_session<F>(
@@ -133,7 +169,12 @@ impl SessionManager {
         let initial_enc = resolve_encoding(config.encoding());
         let enc_state = Arc::new(RwLock::new(initial_enc));
         let startup_command = config.startup_command().map(str::to_string);
-        let keepalive_interval_secs = config.keepalive_interval_secs();
+        let session_override = config.keepalive_interval_secs();
+        let uses_global_keepalive = session_override.is_none();
+        let effective_keepalive = Self::resolve_effective_keepalive(
+            session_override,
+            self.global_keepalive_secs.load(Ordering::Acquire),
+        );
 
         let (protocol, label, backend): (String, String, Arc<dyn SessionBackend>) = match config {
             SessionConfig::LocalPty { shell, cwd, size, .. } => {
@@ -183,16 +224,16 @@ impl SessionManager {
                 ));
             }
         }
-        if let Some(secs) = keepalive_interval_secs {
-            if secs > 0 {
-                bg_tasks.push(spawn_keepalive_task(
-                    Arc::clone(&backend),
-                    Arc::clone(&enc_state),
-                    Arc::clone(&last_activity_ms),
-                    secs,
-                ));
-            }
-        }
+        let keepalive_handle = if effective_keepalive > 0 {
+            Some(spawn_keepalive_task(
+                Arc::clone(&backend),
+                Arc::clone(&enc_state),
+                Arc::clone(&last_activity_ms),
+                effective_keepalive,
+            ))
+        } else {
+            None
+        };
 
         self.sessions.insert(
             id,
@@ -206,6 +247,8 @@ impl SessionManager {
                 flow: Arc::clone(&flow),
                 encoding: Arc::clone(&enc_state),
                 last_activity_ms,
+                uses_global_keepalive,
+                keepalive_task: StdMutex::new(keepalive_handle),
                 bg_tasks,
             },
         );
@@ -350,7 +393,27 @@ impl SessionManager {
     }
 
     pub async fn close(&self, id: SessionId) -> Result<(), SessionError> {
+        let mut stale_upload_keys = Vec::new();
+        for item in self.active_uploads.iter() {
+            if let Ok(guard) = item.value().try_lock() {
+                if guard.as_ref().is_some_and(|u| u.session_id == id) {
+                    stale_upload_keys.push(item.key().clone());
+                }
+            }
+        }
+        for key in stale_upload_keys {
+            self.active_uploads.remove(&key);
+        }
+
         if let Some((_, entry)) = self.sessions.remove(&id) {
+            if let Some(handle) = entry
+                .keepalive_task
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                handle.abort();
+            }
             for handle in &entry.bg_tasks {
                 handle.abort();
             }
@@ -434,10 +497,99 @@ impl SessionManager {
         local_path: &Path,
         is_dir: bool,
     ) -> Result<u64, SessionError> {
-        self.get_sftp(id)
+        let backend = self
+            .sessions
+            .get(&id)
+            .map(|e| Arc::clone(&e.backend))
+            .ok_or(SessionError::NotFound(id))?;
+        if let Ok(transfer_session) = backend.open_sftp_transfer_session().await {
+            return stream_download_to_local(&transfer_session, remote_path, local_path, is_dir)
+                .await;
+        }
+        backend
+            .sftp()
             .await?
             .download_to_local(remote_path, local_path, is_dir)
             .await
+    }
+
+    pub async fn sftp_upload_from_path(
+        &self,
+        id: SessionId,
+        local_path: &Path,
+        remote_path: &str,
+    ) -> Result<u64, SessionError> {
+        let backend = self
+            .sessions
+            .get(&id)
+            .map(|e| Arc::clone(&e.backend))
+            .ok_or(SessionError::NotFound(id))?;
+        if let Ok(transfer_session) = backend.open_sftp_transfer_session().await {
+            return stream_upload_from_path(&transfer_session, local_path, remote_path).await;
+        }
+        backend
+            .sftp()
+            .await?
+            .upload_from_local(local_path, remote_path)
+            .await
+    }
+
+    pub async fn sftp_upload_chunk_begin(
+        &self,
+        id: SessionId,
+        remote_path: &str,
+    ) -> Result<String, SessionError> {
+        let backend = self
+            .sessions
+            .get(&id)
+            .map(|e| Arc::clone(&e.backend))
+            .ok_or(SessionError::NotFound(id))?;
+        let upload = match backend.open_sftp_transfer_session().await {
+            Ok(transfer_session) => {
+                ActiveChunkedUpload::open_with_session(id, transfer_session, remote_path).await?
+            }
+            Err(_) => {
+                let sftp = backend.sftp().await?;
+                ActiveChunkedUpload::open_borrowed(id, sftp.session(), remote_path).await?
+            }
+        };
+        let transfer_id = Uuid::new_v4().to_string();
+        self.active_uploads
+            .insert(transfer_id.clone(), Arc::new(AsyncMutex::new(Some(upload))));
+        Ok(transfer_id)
+    }
+
+    pub async fn sftp_upload_chunk_write(
+        &self,
+        transfer_id: &str,
+        data: &[u8],
+    ) -> Result<(), SessionError> {
+        let holder = self
+            .active_uploads
+            .get(transfer_id)
+            .map(|entry| Arc::clone(entry.value()))
+            .ok_or_else(|| SessionError::Sftp("Upload transfer not found".into()))?;
+        let mut guard = holder.lock().await;
+        let upload = guard
+            .as_mut()
+            .ok_or_else(|| SessionError::Sftp("Upload transfer already completed".into()))?;
+        upload.write_chunk(data).await
+    }
+
+    pub async fn sftp_upload_chunk_finish(&self, transfer_id: &str) -> Result<(), SessionError> {
+        let (_, holder) = self
+            .active_uploads
+            .remove(transfer_id)
+            .ok_or_else(|| SessionError::Sftp("Upload transfer not found".into()))?;
+        let mut guard = holder.lock().await;
+        if let Some(upload) = guard.take() {
+            upload.finish().await?;
+        }
+        Ok(())
+    }
+
+    pub fn sftp_upload_chunk_abort(&self, transfer_id: &str) {
+        self.active_uploads.remove(transfer_id);
     }
 }
 
@@ -541,5 +693,58 @@ mod tests {
         let _ = backend.take_writes().await;
         tokio::time::sleep(Duration::from_millis(1200)).await;
         assert!(backend.take_writes().await.is_empty());
+    }
+
+    #[test]
+    fn resolve_effective_keepalive_prioritizes_session_over_global() {
+        assert_eq!(SessionManager::resolve_effective_keepalive(Some(30), 10), 30);
+        assert_eq!(SessionManager::resolve_effective_keepalive(Some(0), 10), 0);
+        assert_eq!(SessionManager::resolve_effective_keepalive(None, 10), 10);
+        assert_eq!(SessionManager::resolve_effective_keepalive(None, 0), 0);
+    }
+
+    #[tokio::test]
+    async fn global_keepalive_update_affects_only_inheriting_sessions() {
+        let manager = SessionManager::new();
+        let inheriting_backend = MockBackend::new();
+        let override_backend = MockBackend::new();
+
+        let make_entry = |id: SessionId, backend: Arc<MockBackend>, uses_global: bool| {
+            SessionEntry {
+                info: SessionInfo {
+                    id,
+                    protocol: "ssh".into(),
+                    label: format!("s-{id}"),
+                },
+                backend: backend as Arc<dyn SessionBackend>,
+                flow: FlowController::new(),
+                encoding: Arc::new(RwLock::new(encoding_rs::UTF_8)),
+                last_activity_ms: Arc::new(AtomicU64::new(now_epoch_ms().saturating_sub(2000))),
+                uses_global_keepalive: uses_global,
+                keepalive_task: StdMutex::new(None),
+                bg_tasks: Vec::new(),
+            }
+        };
+
+        manager
+            .sessions
+            .insert(1, make_entry(1, Arc::clone(&inheriting_backend), true));
+        manager
+            .sessions
+            .insert(2, make_entry(2, Arc::clone(&override_backend), false));
+
+        manager.set_global_keepalive(1);
+        tokio::time::sleep(Duration::from_millis(750)).await;
+
+        assert!(
+            !inheriting_backend.take_writes().await.is_empty(),
+            "Inheriting session must receive keepalive after global setting update"
+        );
+        assert!(
+            override_backend.take_writes().await.is_empty(),
+            "Session with explicit override must not be overwritten by global keepalive"
+        );
+
+        manager.close_all().await;
     }
 }

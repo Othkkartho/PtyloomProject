@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
   ArrowDown,
   ArrowUp,
   Check,
   Download,
   Edit3,
+  ExternalLink,
   File as FileIcon,
   Folder,
   FolderPlus,
@@ -18,11 +20,25 @@ import {
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import type {
+  LocalUploadFile,
   RemoteOsKind,
+  SessionId,
   SftpEntry,
   SftpSizeUnit,
   SftpTransferItem,
 } from '../types';
+
+const UPLOAD_CHUNK_BYTES = 256 * 1024;
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    const sub = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
+    binary += String.fromCharCode(...sub);
+  }
+  return btoa(binary);
+}
 
 type SftpSubTab = 'files' | 'history';
 type SortKey = 'name' | 'size' | 'modified' | 'permissions' | 'owner';
@@ -97,15 +113,30 @@ function expandInitialCwd(
   return raw;
 }
 
-export const SftpDrawer: React.FC = () => {
+export interface SftpDrawerProps {
+  standaloneSessionId?: SessionId;
+  standaloneTitle?: string;
+  standaloneInitialCwd?: string | null;
+  standaloneSessionClosed?: boolean;
+}
+
+export const SftpDrawer: React.FC<SftpDrawerProps> = ({
+  standaloneSessionId,
+  standaloneTitle,
+  standaloneInitialCwd,
+  standaloneSessionClosed = false,
+}) => {
   const { t } = useI18n();
   const { transport, getActivePane, requestDeleteSftpEntry } = useAppStore();
   const activePane = getActivePane();
+  const isStandalone = standaloneSessionId !== undefined;
 
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const detectedCwdRef = useRef<string | undefined>(activePane?.detectedCwd);
-  detectedCwdRef.current = activePane?.detectedCwd;
+  const detectedCwdRef = useRef<string | undefined>(
+    standaloneInitialCwd ?? activePane?.detectedCwd
+  );
+  detectedCwdRef.current = standaloneInitialCwd ?? activePane?.detectedCwd;
+  const currentPathRef = useRef<string>('.');
 
   const [panelWidth, setPanelWidth] = useState(0);
   const [subTab, setSubTab] = useState<SftpSubTab>('files');
@@ -139,9 +170,12 @@ export const SftpDrawer: React.FC = () => {
   const [chmodErr, setChmodErr] = useState<string | null>(null);
 
   const sshSessionId =
-    activePane?.protocol === 'ssh' && activePane.sessionId !== null
+    standaloneSessionId ??
+    (activePane?.protocol === 'ssh' && activePane.sessionId !== null
       ? activePane.sessionId
-      : null;
+      : null);
+
+  currentPathRef.current = path;
 
   useEffect(() => {
     const el = rootRef.current;
@@ -202,7 +236,9 @@ export const SftpDrawer: React.FC = () => {
         setHomeDir(baseHome);
         setRemoteOs(info.remote_os);
 
-        const candidate = expandInitialCwd(detectedCwdRef.current, baseHome);
+        const candidate =
+          info.last_path?.trim() ||
+          expandInitialCwd(detectedCwdRef.current, baseHome);
         if (candidate && candidate !== baseHome) {
           try {
             const list = await transport.sftpListDir(sshSessionId, candidate);
@@ -212,7 +248,7 @@ export const SftpDrawer: React.FC = () => {
             }
             return;
           } catch {
-            // Fall back to home_dir if detected CWD is unreachable
+            // Fall back to home_dir if remembered path or detected CWD is unreachable
           }
         }
 
@@ -250,12 +286,71 @@ export const SftpDrawer: React.FC = () => {
     );
   };
 
+  const uploadLocalFiles = useCallback(
+    async (localFiles: LocalUploadFile[]) => {
+      if (localFiles.length === 0 || sshSessionId === null) return;
+      const targetDir = currentPathRef.current;
+      const queued = localFiles.map((file) => {
+        const id = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const remotePath = joinRemote(targetDir, file.name);
+        addTransfer({
+          id,
+          direction: 'upload',
+          fileName: file.name,
+          remotePath,
+          localPath: file.path,
+          size: file.size,
+          status: 'pending',
+          timestamp: Date.now(),
+        });
+        return { id, file, remotePath };
+      });
+
+      for (const job of queued) {
+        try {
+          const uploadedBytes = await transport.sftpUploadFromPath(
+            sshSessionId,
+            job.file.path,
+            job.remotePath
+          );
+          updateTransfer(job.id, {
+            status: 'success',
+            size: uploadedBytes || job.file.size,
+          });
+        } catch (err: unknown) {
+          updateTransfer(job.id, {
+            status: 'failed',
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      if (currentPathRef.current === targetDir) {
+        void refresh(targetDir);
+      }
+    },
+    [sshSessionId, transport, refresh]
+  );
+
+  const handlePickAndUpload = async () => {
+    if (sshSessionId === null) return;
+    try {
+      const selected = await transport.pickUploadFiles();
+      if (selected.length > 0) {
+        void uploadLocalFiles(selected);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleUploadFiles = async (files: FileList | null) => {
     if (!files || files.length === 0 || sshSessionId === null) return;
+    const targetDir = currentPathRef.current;
     const fileArr = Array.from(files);
     const queued = fileArr.map((file) => {
       const id = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const remotePath = joinRemote(path, file.name);
+      const remotePath = joinRemote(targetDir, file.name);
       addTransfer({
         id,
         direction: 'upload',
@@ -269,19 +364,75 @@ export const SftpDrawer: React.FC = () => {
     });
 
     for (const job of queued) {
+      let transferId: string | null = null;
       try {
-        const buf = new Uint8Array(await job.file.arrayBuffer());
-        await transport.sftpUpload(sshSessionId, job.remotePath, buf);
+        transferId = await transport.sftpUploadChunkBegin(
+          sshSessionId,
+          job.remotePath
+        );
+        for (
+          let offset = 0;
+          offset < job.file.size;
+          offset += UPLOAD_CHUNK_BYTES
+        ) {
+          const slice = job.file.slice(
+            offset,
+            Math.min(offset + UPLOAD_CHUNK_BYTES, job.file.size)
+          );
+          const bytes = new Uint8Array(await slice.arrayBuffer());
+          const chunkB64 = uint8ToBase64(bytes);
+          await transport.sftpUploadChunkWrite(transferId, chunkB64);
+        }
+        await transport.sftpUploadChunkFinish(transferId);
+        transferId = null;
         updateTransfer(job.id, { status: 'success' });
       } catch (err: unknown) {
+        if (transferId) {
+          void transport.sftpUploadChunkAbort(transferId);
+        }
         updateTransfer(job.id, {
           status: 'failed',
           error: err instanceof Error ? err.message : String(err),
         });
       }
     }
-    await refresh(path);
+    if (currentPathRef.current === targetDir) {
+      void refresh(targetDir);
+    }
   };
+
+  useEffect(() => {
+    if (!isStandalone || sshSessionId === null) return;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === 'enter' || payload.type === 'over') {
+          setDragging(true);
+        } else if (payload.type === 'leave') {
+          setDragging(false);
+        } else if (payload.type === 'drop') {
+          setDragging(false);
+          const paths = payload.paths;
+          if (paths.length === 0) return;
+          void Promise.all(
+            paths.map((p) => transport.getLocalPathMeta(p).catch(() => null))
+          ).then((metas) => {
+            const valid = metas.filter(
+              (m): m is LocalUploadFile => m !== null
+            );
+            if (valid.length > 0) {
+              void uploadLocalFiles(valid);
+            }
+          });
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => unlisten?.();
+  }, [isStandalone, sshSessionId, transport, uploadLocalFiles]);
 
   const handleDownloadEntry = async (entry: SftpEntry) => {
     if (sshSessionId === null) return;
@@ -492,6 +643,20 @@ export const SftpDrawer: React.FC = () => {
         void handleUploadFiles(e.dataTransfer.files);
       }}
     >
+      {isStandalone && (
+        <div className="sftp-standalone-header">
+          <span>
+            SFTP — {standaloneTitle ?? `Session #${sshSessionId ?? ''}`}
+          </span>
+        </div>
+      )}
+
+      {standaloneSessionClosed && (
+        <div className="sftp-standalone-closed">
+          {t('sftpSessionClosedBanner')}
+        </div>
+      )}
+
       <div className="sftp-tabs">
         <button
           type="button"
@@ -518,6 +683,25 @@ export const SftpDrawer: React.FC = () => {
             </span>
           )}
         </button>
+
+        {!isStandalone && sshSessionId !== null && (
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ marginLeft: 'auto', padding: '3px 8px', fontSize: 12 }}
+            onClick={() =>
+              void transport.openSftpWindow(
+                sshSessionId,
+                activePane?.title || 'SSH',
+                activePane?.detectedCwd ?? null
+              )
+            }
+            title={t('sftpPopoutTooltip')}
+          >
+            <ExternalLink size={13} />
+            {!isCompact && <span>{t('sftpPopoutBtn')}</span>}
+          </button>
+        )}
       </div>
 
       {subTab === 'files' ? (
@@ -567,22 +751,12 @@ export const SftpDrawer: React.FC = () => {
                 <button
                   className="icon-btn"
                   style={{ flexShrink: 0 }}
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => void handlePickAndUpload()}
                   title={t('sftpUploadTooltip')}
                 >
                   <Upload size={14} />
                   {!isCompact && <span>{t('sftpUploadBtn')}</span>}
                 </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    void handleUploadFiles(e.target.files);
-                    e.target.value = '';
-                  }}
-                />
               </>
             )}
           </div>

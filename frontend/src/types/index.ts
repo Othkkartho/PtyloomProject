@@ -242,6 +242,20 @@ export type RemoteOsKind = 'linux' | 'windows' | 'macos' | 'unknown';
 export interface SftpSessionInfo {
   home_dir: string;
   remote_os: RemoteOsKind;
+  last_path?: string | null;
+}
+
+export interface LocalUploadFile {
+  path: string;
+  name: string;
+  size: number;
+  is_dir: boolean;
+}
+
+export interface SftpWindowMeta {
+  session_id: SessionId;
+  title: string;
+  initial_cwd?: string | null;
 }
 
 export interface SftpEntry {

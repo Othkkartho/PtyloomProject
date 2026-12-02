@@ -10,11 +10,13 @@ import type {
   Folder,
   HostMenuEvent,
   ImportMode,
+  LocalUploadFile,
   MasterPasswordStatus,
   SessionConfig,
   SessionId,
   SftpEntry,
   SftpSessionInfo,
+  SftpWindowMeta,
   TerminalSize,
   TreeReorderRequest,
   UpdateCheckResult,
@@ -254,6 +256,64 @@ export class TauriTransport implements AppTransport {
     await invoke('sftp_chmod', { sessionId, path, mode });
   }
 
+  async openSftpWindow(
+    sessionId: SessionId,
+    title: string,
+    initialCwd?: string | null
+  ): Promise<void> {
+    await invoke('open_sftp_window', {
+      sessionId,
+      title,
+      initialCwd: initialCwd ?? null,
+    });
+  }
+
+  async getSftpWindowMeta(sessionId: SessionId): Promise<SftpWindowMeta | null> {
+    return invoke<SftpWindowMeta | null>('get_sftp_window_meta', { sessionId });
+  }
+
+  async pickUploadFiles(): Promise<LocalUploadFile[]> {
+    return invoke<LocalUploadFile[]>('pick_upload_files');
+  }
+
+  async getLocalPathMeta(path: string): Promise<LocalUploadFile> {
+    return invoke<LocalUploadFile>('get_local_path_meta', { path });
+  }
+
+  async sftpUploadFromPath(
+    sessionId: SessionId,
+    localPath: string,
+    remotePath: string
+  ): Promise<number> {
+    return invoke<number>('sftp_upload_from_path', {
+      sessionId,
+      localPath,
+      remotePath,
+    });
+  }
+
+  async sftpUploadChunkBegin(
+    sessionId: SessionId,
+    remotePath: string
+  ): Promise<string> {
+    return invoke<string>('sftp_upload_chunk_begin', { sessionId, remotePath });
+  }
+
+  async sftpUploadChunkWrite(
+    transferId: string,
+    chunkB64: string
+  ): Promise<void> {
+    await invoke('sftp_upload_chunk_write', { transferId, chunkB64 });
+  }
+
+  async sftpUploadChunkFinish(transferId: string): Promise<void> {
+    await invoke('sftp_upload_chunk_finish', { transferId });
+  }
+
+  async sftpUploadChunkAbort(transferId: string): Promise<void> {
+    await invoke('sftp_upload_chunk_abort', { transferId });
+  }
+
   async saveFileWithDialog(
     defaultFileName: string,
     filters: FileFilterSpec[],
@@ -317,5 +377,19 @@ export class TauriTransport implements AppTransport {
     return () => {
       unlisteners.forEach((u) => u());
     };
+  }
+
+  async onSettingsUpdated(
+    handler: (settings: AppSettings) => void
+  ): Promise<() => void> {
+    return listen<AppSettings>('settings-updated', (ev) => handler(ev.payload));
+  }
+
+  async onSftpSessionClosed(
+    handler: (sessionId: SessionId) => void
+  ): Promise<() => void> {
+    return listen<SessionId>('sftp-session-closed', (ev) =>
+      handler(ev.payload)
+    );
   }
 }

@@ -37,4 +37,11 @@ pub trait SessionBackend: Send + Sync {
     async fn sftp(&self) -> Result<Arc<SftpClient>, SessionError> {
         Err(SessionError::Unsupported)
     }
+
+    /// Opens an isolated SFTP channel for heavy file transfers so browsing & terminal I/O stay responsive.
+    async fn open_sftp_transfer_session(
+        &self,
+    ) -> Result<russh_sftp::client::SftpSession, SessionError> {
+        Err(SessionError::Unsupported)
+    }
 }

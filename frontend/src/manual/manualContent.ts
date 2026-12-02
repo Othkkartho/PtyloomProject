@@ -116,12 +116,13 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
     title: '5. SFTP File Explorer',
     badge: 'File Transfer',
     summary:
-      'OS-adaptive SFTP explorer with CWD/home startup, sorting, unit switching, rename/chmod/download/delete, and transfer history.',
+      'OS-adaptive SFTP explorer with pop-out window, session path memory, streaming uploads, sorting, unit switching, and transfer history.',
     blocks: [
       {
-        heading: 'Files, Context Actions & Transfer History',
+        heading: 'Pop-Out Window, Last-Path Memory & Non-Blocking Transfers',
         body: [
-          'Opens automatically at the active terminal working directory or remote account home directory. Narrow sidebars collapse toolbar labels to icons while enforcing a minimum width.',
+          'Opens at your last visited directory for the active SSH session (remembers location across SFTP close/reopen until app exit), or starts at the terminal working directory / remote home directory (~).',
+          'Click [New Window] in the SFTP tab bar to pop the explorer out into a separate window with native OS drag-and-drop. Heavy file uploads stream in chunks over an isolated transfer channel so the terminal and file browser remain responsive.',
           'Click column headers to sort, right-click the Size header to switch units (B / KB / MB / GB), and right-click entries to Download, Rename, Change Permissions (chmod), or Delete.',
           'Use the History tab to inspect pending, failed, and succeeded transfers (resets on panel/app close, or right-click to Clear All).',
         ],
@@ -133,13 +134,14 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
     title: '6. Terminal Settings, Templates & Updates',
     badge: 'Customization',
     summary:
-      'Tabbed Terminal Settings for Language, searchable Font/Size dropdowns, Keep-Alive, Color Templates, Security, and Updates.',
+      'Searchable Obsidian-style Terminal Settings for General, Appearance, Terminal, Security, and Updates.',
     blocks: [
       {
-        heading: 'General, Colors, Security & Updates Tabs',
+        heading: 'Searchable Categories (General · Appearance · Terminal · Security · Updates)',
         body: [
-          'General: Choose UI Language (English / 한국어), search installed OS system fonts and font size inside compact dropdown comboboxes, configure Keep-Alive periodic Enter interval, toggle Ligatures/Cursor Blink, and configure Mouse Interaction.',
-          'Colors: Choose from 4 built-in Color Templates (GitHub Light, Pure White, Tokyo Night, Dracula) or create up to 4 Custom Templates. Preview changes live and click [Save & Apply] to commit.',
+          'Use the top-left search box in Terminal Settings (Ctrl+,) to search across all categories and jump directly to any setting.',
+          'General & Terminal: Choose UI Language (English / 한국어), Close Behavior, global Keep-Alive interval (inherited by sessions without an override), Cursor style/blink, Scrollback, and Mouse Interaction.',
+          'Appearance: Filter installed OS fonts and font size, toggle ligatures, choose from 4 built-in Color Templates (GitHub Light, Pure White, Tokyo Night, Dracula), or create up to 4 Custom Templates.',
           'Security & Updates: Manage Master Password lock or reset saved sessions, or check for new GitHub Releases and auto-update from the Updates tab (uses uninstaller executable for app removal).',
         ],
       },
@@ -270,12 +272,13 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
     id: 'sftp-explorer',
     title: '5. SFTP 파일 탐색기',
     badge: '파일 전송',
-    summary: '현재 위치/홈 시작, OS별 컬럼, 정렬, 크기 단위 전환, 우클릭 메뉴 및 전송 히스토리를 지원합니다.',
+    summary: '새 창 분리, 세션별 마지막 경로 기억, 스트리밍 업로드, OS별 컬럼, 정렬, 크기 단위 전환 및 히스토리를 지원합니다.',
     blocks: [
       {
-        heading: '파일 작업 & 히스토리 탭',
+        heading: '새 창 분리 · 마지막 위치 기억 · 비동기 스트리밍 전송',
         body: [
-          'SFTP 탐색기(Ctrl+Shift+S)를 열면 현재 터미널 위치 또는 계정 홈 디렉토리에서 시작합니다. 좁은 사이드바에서는 최소 너비가 유지되며 새 폴더·업로드 버튼이 아이콘 모드로 자동 축소됩니다.',
+          'SFTP 탐색기(Ctrl+Shift+S)는 같은 SSH 세션에서 창을 닫았다 다시 열어도 앱이 종료될 때까지 마지막 탐색 경로를 기억하며, 최초 연결 시에는 터미널 현재 위치 또는 홈 디렉토리(~)에서 시작합니다.',
+          '상단의 [새 창] 버튼으로 SFTP 탐색기를 별도 독립 창으로 띄워 사용할 수 있으며, 파일 업로드는 별도 SFTP 전송 채널에서 청크 단위로 스트리밍되어 업로드 중에도 터미널과 파일 탐색기가 멈추지 않습니다.',
           '컬럼 헤더 클릭으로 정렬하고, 크기 헤더 우클릭으로 B/KB/MB/GB 단위를 변경할 수 있습니다. 항목 우클릭으로 다운로드, 이름 변경, 파일 권한 변경(chmod), 삭제(확인창)가 가능합니다.',
           '히스토리 탭에서 대기/성공/실패 내역을 확인할 수 있으며 창·앱 종료 시 초기화되고 우클릭 [모두 삭제]로 비울 수 있습니다.',
         ],
@@ -286,14 +289,15 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
     id: 'customization',
     title: '6. 터미널 설정, 색깔 템플릿 & 업데이트',
     badge: '커스터마이징',
-    summary: '일반 / 색깔 / 보안 / 업데이트 탭으로 구분된 터미널 설정에서 검색형 폰트 드롭박스, Keep-Alive, 인앱 업데이트를 관리합니다.',
+    summary: '설정 검색을 지원하는 2단 레이아웃의 터미널 설정에서 일반, 외형, 터미널, 보안, 업데이트를 관리합니다.',
     blocks: [
       {
-        heading: '일반 · 색깔 · 보안 · 업데이트 탭',
+        heading: '검색 지원 카테고리 (일반 · 외형 · 터미널 · 보안 · 업데이트)',
         body: [
-          '일반 탭: 언어(English / 한국어), 드롭박스 내 LIKE 검색 지원 시스템 폰트 및 폰트 크기 콤보박스, 세션 유지(Keep-Alive) 주기, 마우스 인터랙션, 세션 종료 동작을 설정합니다.',
-          '색깔 탭: 기본 4종 템플릿(GitHub Light, Pure White, Tokyo Night, Dracula)과 최대 4개의 커스텀 색깔 템플릿을 관리합니다. 미리보기 후 [저장 및 적용] 클릭 시 반영됩니다.',
-          '보안 & 업데이트 탭: 마스터 패스워드·세션 초기화를 관리하고, 업데이트 탭에서 최신 버전을 확인해 앱 자동 종료 후 업데이트를 진행할 수 있습니다 (앱 제거는 uninstaller 사용).',
+          '터미널 설정(Ctrl+,) 좌측 상단 검색창에 키워드를 입력하면 일치하는 설정 항목으로 즉시 필터링되며, 클릭 시 해당 옵션으로 바로 이동합니다.',
+          '일반 & 터미널: 언어(English / 한국어), 종료 확인, 전역 세션 유지(Keep-Alive) 주기(세션 설정 우선, 미지정 시 전역 설정 상속), 커서, 스크롤백, 마우스 인터랙션을 설정합니다.',
+          '외형: OS 설치 폰트·크기 검색 선택, 합자(Ligatures), 기본 4종 템플릿(GitHub Light, Pure White, Tokyo Night, Dracula) 및 최대 4개의 커스텀 색깔 템플릿을 관리합니다.',
+          '보안 & 업데이트: 마스터 패스워드·세션 초기화를 관리하고, 업데이트 탭에서 최신 버전을 확인해 앱 자동 종료 후 업데이트를 진행할 수 있습니다 (앱 제거는 uninstaller 사용).',
         ],
       },
     ],

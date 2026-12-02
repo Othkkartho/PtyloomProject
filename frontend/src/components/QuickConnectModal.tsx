@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { KeyRound, Server, Terminal, X } from 'lucide-react';
 import {
   DEFAULT_ENCODING,
   ENCODING_OPTIONS,
@@ -10,10 +10,13 @@ import { useAppStore } from '../store/useAppStore';
 import type { Bookmark, ProtocolType, SessionConfig } from '../types';
 import { FolderPicker } from './FolderPicker';
 
+type SessionSettingsTab = 'connection' | 'auth' | 'terminal';
+
 export const QuickConnectModal: React.FC = () => {
   const { language, t } = useI18n();
   const {
     transport,
+    settings,
     quickConnectOpen,
     editingBookmark,
     quickConnectDefaultFolderId,
@@ -27,6 +30,8 @@ export const QuickConnectModal: React.FC = () => {
 
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [activeSection, setActiveSection] =
+    useState<SessionSettingsTab>('connection');
   const [protocol, setProtocol] = useState<ProtocolType>('ssh');
   const [name, setName] = useState('');
   const [folderId, setFolderId] = useState<string>('');
@@ -57,6 +62,7 @@ export const QuickConnectModal: React.FC = () => {
 
   useEffect(() => {
     if (!quickConnectOpen) return;
+    setActiveSection('connection');
     setErrorMessage(null);
     setTesting(false);
     setPendingForceSave(null);
@@ -67,6 +73,8 @@ export const QuickConnectModal: React.FC = () => {
         if (ports.length > 0 && !serialPort) setSerialPort(ports[0]);
       })
       .catch(() => setSerialPorts([]));
+
+    const globalKeepalive = settings.keepalive_interval_secs ?? 0;
 
     if (editingBookmark) {
       setProtocol(editingBookmark.protocol);
@@ -114,11 +122,12 @@ export const QuickConnectModal: React.FC = () => {
       setKeepaliveInterval(
         saveFromPaneDraft.keepalive_interval_secs !== undefined
           ? String(saveFromPaneDraft.keepalive_interval_secs)
-          : ''
+          : String(globalKeepalive)
       );
       setPassword('');
       setSaveToBookmarks(true);
       if (saveFromPaneDraft.protocol === 'ssh') {
+        setActiveSection('auth');
         window.setTimeout(() => passwordInputRef.current?.focus(), 30);
       }
     } else {
@@ -134,7 +143,7 @@ export const QuickConnectModal: React.FC = () => {
       setCwd('');
       setEncoding(DEFAULT_ENCODING);
       setStartupCommand('');
-      setKeepaliveInterval('');
+      setKeepaliveInterval(String(globalKeepalive));
       setPassword('');
       setSaveToBookmarks(true);
     }
@@ -143,8 +152,15 @@ export const QuickConnectModal: React.FC = () => {
     editingBookmark,
     saveFromPaneDraft,
     quickConnectDefaultFolderId,
+    settings.keepalive_interval_secs,
     transport,
   ]);
+
+  useEffect(() => {
+    if (protocol !== 'ssh' && activeSection === 'auth') {
+      setActiveSection('connection');
+    }
+  }, [protocol, activeSection]);
 
   useEffect(() => {
     if (!quickConnectOpen) return;
@@ -180,7 +196,7 @@ export const QuickConnectModal: React.FC = () => {
         size,
         encoding,
         startup_command: parsedStartupCmd,
-        keepalive_interval_secs: parsedKeepalive ?? undefined,
+        keepalive_interval_secs: parsedKeepalive,
       };
     }
     if (protocol === 'ssh') {
@@ -200,7 +216,7 @@ export const QuickConnectModal: React.FC = () => {
         size,
         encoding,
         startup_command: parsedStartupCmd,
-        keepalive_interval_secs: parsedKeepalive ?? undefined,
+        keepalive_interval_secs: parsedKeepalive,
       };
     }
     if (protocol === 'serial') {
@@ -210,7 +226,7 @@ export const QuickConnectModal: React.FC = () => {
         baud_rate: Number(baudRate) || 115200,
         encoding,
         startup_command: parsedStartupCmd,
-        keepalive_interval_secs: parsedKeepalive ?? undefined,
+        keepalive_interval_secs: parsedKeepalive,
       };
     }
     return {
@@ -220,7 +236,7 @@ export const QuickConnectModal: React.FC = () => {
       size,
       encoding,
       startup_command: parsedStartupCmd,
-      keepalive_interval_secs: parsedKeepalive ?? undefined,
+      keepalive_interval_secs: parsedKeepalive,
     };
   };
 
@@ -229,10 +245,12 @@ export const QuickConnectModal: React.FC = () => {
     setErrorMessage(null);
 
     if ((protocol === 'ssh' || protocol === 'telnet') && !host.trim()) {
+      setActiveSection('connection');
       setErrorMessage(t('errEnterHost'));
       return;
     }
     if (protocol === 'serial' && !serialPort.trim()) {
+      setActiveSection('connection');
       setErrorMessage(t('errEnterSerialPort'));
       return;
     }
@@ -256,6 +274,7 @@ export const QuickConnectModal: React.FC = () => {
         (b) => b.name.trim() === displayName && b.id !== editingBookmark?.id
       );
       if (isDuplicateName) {
+        setActiveSection('connection');
         setErrorMessage(t('errDuplicateSessionName', { name: displayName }));
         return;
       }
@@ -355,7 +374,10 @@ export const QuickConnectModal: React.FC = () => {
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-card">
+      <div
+        className="modal-card"
+        style={{ width: 'min(820px, 95vw)', height: 'min(580px, 88vh)' }}
+      >
         <div className="modal-header">
           <span>
             {editingBookmark
@@ -373,230 +395,468 @@ export const QuickConnectModal: React.FC = () => {
           </button>
         </div>
 
-        <div className="modal-body">
-          <div className="form-grid">
-            <div className="form-field">
-              <label>{t('fieldProtocol')}</label>
-              <select
-                value={protocol}
-                onChange={(e) => {
-                  const p = e.target.value as ProtocolType;
-                  setProtocol(p);
-                  setErrorMessage(null);
-                  if (p === 'ssh') setPort(22);
-                  if (p === 'telnet') setPort(23);
-                }}
+        <div className="obsidian-settings-layout">
+          <aside className="obsidian-settings-sidebar compact">
+            <div className="obsidian-nav-group-label">
+              {t('sessionSettingsGroup')}
+            </div>
+            <div className="obsidian-nav-list">
+              <button
+                type="button"
+                className={`obsidian-nav-item ${
+                  activeSection === 'connection' ? 'active' : ''
+                }`}
+                onClick={() => setActiveSection('connection')}
               >
-                <option value="ssh">{t('protoSshSftp')}</option>
-                <option value="local_pty">{t('protoLocalPty')}</option>
-                <option value="serial">{t('protoSerial')}</option>
-                <option value="telnet">{t('protoTelnet')}</option>
-              </select>
-            </div>
-
-            <div className="form-field">
-              <label>{t('fieldSessionName')}</label>
-              <input
-                type="text"
-                placeholder={t('sessionNamePlaceholder')}
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setErrorMessage(null);
-                }}
-              />
-            </div>
-
-            <div className="form-field">
-              <label>{t('fieldSaveFolder')}</label>
-              <FolderPicker
-                folders={bookmarkTree.folders}
-                value={folderId}
-                onChange={setFolderId}
-              />
-            </div>
-
-            <div className="form-field">
-              <label>{t('fieldEncoding')}</label>
-              <select
-                value={encoding}
-                onChange={(e) => setEncoding(e.target.value)}
+                <Server size={15} />
+                <span>{t('sessionTabConnection')}</span>
+              </button>
+              {protocol === 'ssh' && (
+                <button
+                  type="button"
+                  className={`obsidian-nav-item ${
+                    activeSection === 'auth' ? 'active' : ''
+                  }`}
+                  onClick={() => setActiveSection('auth')}
+                >
+                  <KeyRound size={15} />
+                  <span>{t('sessionTabAuth')}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className={`obsidian-nav-item ${
+                  activeSection === 'terminal' ? 'active' : ''
+                }`}
+                onClick={() => setActiveSection('terminal')}
               >
-                {ENCODING_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {getEncodingLabel(opt, language)}
-                  </option>
-                ))}
-              </select>
+                <Terminal size={15} />
+                <span>{t('sessionTabTerminal')}</span>
+              </button>
             </div>
+          </aside>
 
-            {(protocol === 'ssh' || protocol === 'telnet') && (
+          <div className="obsidian-settings-content">
+            {activeSection === 'connection' && (
               <>
-                <div className="form-field">
-                  <label>{t('fieldHost')}</label>
-                  <input
-                    value={host}
-                    onChange={(e) => {
-                      setHost(e.target.value);
-                      setErrorMessage(null);
-                    }}
-                  />
+                <div className="obsidian-section-heading">
+                  {t('sessionSectionBasic')}
                 </div>
-                <div className="form-field">
-                  <label>{t('fieldPort')}</label>
-                  <input
-                    type="number"
-                    value={port}
-                    onChange={(e) => {
-                      setPort(Number(e.target.value));
-                      setErrorMessage(null);
-                    }}
-                  />
+                <div className="obsidian-settings-group">
+                  <div className="obsidian-setting-row">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">
+                        {t('fieldProtocol')}
+                      </div>
+                      <div className="obsidian-setting-desc">
+                        {t('sessionProtocolDesc')}
+                      </div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <select
+                        value={protocol}
+                        onChange={(e) => {
+                          const p = e.target.value as ProtocolType;
+                          setProtocol(p);
+                          setErrorMessage(null);
+                          if (p === 'ssh') setPort(22);
+                          if (p === 'telnet') setPort(23);
+                        }}
+                      >
+                        <option value="ssh">{t('protoSshSftp')}</option>
+                        <option value="local_pty">{t('protoLocalPty')}</option>
+                        <option value="serial">{t('protoSerial')}</option>
+                        <option value="telnet">{t('protoTelnet')}</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="obsidian-setting-row">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">
+                        {t('fieldSessionName')}
+                      </div>
+                      <div className="obsidian-setting-desc">
+                        {t('sessionNameDesc')}
+                      </div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <input
+                        type="text"
+                        placeholder={t('sessionNamePlaceholder')}
+                        value={name}
+                        onChange={(e) => {
+                          setName(e.target.value);
+                          setErrorMessage(null);
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="obsidian-setting-row">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">
+                        {t('fieldSaveFolder')}
+                      </div>
+                      <div className="obsidian-setting-desc">
+                        {t('sessionFolderDesc')}
+                      </div>
+                    </div>
+                    <div
+                      className="obsidian-setting-control"
+                      style={{ width: 220 }}
+                    >
+                      <FolderPicker
+                        folders={bookmarkTree.folders}
+                        value={folderId}
+                        onChange={setFolderId}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="obsidian-section-heading">
+                  {t('sessionSectionEndpoint')}
+                </div>
+                <div className="obsidian-settings-group">
+                  {(protocol === 'ssh' || protocol === 'telnet') && (
+                    <>
+                      <div className="obsidian-setting-row">
+                        <div className="obsidian-setting-info">
+                          <div className="obsidian-setting-name">
+                            {t('fieldHost')}
+                          </div>
+                          <div className="obsidian-setting-desc">
+                            {t('sessionHostDesc')}
+                          </div>
+                        </div>
+                        <div className="obsidian-setting-control">
+                          <input
+                            type="text"
+                            value={host}
+                            onChange={(e) => {
+                              setHost(e.target.value);
+                              setErrorMessage(null);
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="obsidian-setting-row">
+                        <div className="obsidian-setting-info">
+                          <div className="obsidian-setting-name">
+                            {t('fieldPort')}
+                          </div>
+                          <div className="obsidian-setting-desc">
+                            {t('sessionPortDesc')}
+                          </div>
+                        </div>
+                        <div className="obsidian-setting-control">
+                          <input
+                            type="number"
+                            value={port}
+                            onChange={(e) => {
+                              setPort(Number(e.target.value));
+                              setErrorMessage(null);
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {protocol === 'local_pty' && (
+                    <>
+                      <div className="obsidian-setting-row">
+                        <div className="obsidian-setting-info">
+                          <div className="obsidian-setting-name">
+                            {t('fieldShellPath')}
+                          </div>
+                          <div className="obsidian-setting-desc">
+                            {t('sessionShellDesc')}
+                          </div>
+                        </div>
+                        <div className="obsidian-setting-control">
+                          <input
+                            type="text"
+                            placeholder={t('shellPlaceholder')}
+                            value={shell}
+                            onChange={(e) => setShell(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <div className="obsidian-setting-row">
+                        <div className="obsidian-setting-info">
+                          <div className="obsidian-setting-name">
+                            {t('fieldWorkingDir')}
+                          </div>
+                          <div className="obsidian-setting-desc">
+                            {t('sessionCwdDesc')}
+                          </div>
+                        </div>
+                        <div className="obsidian-setting-control">
+                          <input
+                            type="text"
+                            placeholder={t('cwdPlaceholder')}
+                            value={cwd}
+                            onChange={(e) => setCwd(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {protocol === 'serial' && (
+                    <>
+                      <div className="obsidian-setting-row">
+                        <div className="obsidian-setting-info">
+                          <div className="obsidian-setting-name">
+                            {t('fieldSerialPort')}
+                          </div>
+                          <div className="obsidian-setting-desc">
+                            {t('sessionSerialPortDesc')}
+                          </div>
+                        </div>
+                        <div className="obsidian-setting-control">
+                          <input
+                            type="text"
+                            list="ptyloom-serial-ports"
+                            placeholder={t('serialPortPlaceholder')}
+                            value={serialPort}
+                            onChange={(e) => setSerialPort(e.target.value)}
+                          />
+                          <datalist id="ptyloom-serial-ports">
+                            {serialPorts.map((p) => (
+                              <option key={p} value={p} />
+                            ))}
+                          </datalist>
+                        </div>
+                      </div>
+                      <div className="obsidian-setting-row">
+                        <div className="obsidian-setting-info">
+                          <div className="obsidian-setting-name">
+                            {t('fieldBaudRate')}
+                          </div>
+                          <div className="obsidian-setting-desc">
+                            {t('sessionBaudRateDesc')}
+                          </div>
+                        </div>
+                        <div className="obsidian-setting-control">
+                          <input
+                            type="number"
+                            value={baudRate}
+                            onChange={(e) =>
+                              setBaudRate(Number(e.target.value))
+                            }
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               </>
             )}
 
-            {protocol === 'ssh' && (
-              <>
-                <div className="form-field">
-                  <label>{t('fieldUsername')}</label>
-                  <input
-                    value={username}
-                    onChange={(e) => {
-                      setUsername(e.target.value);
-                      setErrorMessage(null);
-                    }}
-                  />
+            {activeSection === 'auth' && protocol === 'ssh' && (
+              <div className="obsidian-settings-group">
+                <div className="obsidian-setting-row">
+                  <div className="obsidian-setting-info">
+                    <div className="obsidian-setting-name">
+                      {t('fieldUsername')}
+                    </div>
+                    <div className="obsidian-setting-desc">
+                      {t('sessionUsernameDesc')}
+                    </div>
+                  </div>
+                  <div className="obsidian-setting-control">
+                    <input
+                      type="text"
+                      value={username}
+                      onChange={(e) => {
+                        setUsername(e.target.value);
+                        setErrorMessage(null);
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="form-field">
-                  <label>{t('fieldAuthMethod')}</label>
-                  <select
-                    value={authType}
-                    onChange={(e) =>
-                      setAuthType(
-                        e.target.value as 'password' | 'private_key'
-                      )
-                    }
-                  >
-                    <option value="password">{t('authPassword')}</option>
-                    <option value="private_key">{t('authPrivateKey')}</option>
-                  </select>
+
+                <div className="obsidian-setting-row">
+                  <div className="obsidian-setting-info">
+                    <div className="obsidian-setting-name">
+                      {t('fieldAuthMethod')}
+                    </div>
+                    <div className="obsidian-setting-desc">
+                      {t('sessionAuthMethodDesc')}
+                    </div>
+                  </div>
+                  <div className="obsidian-setting-control">
+                    <select
+                      value={authType}
+                      onChange={(e) =>
+                        setAuthType(
+                          e.target.value as 'password' | 'private_key'
+                        )
+                      }
+                    >
+                      <option value="password">{t('authPassword')}</option>
+                      <option value="private_key">
+                        {t('authPrivateKey')}
+                      </option>
+                    </select>
+                  </div>
                 </div>
 
                 {authType === 'private_key' && (
-                  <div className="form-field full">
-                    <label>{t('fieldPrivateKeyPath')}</label>
-                    <input
-                      value={keyPath}
-                      onChange={(e) => setKeyPath(e.target.value)}
-                    />
+                  <div className="obsidian-setting-row">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">
+                        {t('fieldPrivateKeyPath')}
+                      </div>
+                      <div className="obsidian-setting-desc">
+                        {t('sessionPrivateKeyPathDesc')}
+                      </div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <input
+                        type="text"
+                        value={keyPath}
+                        onChange={(e) => setKeyPath(e.target.value)}
+                      />
+                    </div>
                   </div>
                 )}
 
-                <div className="form-field full">
-                  <label>
-                    {authType === 'password'
-                      ? saveFromPaneDraft
-                        ? t('passwordLabelSaveFromPane')
-                        : t('passwordLabelEncrypted')
-                      : t('passwordLabelPassphrase')}
-                  </label>
-                  <input
-                    ref={passwordInputRef}
-                    type="password"
-                    placeholder={
-                      editingBookmark?.credential_id
-                        ? t('passwordPlaceholderKeep')
-                        : saveFromPaneDraft
-                          ? t('passwordPlaceholderReenter')
-                          : ''
-                    }
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void handleSubmit(!saveFromPaneDraft);
+                <div className="obsidian-setting-row">
+                  <div className="obsidian-setting-info">
+                    <div className="obsidian-setting-name">
+                      {authType === 'password'
+                        ? saveFromPaneDraft
+                          ? t('passwordLabelSaveFromPane')
+                          : t('passwordLabelEncrypted')
+                        : t('passwordLabelPassphrase')}
+                    </div>
+                    <div className="obsidian-setting-desc">
+                      {t('sessionPasswordDesc')}
+                    </div>
+                  </div>
+                  <div className="obsidian-setting-control">
+                    <input
+                      ref={passwordInputRef}
+                      type="password"
+                      placeholder={
+                        editingBookmark?.credential_id
+                          ? t('passwordPlaceholderKeep')
+                          : saveFromPaneDraft
+                            ? t('passwordPlaceholderReenter')
+                            : ''
                       }
-                    }}
-                  />
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleSubmit(!saveFromPaneDraft);
+                        }
+                      }}
+                    />
+                  </div>
                 </div>
-              </>
+              </div>
             )}
 
-            {protocol === 'local_pty' && (
+            {activeSection === 'terminal' && (
               <>
-                <div className="form-field">
-                  <label>{t('fieldShellPath')}</label>
-                  <input
-                    placeholder={t('shellPlaceholder')}
-                    value={shell}
-                    onChange={(e) => setShell(e.target.value)}
-                  />
+                <div className="obsidian-section-heading">
+                  {t('sessionSectionAutomation')}
                 </div>
-                <div className="form-field">
-                  <label>{t('fieldWorkingDir')}</label>
-                  <input
-                    placeholder={t('cwdPlaceholder')}
-                    value={cwd}
-                    onChange={(e) => setCwd(e.target.value)}
-                  />
+                <div className="obsidian-settings-group">
+                  <div className="obsidian-setting-row">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">
+                        {t('fieldEncoding')}
+                      </div>
+                      <div className="obsidian-setting-desc">
+                        {t('sessionEncodingDesc')}
+                      </div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <select
+                        value={encoding}
+                        onChange={(e) => setEncoding(e.target.value)}
+                      >
+                        {ENCODING_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {getEncodingLabel(opt, language)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="obsidian-setting-row">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">
+                        {t('fieldSessionKeepalive')}
+                      </div>
+                      <div className="obsidian-setting-desc">
+                        {t('sessionKeepaliveGlobalHint', {
+                          secs: settings.keepalive_interval_secs ?? 0,
+                        })}
+                      </div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <input
+                        type="number"
+                        min={0}
+                        max={86400}
+                        placeholder={t('sessionKeepalivePlaceholder')}
+                        value={keepaliveInterval}
+                        onChange={(e) => setKeepaliveInterval(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="obsidian-setting-row vertical">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">
+                        {t('fieldStartupCommand')}
+                      </div>
+                      <div className="obsidian-setting-desc">
+                        {t('sessionStartupCommandDesc')}
+                      </div>
+                    </div>
+                    <textarea
+                      rows={3}
+                      placeholder={t('startupCommandPlaceholder')}
+                      value={startupCommand}
+                      onChange={(e) => setStartupCommand(e.target.value)}
+                      style={{ resize: 'vertical', width: '100%' }}
+                    />
+                  </div>
                 </div>
               </>
             )}
+          </div>
+        </div>
 
-            {protocol === 'serial' && (
-              <>
-                <div className="form-field">
-                  <label>{t('fieldSerialPort')}</label>
-                  <input
-                    list="ptyloom-serial-ports"
-                    placeholder={t('serialPortPlaceholder')}
-                    value={serialPort}
-                    onChange={(e) => setSerialPort(e.target.value)}
-                  />
-                  <datalist id="ptyloom-serial-ports">
-                    {serialPorts.map((p) => (
-                      <option key={p} value={p} />
-                    ))}
-                  </datalist>
-                </div>
-                <div className="form-field">
-                  <label>{t('fieldBaudRate')}</label>
-                  <input
-                    type="number"
-                    value={baudRate}
-                    onChange={(e) => setBaudRate(Number(e.target.value))}
-                  />
-                </div>
-              </>
-            )}
-
-            <div className="form-field full">
-              <label>{t('fieldStartupCommand')}</label>
-              <textarea
-                rows={2}
-                placeholder={t('startupCommandPlaceholder')}
-                value={startupCommand}
-                onChange={(e) => setStartupCommand(e.target.value)}
-                style={{ resize: 'vertical' }}
-              />
-            </div>
-
-            <div className="form-field full">
-              <label>{t('fieldSessionKeepalive')}</label>
-              <input
-                type="number"
-                min={0}
-                max={86400}
-                placeholder={t('sessionKeepalivePlaceholder')}
-                value={keepaliveInterval}
-                onChange={(e) => setKeepaliveInterval(e.target.value)}
-              />
+        {errorMessage && (
+          <div style={{ padding: '0 16px 10px' }}>
+            <div className="modal-error-banner" role="alert">
+              {errorMessage}
             </div>
           </div>
+        )}
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              cursor: 'pointer',
+              fontSize: 12,
+              color: 'var(--text-muted)',
+            }}
+          >
             <input
               type="checkbox"
               checked={saveToBookmarks}
@@ -608,39 +868,33 @@ export const QuickConnectModal: React.FC = () => {
             <span>{t('saveToBookmarksCheckbox')}</span>
           </label>
 
-          {errorMessage && (
-            <div className="modal-error-banner" role="alert">
-              {errorMessage}
-            </div>
-          )}
-        </div>
-
-        <div className="modal-footer">
-          <button
-            className="btn-secondary"
-            onClick={closeQuickConnect}
-            disabled={testing}
-          >
-            {t('cancel')}
-          </button>
-          {saveToBookmarks && (
+          <div style={{ display: 'flex', gap: 8 }}>
             <button
               className="btn-secondary"
+              onClick={closeQuickConnect}
               disabled={testing}
-              onClick={() => void handleSubmit(false)}
             >
-              {testing ? t('checkingConnectionBtn') : t('saveOnlyBtn')}
+              {t('cancel')}
             </button>
-          )}
-          {!saveFromPaneDraft && (
-            <button
-              className="btn-primary"
-              disabled={testing}
-              onClick={() => void handleSubmit(true)}
-            >
-              {testing ? t('checkingConnectionBtn') : t('connectBtn')}
-            </button>
-          )}
+            {saveToBookmarks && (
+              <button
+                className="btn-secondary"
+                disabled={testing}
+                onClick={() => void handleSubmit(false)}
+              >
+                {testing ? t('checkingConnectionBtn') : t('saveOnlyBtn')}
+              </button>
+            )}
+            {!saveFromPaneDraft && (
+              <button
+                className="btn-primary"
+                disabled={testing}
+                onClick={() => void handleSubmit(true)}
+              >
+                {testing ? t('checkingConnectionBtn') : t('connectBtn')}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

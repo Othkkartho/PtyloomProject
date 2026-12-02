@@ -352,4 +352,19 @@ impl SessionBackend for SshBackend {
         *guard = Some(Arc::clone(&client));
         Ok(client)
     }
+
+    async fn open_sftp_transfer_session(&self) -> Result<SftpSession, SessionError> {
+        let channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|e| SessionError::Sftp(e.to_string()))?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(|e| SessionError::Sftp(e.to_string()))?;
+        SftpSession::new(channel.into_stream())
+            .await
+            .map_err(|e| SessionError::Sftp(e.to_string()))
+    }
 }

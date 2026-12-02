@@ -1,12 +1,16 @@
 use crate::backend::SessionError;
-use ptyloom_protocol::{RemoteOsKind, SftpEntry, SftpSessionInfo};
+use ptyloom_protocol::{RemoteOsKind, SessionId, SftpEntry, SftpSessionInfo};
+use russh_sftp::client::fs::File as SftpFile;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::FileAttributes;
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::RwLock;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const SFTP_STREAM_CHUNK_SIZE: usize = 64 * 1024;
 
 pub fn parse_etc_passwd_or_group(content: &str) -> HashMap<u32, String> {
     let mut map = HashMap::new();
@@ -79,6 +83,7 @@ pub struct SftpClient {
     remote_os: RemoteOsKind,
     uid_map: HashMap<u32, String>,
     gid_map: HashMap<u32, String>,
+    last_path: RwLock<Option<String>>,
 }
 
 impl SftpClient {
@@ -95,13 +100,31 @@ impl SftpClient {
             remote_os,
             uid_map,
             gid_map,
+            last_path: RwLock::new(None),
         }
+    }
+
+    pub fn last_path(&self) -> Option<String> {
+        self.last_path
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn set_last_path(&self, path: String) {
+        let mut guard = self.last_path.write().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(path);
+    }
+
+    pub fn session(&self) -> &SftpSession {
+        &self.session
     }
 
     pub fn session_info(&self) -> SftpSessionInfo {
         SftpSessionInfo {
             home_dir: self.home_dir.clone(),
             remote_os: self.remote_os,
+            last_path: self.last_path(),
         }
     }
 
@@ -117,6 +140,7 @@ impl SftpClient {
             .read_dir(target)
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))?;
+        self.set_last_path(target.to_string());
 
         let mut entries = Vec::new();
         for item in read_dir {
@@ -243,36 +267,220 @@ impl SftpClient {
             .map_err(|e| SessionError::Sftp(e.to_string()))
     }
 
+    pub async fn upload_from_local(
+        &self,
+        local_path: &Path,
+        remote_path: &str,
+    ) -> Result<u64, SessionError> {
+        stream_upload_from_path(&self.session, local_path, remote_path).await
+    }
+
     pub fn download_to_local<'a>(
         &'a self,
         remote_path: &'a str,
         local_path: &'a Path,
         is_dir: bool,
     ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
-        Box::pin(async move {
-            if !is_dir {
-                let data = self.read_file(remote_path).await?;
-                if let Some(parent) = local_path.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        tokio::fs::create_dir_all(parent).await?;
-                    }
-                }
-                tokio::fs::write(local_path, &data).await?;
-                return Ok(data.len() as u64);
-            }
+        stream_download_to_local(&self.session, remote_path, local_path, is_dir)
+    }
+}
 
-            tokio::fs::create_dir_all(local_path).await?;
-            let children = self.list_dir(remote_path).await?;
+pub async fn stream_upload_from_path<'a>(
+    session: &'a SftpSession,
+    local_path: &'a Path,
+    remote_path: &'a str,
+) -> Result<u64, SessionError> {
+    stream_upload_from_path_inner(session, local_path, remote_path).await
+}
+
+fn stream_upload_from_path_inner<'a>(
+    session: &'a SftpSession,
+    local_path: &'a Path,
+    remote_path: &'a str,
+) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
+    Box::pin(async move {
+        let meta = tokio::fs::metadata(local_path).await?;
+        if meta.is_dir() {
+            let _ = session.create_dir(remote_path).await;
+            let mut dir = tokio::fs::read_dir(local_path).await?;
             let mut total = 0u64;
-            for child in children {
-                let child_local = local_path.join(&child.name);
-                total += self
-                    .download_to_local(&child.path, &child_local, child.is_dir)
-                    .await?;
+            while let Some(entry) = dir.next_entry().await? {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let child_remote = join_remote_path(remote_path, &name);
+                let child_local = entry.path();
+                total += stream_upload_from_path_inner(session, &child_local, &child_remote).await?;
             }
-            Ok(total)
+            return Ok(total);
+        }
+
+        let mut local_file = tokio::fs::File::open(local_path).await?;
+        let mut remote_file = session
+            .create(remote_path)
+            .await
+            .map_err(|e| SessionError::Sftp(e.to_string()))?;
+
+        let mut buf = vec![0u8; SFTP_STREAM_CHUNK_SIZE];
+        let mut total = 0u64;
+        loop {
+            let n = local_file.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            remote_file
+                .write_all(&buf[..n])
+                .await
+                .map_err(|e| SessionError::Sftp(e.to_string()))?;
+            total += n as u64;
+        }
+        remote_file
+            .shutdown()
+            .await
+            .map_err(|e| SessionError::Sftp(e.to_string()))?;
+        Ok(total)
+    })
+}
+
+pub fn stream_download_to_local<'a>(
+    session: &'a SftpSession,
+    remote_path: &'a str,
+    local_path: &'a Path,
+    is_dir: bool,
+) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
+    Box::pin(async move {
+        if !is_dir {
+            if let Some(parent) = local_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    tokio::fs::create_dir_all(parent).await?;
+                }
+            }
+            let mut remote_file = session
+                .open(remote_path)
+                .await
+                .map_err(|e| SessionError::Sftp(e.to_string()))?;
+            let mut local_file = tokio::fs::File::create(local_path).await?;
+            let mut buf = vec![0u8; SFTP_STREAM_CHUNK_SIZE];
+            let mut total = 0u64;
+            loop {
+                let n = remote_file
+                    .read(&mut buf)
+                    .await
+                    .map_err(|e| SessionError::Sftp(e.to_string()))?;
+                if n == 0 {
+                    break;
+                }
+                local_file.write_all(&buf[..n]).await?;
+                total += n as u64;
+            }
+            local_file.flush().await?;
+            return Ok(total);
+        }
+
+        tokio::fs::create_dir_all(local_path).await?;
+        let read_dir = session
+            .read_dir(remote_path)
+            .await
+            .map_err(|e| SessionError::Sftp(e.to_string()))?;
+        let mut children = Vec::new();
+        for item in read_dir {
+            let name = item.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
+            let meta = item.metadata();
+            children.push((name, meta.is_dir()));
+        }
+
+        let mut total = 0u64;
+        for (name, child_is_dir) in children {
+            let child_remote = join_remote_path(remote_path, &name);
+            let child_local = local_path.join(&name);
+            total += stream_download_to_local(session, &child_remote, &child_local, child_is_dir)
+                .await?;
+        }
+        Ok(total)
+    })
+}
+
+pub struct ActiveChunkedUpload {
+    pub session_id: SessionId,
+    file: SftpFile,
+    _transfer_session: Option<SftpSession>,
+}
+
+impl ActiveChunkedUpload {
+    pub async fn open_with_session(
+        session_id: SessionId,
+        session: SftpSession,
+        remote_path: &str,
+    ) -> Result<Self, SessionError> {
+        let file = session
+            .create(remote_path)
+            .await
+            .map_err(|e| SessionError::Sftp(e.to_string()))?;
+        Ok(Self {
+            session_id,
+            file,
+            _transfer_session: Some(session),
         })
     }
+
+    pub async fn open_borrowed(
+        session_id: SessionId,
+        session: &SftpSession,
+        remote_path: &str,
+    ) -> Result<Self, SessionError> {
+        let file = session
+            .create(remote_path)
+            .await
+            .map_err(|e| SessionError::Sftp(e.to_string()))?;
+        Ok(Self {
+            session_id,
+            file,
+            _transfer_session: None,
+        })
+    }
+
+    pub async fn write_chunk(&mut self, bytes: &[u8]) -> Result<(), SessionError> {
+        self.file
+            .write_all(bytes)
+            .await
+            .map_err(|e| SessionError::Sftp(e.to_string()))
+    }
+
+    pub async fn finish(mut self) -> Result<(), SessionError> {
+        self.file
+            .shutdown()
+            .await
+            .map_err(|e| SessionError::Sftp(e.to_string()))
+    }
+}
+
+/// Resolves the initial SFTP working directory with priority:
+/// 1. Last remembered path in the current app session
+/// 2. Detected terminal working directory
+/// 3. Remote user's home directory (`~`)
+pub fn resolve_initial_sftp_path(
+    last_path: Option<&str>,
+    detected_cwd: Option<&str>,
+    home_dir: &str,
+) -> String {
+    if let Some(last) = last_path.map(str::trim).filter(|s| !s.is_empty()) {
+        return last.to_string();
+    }
+    if let Some(raw) = detected_cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        if raw == "~" {
+            return home_dir.to_string();
+        }
+        if let Some(rest) = raw.strip_prefix("~/") {
+            return if home_dir == "/" {
+                format!("/{rest}")
+            } else {
+                format!("{}/{}", home_dir.trim_end_matches('/'), rest)
+            };
+        }
+        return raw.to_string();
+    }
+    home_dir.to_string()
 }
 
 #[cfg(test)]
@@ -324,5 +532,34 @@ nobody:x:65534:65534:Kernel Overflow User:/:/sbin/nologin
         assert_eq!(join_remote_path("/home/user", "test.txt"), "/home/user/test.txt");
         assert_eq!(join_remote_path("/home/user/", "test.txt"), "/home/user/test.txt");
         assert_eq!(join_remote_path(".", "test.txt"), "test.txt");
+    }
+
+    #[test]
+    fn sftp_session_info_and_initial_path_resolution() {
+        let info = SftpSessionInfo {
+            home_dir: "/home/alice".into(),
+            remote_os: RemoteOsKind::Linux,
+            last_path: Some("/var/log".into()),
+        };
+        let json = serde_json::to_string(&info).unwrap();
+        let parsed: SftpSessionInfo = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.last_path.as_deref(), Some("/var/log"));
+
+        assert_eq!(
+            resolve_initial_sftp_path(Some("/var/log"), Some("/etc"), "/home/alice"),
+            "/var/log"
+        );
+        assert_eq!(
+            resolve_initial_sftp_path(None, Some("~/projects"), "/home/alice"),
+            "/home/alice/projects"
+        );
+        assert_eq!(
+            resolve_initial_sftp_path(None, Some("~"), "/home/alice"),
+            "/home/alice"
+        );
+        assert_eq!(
+            resolve_initial_sftp_path(None, None, "/home/alice"),
+            "/home/alice"
+        );
     }
 }

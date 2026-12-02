@@ -13,6 +13,8 @@ pub enum RemoteOsKind {
 pub struct SftpSessionInfo {
     pub home_dir: String,
     pub remote_os: RemoteOsKind,
+    #[serde(default)]
+    pub last_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

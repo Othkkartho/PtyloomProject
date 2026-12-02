@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for Ptyloom main window",
-  "windows": ["main"],
+  "description": "Default capability for Ptyloom main and SFTP windows",
+  "windows": ["main", "sftp-*"],
   "permissions": ["core:default"]
 }

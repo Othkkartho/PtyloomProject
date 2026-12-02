@@ -10,6 +10,7 @@ tokio.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 dashmap.workspace = true
+uuid.workspace = true
 thiserror.workspace = true
 portable-pty.workspace = true
 russh.workspace = true
