@@ -5,6 +5,7 @@ import {
   disposeTerminal,
   focusTerminal,
 } from '../utils/terminalRegistry';
+import { reorderTabsList } from '../utils/tabOrder';
 import type {
   AppSettings,
   Bookmark,
@@ -31,12 +32,22 @@ import type {
   SavedTabItem,
   SessionConfig,
   SessionId,
+  SftpTabItem,
   SplitDirection,
   SplitNode,
   TabItem,
+  TerminalTabItem,
   TreeReorderRequest,
   WorkspaceState,
 } from '../types';
+
+export function isSftpTab(tab: TabItem): tab is SftpTabItem {
+  return tab.kind === 'sftp';
+}
+
+export function isTerminalTab(tab: TabItem): tab is TerminalTabItem {
+  return tab.kind !== 'sftp';
+}
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -56,6 +67,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   copy_on_select: true,
   right_click_paste: true,
   keepalive_interval_secs: 0,
+  sftp_open_mode: 'sidebar',
   custom_themes: [],
   shortcuts: {
     manual: 'F1',
@@ -290,7 +302,7 @@ export function canDropOnPane(
     return { allowed: false };
   }
   const targetTab = tabs.find((t) => t.id === targetTabId);
-  if (!targetTab) return { allowed: false };
+  if (!targetTab || !isTerminalTab(targetTab)) return { allowed: false };
 
   if (payload.kind === 'pane') {
     if (payload.paneId === targetPaneId) return { allowed: false };
@@ -316,7 +328,7 @@ export function canDropOnPane(
       return { allowed: false };
     }
     const sourceTab = tabs.find((t) => t.id === payload.tabId);
-    if (!sourceTab) return { allowed: false };
+    if (!sourceTab || !isTerminalTab(sourceTab)) return { allowed: false };
     const direction: SplitDirection =
       zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
     const incomingCount = countPanes(sourceTab.root);
@@ -369,6 +381,7 @@ function normalizeSettings(
       0,
       Number(loaded.keepalive_interval_secs ?? 0) || 0
     ),
+    sftp_open_mode: loaded.sftp_open_mode === 'tab' ? 'tab' : 'sidebar',
     custom_themes: Array.isArray(loaded.custom_themes)
       ? loaded.custom_themes.slice(0, 4)
       : [],
@@ -688,8 +701,14 @@ interface AppState {
     bookmarkId?: string | null
   ) => void;
   openLocalTab: () => void;
+  openSftpTab: () => void;
   setActiveTab: (tabId: string) => void;
   cycleTab: (direction: 1 | -1) => void;
+  reorderTab: (
+    sourceTabId: string,
+    targetTabId: string,
+    position: 'before' | 'after'
+  ) => void;
   setActivePane: (paneId: string) => void;
   closeTab: (tabId: string) => void;
   closePane: (tabId: string, paneId: string) => void;
@@ -786,6 +805,20 @@ interface AppState {
 let workspaceSaveTimer: number | undefined;
 
 function buildWorkspaceSnapshot(state: AppState): WorkspaceState {
+  const terminalTabs = state.tabs.filter(isTerminalTab);
+  const activeTerminalTab = terminalTabs.find(
+    (t) => t.id === state.activeTabId
+  );
+  const fallbackTab = activeTerminalTab ?? terminalTabs[0] ?? null;
+  const activePaneId =
+    fallbackTab &&
+    state.activePaneId &&
+    findPane(fallbackTab.root, state.activePaneId)
+      ? state.activePaneId
+      : fallbackTab
+        ? firstPane(fallbackTab.root).id
+        : null;
+
   return {
     layout: {
       view_zone: { ...state.viewZone },
@@ -800,13 +833,13 @@ function buildWorkspaceSnapshot(state: AppState): WorkspaceState {
       bottom_height: Math.round(state.bottomHeight),
       broadcast_mode: state.broadcastMode,
     },
-    tabs: state.tabs.map((t): SavedTabItem => ({
+    tabs: terminalTabs.map((t): SavedTabItem => ({
       id: t.id,
       title: t.title,
       root: serializeSplitNode(t.root),
     })),
-    active_tab_id: state.activeTabId,
-    active_pane_id: state.activePaneId,
+    active_tab_id: fallbackTab?.id ?? null,
+    active_pane_id: activePaneId,
   };
 }
 
@@ -825,7 +858,7 @@ async function hydrateUnlockedWorkspace(
   ]);
 
   const layout = normalizeLayoutState(ws?.layout);
-  const restoredTabs: TabItem[] = [];
+  const restoredTabs: TerminalTabItem[] = [];
 
   if (ws && Array.isArray(ws.tabs) && ws.tabs.length > 0) {
     for (const savedTab of ws.tabs) {
@@ -1074,9 +1107,74 @@ export const useAppStore = create<AppState>((set, get) => {
       get().openSessionTab('Local Shell', createLocalPtyConfig());
     },
 
+    openSftpTab: () => {
+      const { tabs, activeTabId } = get();
+      const activePane = get().getActivePane();
+      const sshSessionId =
+        activePane?.protocol === 'ssh' && activePane.sessionId !== null
+          ? activePane.sessionId
+          : null;
+
+      if (sshSessionId !== null && activePane) {
+        const existing = tabs.find(
+          (t): t is SftpTabItem => isSftpTab(t) && t.sessionId === sshSessionId
+        );
+        if (existing) {
+          set({ activeTabId: existing.id, activePaneId: null });
+          return;
+        }
+        const sftpTab: SftpTabItem = {
+          kind: 'sftp',
+          id: `tab-${uid()}`,
+          title: `SFTP · ${activePane.title}`,
+          sessionId: sshSessionId,
+          sourcePaneId: activePane.id,
+          sourceTitle: activePane.title,
+          initialCwd: activePane.detectedCwd ?? null,
+        };
+        const activeIdx = tabs.findIndex((t) => t.id === activeTabId);
+        const nextTabs =
+          activeIdx === -1
+            ? [...tabs, sftpTab]
+            : [
+                ...tabs.slice(0, activeIdx + 1),
+                sftpTab,
+                ...tabs.slice(activeIdx + 1),
+              ];
+        set({ tabs: nextTabs, activeTabId: sftpTab.id, activePaneId: null });
+        return;
+      }
+
+      const unbound = tabs.find(
+        (t): t is SftpTabItem => isSftpTab(t) && t.sessionId === null
+      );
+      if (unbound) {
+        set({ activeTabId: unbound.id, activePaneId: null });
+        return;
+      }
+      const fallbackSftpTab: SftpTabItem = {
+        kind: 'sftp',
+        id: `tab-${uid()}`,
+        title: 'SFTP',
+        sessionId: null,
+        sourcePaneId: null,
+        sourceTitle: 'SFTP',
+        initialCwd: null,
+      };
+      set((s) => ({
+        tabs: [...s.tabs, fallbackSftpTab],
+        activeTabId: fallbackSftpTab.id,
+        activePaneId: null,
+      }));
+    },
+
     setActiveTab: (tabId) => {
       const tab = get().tabs.find((t) => t.id === tabId);
       if (!tab) return;
+      if (!isTerminalTab(tab)) {
+        set({ activeTabId: tabId, activePaneId: null });
+        return;
+      }
       const currentPane = get().activePaneId;
       const existsInTab = currentPane ? findPane(tab.root, currentPane) : null;
       set({
@@ -1094,6 +1192,10 @@ export const useAppStore = create<AppState>((set, get) => {
       const nextIdx = (startIdx + direction + tabs.length) % tabs.length;
       const nextTab = tabs[nextIdx];
       if (!nextTab) return;
+      if (!isTerminalTab(nextTab)) {
+        set({ activeTabId: nextTab.id, activePaneId: null });
+        return;
+      }
       const targetPane = firstPane(nextTab.root);
       set({
         activeTabId: nextTab.id,
@@ -1101,6 +1203,14 @@ export const useAppStore = create<AppState>((set, get) => {
       });
       scheduleSaveWorkspaceState();
       window.setTimeout(() => focusTerminal(targetPane.id), 0);
+    },
+
+    reorderTab: (sourceTabId, targetTabId, position) => {
+      const current = get().tabs;
+      const nextTabs = reorderTabsList(current, sourceTabId, targetTabId, position);
+      if (nextTabs === current) return;
+      set({ tabs: nextTabs });
+      scheduleSaveWorkspaceState();
     },
 
     setActivePane: (paneId) => {
@@ -1111,7 +1221,7 @@ export const useAppStore = create<AppState>((set, get) => {
     closeTab: (tabId) => {
       const { tabs, activeTabId } = get();
       const target = tabs.find((t) => t.id === tabId);
-      if (target) {
+      if (target && isTerminalTab(target)) {
         collectPanes(target.root).forEach((p) => disposeTerminal(p.id));
       }
 
@@ -1128,7 +1238,9 @@ export const useAppStore = create<AppState>((set, get) => {
       set({
         tabs: remaining,
         activeTabId: nextActiveTab.id,
-        activePaneId: firstPane(nextActiveTab.root).id,
+        activePaneId: isTerminalTab(nextActiveTab)
+          ? firstPane(nextActiveTab.root).id
+          : null,
       });
       scheduleSaveWorkspaceState();
     },
@@ -1136,7 +1248,7 @@ export const useAppStore = create<AppState>((set, get) => {
     closePane: (tabId, paneId) => {
       const { tabs } = get();
       const tab = tabs.find((t) => t.id === tabId);
-      if (!tab) return;
+      if (!tab || !isTerminalTab(tab)) return;
       const targetPane = findPane(tab.root, paneId);
       if (targetPane) {
         disposeTerminal(targetPane.id);
@@ -1157,7 +1269,9 @@ export const useAppStore = create<AppState>((set, get) => {
         set({
           tabs: remaining,
           activeTabId: nextActiveTab.id,
-          activePaneId: firstPane(nextActiveTab.root).id,
+          activePaneId: isTerminalTab(nextActiveTab)
+            ? firstPane(nextActiveTab.root).id
+            : null,
         });
         scheduleSaveWorkspaceState();
         return;
@@ -1165,7 +1279,9 @@ export const useAppStore = create<AppState>((set, get) => {
 
       const nextActive = firstPane(nextRoot).id;
       set({
-        tabs: tabs.map((t) => (t.id === tabId ? { ...t, root: nextRoot } : t)),
+        tabs: tabs.map((t) =>
+          t.id === tabId && isTerminalTab(t) ? { ...t, root: nextRoot } : t
+        ),
         activePaneId: nextActive,
       });
       scheduleSaveWorkspaceState();
@@ -1175,6 +1291,10 @@ export const useAppStore = create<AppState>((set, get) => {
       const { tabs, settings } = get();
       const tab = tabs.find((t) => t.id === tabId);
       if (!tab) return;
+      if (!isTerminalTab(tab)) {
+        get().closeTab(tabId);
+        return;
+      }
       const panes = collectPanes(tab.root);
       const hasActive = panes.some(
         (p) => p.status === 'connected' || p.status === 'connecting'
@@ -1196,7 +1316,7 @@ export const useAppStore = create<AppState>((set, get) => {
     requestClosePane: (tabId, paneId) => {
       const { tabs, settings } = get();
       const tab = tabs.find((t) => t.id === tabId);
-      if (!tab) return;
+      if (!tab || !isTerminalTab(tab)) return;
       const pane = findPane(tab.root, paneId);
       if (!pane) return;
       const isActive =
@@ -1219,6 +1339,7 @@ export const useAppStore = create<AppState>((set, get) => {
       await flushWorkspaceState();
       const { tabs, appLockState, transport } = get();
       const activeCount = tabs.reduce((acc, tab) => {
+        if (!isTerminalTab(tab)) return acc;
         const panes = collectPanes(tab.root);
         return (
           acc +
@@ -1263,7 +1384,7 @@ export const useAppStore = create<AppState>((set, get) => {
     setSplitRatio: (tabId, splitId, ratio) => {
       set((s) => ({
         tabs: s.tabs.map((t) =>
-          t.id === tabId
+          t.id === tabId && isTerminalTab(t)
             ? { ...t, root: updateSplitRatioInTree(t.root, splitId, ratio) }
             : t
         ),
@@ -1273,39 +1394,51 @@ export const useAppStore = create<AppState>((set, get) => {
 
     setPaneSession: (paneId, sessionId, status, errorMessage) => {
       set((s) => ({
-        tabs: s.tabs.map((t) => ({
-          ...t,
-          root: mapPane(t.root, paneId, (p) => ({
-            ...p,
-            sessionId,
-            status,
-            errorMessage,
-          })),
-        })),
+        tabs: s.tabs.map((t) =>
+          isTerminalTab(t)
+            ? {
+                ...t,
+                root: mapPane(t.root, paneId, (p) => ({
+                  ...p,
+                  sessionId,
+                  status,
+                  errorMessage,
+                })),
+              }
+            : t
+        ),
       }));
     },
 
     setPaneDetectedHostname: (paneId, hostname) => {
       set((s) => ({
-        tabs: s.tabs.map((t) => ({
-          ...t,
-          root: mapPane(t.root, paneId, (p) => ({
-            ...p,
-            detectedHostname: hostname,
-          })),
-        })),
+        tabs: s.tabs.map((t) =>
+          isTerminalTab(t)
+            ? {
+                ...t,
+                root: mapPane(t.root, paneId, (p) => ({
+                  ...p,
+                  detectedHostname: hostname,
+                })),
+              }
+            : t
+        ),
       }));
     },
 
     setPaneDetectedCwd: (paneId, cwd) => {
       set((s) => ({
-        tabs: s.tabs.map((t) => ({
-          ...t,
-          root: mapPane(t.root, paneId, (p) => ({
-            ...p,
-            detectedCwd: cwd,
-          })),
-        })),
+        tabs: s.tabs.map((t) =>
+          isTerminalTab(t)
+            ? {
+                ...t,
+                root: mapPane(t.root, paneId, (p) => ({
+                  ...p,
+                  detectedCwd: cwd,
+                })),
+              }
+            : t
+        ),
       }));
     },
 
@@ -1313,17 +1446,21 @@ export const useAppStore = create<AppState>((set, get) => {
       let targetSessionId: SessionId | null = null;
       let linkedBookmarkId: string | null = null;
       set((s) => ({
-        tabs: s.tabs.map((t) => ({
-          ...t,
-          root: mapPane(t.root, paneId, (p) => {
-            if (p.sessionId !== null) targetSessionId = p.sessionId;
-            if (p.bookmarkId) linkedBookmarkId = p.bookmarkId;
-            return {
-              ...p,
-              config: { ...p.config, encoding },
-            };
-          }),
-        })),
+        tabs: s.tabs.map((t) =>
+          isTerminalTab(t)
+            ? {
+                ...t,
+                root: mapPane(t.root, paneId, (p) => {
+                  if (p.sessionId !== null) targetSessionId = p.sessionId;
+                  if (p.bookmarkId) linkedBookmarkId = p.bookmarkId;
+                  return {
+                    ...p,
+                    config: { ...p.config, encoding },
+                  };
+                }),
+              }
+            : t
+        ),
       }));
       if (targetSessionId !== null) {
         await get().transport.setSessionEncoding(targetSessionId, encoding);
@@ -1345,13 +1482,17 @@ export const useAppStore = create<AppState>((set, get) => {
 
     linkPaneToBookmark: (paneId, bookmarkId) => {
       set((s) => ({
-        tabs: s.tabs.map((t) => ({
-          ...t,
-          root: mapPane(t.root, paneId, (p) => ({
-            ...p,
-            bookmarkId,
-          })),
-        })),
+        tabs: s.tabs.map((t) =>
+          isTerminalTab(t)
+            ? {
+                ...t,
+                root: mapPane(t.root, paneId, (p) => ({
+                  ...p,
+                  bookmarkId,
+                })),
+              }
+            : t
+        ),
       }));
       scheduleSaveWorkspaceState();
     },
@@ -1359,10 +1500,14 @@ export const useAppStore = create<AppState>((set, get) => {
     resetSavedSessions: async () => {
       await get().transport.resetSavedSessions();
       set((s) => ({
-        tabs: s.tabs.map((t) => ({
-          ...t,
-          root: mapPaneAll(t.root, (p) => ({ ...p, bookmarkId: null })),
-        })),
+        tabs: s.tabs.map((t) =>
+          isTerminalTab(t)
+            ? {
+                ...t,
+                root: mapPaneAll(t.root, (p) => ({ ...p, bookmarkId: null })),
+              }
+            : t
+        ),
       }));
       await get().refreshBookmarks();
       scheduleSaveWorkspaceState();
@@ -1385,7 +1530,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!check.allowed) return;
 
       const targetTab = tabs.find((t) => t.id === targetTabId);
-      if (!targetTab) return;
+      if (!targetTab || !isTerminalTab(targetTab)) return;
 
       const direction: SplitDirection =
         zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
@@ -1393,7 +1538,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
       if (payload.kind === 'pane') {
         const sourceTab = tabs.find((t) => t.id === payload.tabId);
-        if (!sourceTab) return;
+        if (!sourceTab || !isTerminalTab(sourceTab)) return;
         const sourcePane = findPane(sourceTab.root, payload.paneId);
         if (!sourcePane) return;
 
@@ -1401,7 +1546,7 @@ export const useAppStore = create<AppState>((set, get) => {
           if (zone === 'center') {
             set({
               tabs: tabs.map((t) =>
-                t.id === targetTabId
+                t.id === targetTabId && isTerminalTab(t)
                   ? {
                       ...t,
                       root: swapPanesInTree(t.root, payload.paneId, targetPaneId),
@@ -1424,7 +1569,9 @@ export const useAppStore = create<AppState>((set, get) => {
           );
           set({
             tabs: tabs.map((t) =>
-              t.id === targetTabId ? { ...t, root: nextRoot } : t
+              t.id === targetTabId && isTerminalTab(t)
+                ? { ...t, root: nextRoot }
+                : t
             ),
             activePaneId: sourcePane.id,
           });
@@ -1447,8 +1594,10 @@ export const useAppStore = create<AppState>((set, get) => {
           );
           set({
             tabs: tabs.map((t) => {
-              if (t.id === sourceTab.id) return { ...t, root: nextSourceRoot };
-              if (t.id === targetTab.id) return { ...t, root: nextTargetRoot };
+              if (t.id === sourceTab.id && isTerminalTab(t))
+                return { ...t, root: nextSourceRoot };
+              if (t.id === targetTab.id && isTerminalTab(t))
+                return { ...t, root: nextTargetRoot };
               return t;
             }),
             activeTabId: targetTabId,
@@ -1467,9 +1616,10 @@ export const useAppStore = create<AppState>((set, get) => {
           placeFirst
         );
         const nextTabs = tabs
-          .map((t) => {
-            if (t.id === targetTabId) return { ...t, root: nextTargetRoot };
-            if (t.id === payload.tabId) {
+          .map((t): TabItem | null => {
+            if (t.id === targetTabId && isTerminalTab(t))
+              return { ...t, root: nextTargetRoot };
+            if (t.id === payload.tabId && isTerminalTab(t)) {
               return reducedSource ? { ...t, root: reducedSource } : null;
             }
             return t;
@@ -1487,7 +1637,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
       if (payload.kind === 'tab') {
         const sourceTab = tabs.find((t) => t.id === payload.tabId);
-        if (!sourceTab) return;
+        if (!sourceTab || !isTerminalTab(sourceTab)) return;
         const nextTargetRoot = insertSplitAtPane(
           targetTab.root,
           targetPaneId,
@@ -1498,7 +1648,9 @@ export const useAppStore = create<AppState>((set, get) => {
         const nextTabs = tabs
           .filter((t) => t.id !== payload.tabId)
           .map((t) =>
-            t.id === targetTabId ? { ...t, root: nextTargetRoot } : t
+            t.id === targetTabId && isTerminalTab(t)
+              ? { ...t, root: nextTargetRoot }
+              : t
           );
         set({
           tabs: nextTabs,
@@ -1522,7 +1674,7 @@ export const useAppStore = create<AppState>((set, get) => {
           );
           const currentTabs = get().tabs;
           const latestTarget = currentTabs.find((t) => t.id === targetTabId);
-          if (!latestTarget) return;
+          if (!latestTarget || !isTerminalTab(latestTarget)) return;
           if (!canSplitPaneAt(latestTarget.root, targetPaneId, direction, 1))
             return;
           const nextRoot = insertSplitAtPane(
@@ -1534,7 +1686,9 @@ export const useAppStore = create<AppState>((set, get) => {
           );
           set({
             tabs: currentTabs.map((t) =>
-              t.id === targetTabId ? { ...t, root: nextRoot } : t
+              t.id === targetTabId && isTerminalTab(t)
+                ? { ...t, root: nextRoot }
+                : t
             ),
             activeTabId: targetTabId,
             activePaneId: newPane.id,
@@ -1549,7 +1703,8 @@ export const useAppStore = create<AppState>((set, get) => {
     detachPaneToNewTab: (sourceTabId, paneId) => {
       const { tabs } = get();
       const sourceTab = tabs.find((t) => t.id === sourceTabId);
-      if (!sourceTab || sourceTab.root.type === 'pane') return;
+      if (!sourceTab || !isTerminalTab(sourceTab) || sourceTab.root.type === 'pane')
+        return;
       const pane = findPane(sourceTab.root, paneId);
       if (!pane) return;
       const reduced = removePaneFromTree(sourceTab.root, paneId);
@@ -1564,7 +1719,7 @@ export const useAppStore = create<AppState>((set, get) => {
       set({
         tabs: [
           ...tabs.map((t) =>
-            t.id === sourceTabId ? { ...t, root: reduced } : t
+            t.id === sourceTabId && isTerminalTab(t) ? { ...t, root: reduced } : t
           ),
           newTab,
         ],
@@ -1620,6 +1775,10 @@ export const useAppStore = create<AppState>((set, get) => {
 
     toggleView: (viewId) => {
       const s = get();
+      if (viewId === 'sftp' && s.settings.sftp_open_mode === 'tab') {
+        s.openSftpTab();
+        return;
+      }
       const zone = s.viewZone[viewId];
       if (zone === 'left') {
         if (s.leftOpen && s.leftActiveView === viewId) {
@@ -1726,6 +1885,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const { tabs } = get();
       const result: ConnectedPaneEntry[] = [];
       for (const tab of tabs) {
+        if (!isTerminalTab(tab)) continue;
         for (const pane of collectPanes(tab.root)) {
           if (pane.sessionId !== null) {
             result.push({ tabId: tab.id, tabTitle: tab.title, pane });
@@ -1738,7 +1898,7 @@ export const useAppStore = create<AppState>((set, get) => {
     getVisibleConnectedPanes: () => {
       const { tabs, activeTabId } = get();
       const tab = tabs.find((t) => t.id === activeTabId);
-      if (!tab) return [];
+      if (!tab || !isTerminalTab(tab)) return [];
       return collectPanes(tab.root).filter((p) => p.sessionId !== null);
     },
 
@@ -1887,26 +2047,30 @@ export const useAppStore = create<AppState>((set, get) => {
       if (prompt.reconnectPaneId) {
         const targetPaneId = prompt.reconnectPaneId;
         set((s) => ({
-          tabs: s.tabs.map((t) => ({
-            ...t,
-            root: mapPane(t.root, targetPaneId, (p) => ({
-              ...p,
-              status: 'connecting',
-              needsReconnectPrompt: false,
-              errorMessage: undefined,
-              config: {
-                protocol: 'ssh',
-                host: prompt.host,
-                port: prompt.port,
-                username: prompt.username,
-                auth: { auth_type: 'password', password },
-                size: { cols: 100, rows: 30 },
-                encoding: p.config.encoding ?? 'utf-8',
-                startup_command: cleanCmd ?? p.config.startup_command ?? null,
-                keepalive_interval_secs: p.config.keepalive_interval_secs ?? null,
-              },
-            })),
-          })),
+          tabs: s.tabs.map((t) =>
+            isTerminalTab(t)
+              ? {
+                  ...t,
+                  root: mapPane(t.root, targetPaneId, (p) => ({
+                    ...p,
+                    status: 'connecting',
+                    needsReconnectPrompt: false,
+                    errorMessage: undefined,
+                    config: {
+                      protocol: 'ssh',
+                      host: prompt.host,
+                      port: prompt.port,
+                      username: prompt.username,
+                      auth: { auth_type: 'password', password },
+                      size: { cols: 100, rows: 30 },
+                      encoding: p.config.encoding ?? 'utf-8',
+                      startup_command: cleanCmd ?? p.config.startup_command ?? null,
+                      keepalive_interval_secs: p.config.keepalive_interval_secs ?? null,
+                    },
+                  })),
+                }
+              : t
+          ),
         }));
         return;
       }
@@ -2044,7 +2208,7 @@ export const useAppStore = create<AppState>((set, get) => {
     getActivePane: () => {
       const { tabs, activeTabId, activePaneId } = get();
       const tab = tabs.find((t) => t.id === activeTabId);
-      if (!tab) return null;
+      if (!tab || !isTerminalTab(tab)) return null;
       if (activePaneId) {
         const found = findPane(tab.root, activePaneId);
         if (found) return found;

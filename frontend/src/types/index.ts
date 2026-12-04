@@ -132,6 +132,7 @@ export interface BookmarkTree {
 }
 
 export type AppLanguage = 'en' | 'ko';
+export type SftpOpenMode = 'sidebar' | 'tab';
 
 export interface CustomThemeTemplate {
   id: string;
@@ -170,6 +171,7 @@ export interface AppSettings {
   copy_on_select: boolean;
   right_click_paste: boolean;
   keepalive_interval_secs: number;
+  sftp_open_mode: SftpOpenMode;
   custom_themes: CustomThemeTemplate[];
   shortcuts: Record<string, string>;
 }
@@ -394,8 +396,21 @@ export interface SplitContainerNode {
 
 export type SplitNode = PaneNode | SplitContainerNode;
 
-export interface TabItem {
+export interface TerminalTabItem {
+  kind?: 'terminal';
   id: string;
   title: string;
   root: SplitNode;
 }
+
+export interface SftpTabItem {
+  kind: 'sftp';
+  id: string;
+  title: string;
+  sessionId: SessionId | null;
+  sourcePaneId: string | null;
+  sourceTitle: string;
+  initialCwd?: string | null;
+}
+
+export type TabItem = TerminalTabItem | SftpTabItem;

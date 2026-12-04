@@ -22,7 +22,7 @@ export const EN_MESSAGES = {
 
   // TopBar
   newLocalTabTooltip: 'New Local Terminal Tab (Ctrl+Shift+T)',
-  tabDragTooltip: 'Drag onto another terminal pane to split (up to 2×2)',
+  tabDragTooltip: 'Drag tabs to reorder, or drag onto another pane to split (up to 2×2)',
   closeTabTooltip: 'Close Tab',
   quickSshBtn: 'New Connection',
   quickSshTooltip: 'Quick SSH Connect (Ctrl+Shift+E)',
@@ -314,6 +314,8 @@ export const EN_MESSAGES = {
     'Choose whether to confirm before closing an active session.',
   fieldKeepaliveIntervalDesc:
     'Sends periodic Enter input to keep idle sessions alive (0 = disabled).',
+  fieldSftpOpenModeDesc:
+    'Choose whether clicking SFTP opens in the docked sidebar/panel or directly as a new top tab.',
   fieldFontDesc: 'Choose an installed OS monospace font for terminals.',
   fieldFontSizeDesc: 'Adjust terminal text size in pixels.',
   optLigaturesDesc:
@@ -349,6 +351,9 @@ export const EN_MESSAGES = {
   fieldKeepaliveInterval: 'Keep-Alive Input Interval (sec)',
   keepaliveIntervalHint:
     'Sends periodic Enter input to keep idle sessions alive (0 = disabled).',
+  fieldSftpOpenMode: 'SFTP Open Mode',
+  sftpOpenModeSidebar: 'Open in Sidebar (Dock Panel)',
+  sftpOpenModeTab: 'Open in New Tab',
   optLigatures: 'Enable Font Ligatures',
   optCursorBlink: 'Cursor Blink',
   mouseInteractionTitle: 'Mouse Interaction',
@@ -479,7 +484,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
 
   // TopBar
   newLocalTabTooltip: '새 로컬 터미널 탭 (Ctrl+Shift+T)',
-  tabDragTooltip: '드래그하여 다른 창에 놓으면 2×2 분할됩니다',
+  tabDragTooltip: '드래그하여 탭 순서를 변경하거나 다른 창에 놓아 2×2 분할할 수 있습니다',
   closeTabTooltip: '탭 닫기',
   quickSshBtn: '새 연결',
   quickSshTooltip: '간편 SSH 연결 (Ctrl+Shift+E)',
@@ -771,6 +776,8 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   fieldCloseBehaviorDesc: '연결된 세션을 닫기 전 확인 창을 표시할지 설정합니다.',
   fieldKeepaliveIntervalDesc:
     '유휴 세션이 끊기지 않도록 주기적으로 Enter 입력을 전송합니다 (0 = 비활성화).',
+  fieldSftpOpenModeDesc:
+    'SFTP를 누를 때 기존 사이드바(패널)에 표시할지, 바로 새 탭으로 열지 선택합니다.',
   fieldFontDesc: '터미널에 적용할 OS 설치 폰트를 선택합니다.',
   fieldFontSizeDesc: '터미널 글자 크기를 픽셀 단위로 조절합니다.',
   optLigaturesDesc:
@@ -805,6 +812,9 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   fieldKeepaliveInterval: '세션 유지 입력 주기 (초)',
   keepaliveIntervalHint:
     '세션이 끊기지 않도록 지정된 초마다 Enter 입력을 전송합니다 (0 = 비활성화).',
+  fieldSftpOpenMode: 'SFTP 열기 방식',
+  sftpOpenModeSidebar: '사이드바(패널)에서 열기',
+  sftpOpenModeTab: '새 탭으로 열기',
   optLigatures: '폰트 합자(Ligatures) 사용',
   optCursorBlink: '커서 깜빡임',
   mouseInteractionTitle: '마우스 인터랙션',
