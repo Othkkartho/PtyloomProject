@@ -8,6 +8,19 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.7.0] - 2026-12-04
+
+### Added
+- **Configurable SFTP Open Mode (`Sidebar` / `New Tab`)**: Added an **SFTP Open Mode** setting in Terminal Settings (`General`) allowing users to choose whether clicking SFTP (Activity Bar icon, `Ctrl+Shift+S`, or View menu) opens SFTP inside the docked sidebar/panel or directly in a dedicated top session tab.
+- **Draggable Session Tab Reordering**: Added drag-and-drop tab reordering in the top tab strip (`TopBar`) with visual insertion markers so open tabs (both terminal and SFTP tabs) can be rearranged freely.
+
+### Fixed
+- **Periodic SSH Session Disconnections**:
+  - Removed the hardcoded 300-second `inactivity_timeout` on `russh::client::Config` that forcibly terminated idle SSH sessions.
+  - Increased SSH protocol keepalive resilience (`keepalive_interval: 30s`, `keepalive_max: 10`) and enabled OS-level TCP keepalive (`socket2`) plus `TCP_NODELAY` on the underlying `TcpStream`.
+  - Fixed a `FlowController` byte-accounting leak in `run_output_pump` where raw byte counts were charged prior to UTF-8/encoding transcoding, preventing high-water credit stalls during continuous output (e.g., `top`), and flushed early buffered terminal ACKs once `sessionId` binds in `terminalRegistry.ts`.
+  - Refreshed `last_activity_ms` on decoded output so streaming commands do not trigger idle `\r` keepalive writes, and emitted an EOF marker (`Bytes::new()`) when `run_output_pump` exits so closed sessions report cleanly in the UI.
+
 ## [0.6.0] - 2026-12-02
 
 ### Added
