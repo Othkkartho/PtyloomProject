@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Mutex};
 
 pub struct SshClientHandler;
@@ -24,6 +24,26 @@ impl client::Handler for SshClientHandler {
     ) -> Result<bool, Self::Error> {
         // Production builds integrate StorageRepository::verify_or_store_host_key here.
         Ok(true)
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: client::DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        tracing::warn!("SSH session disconnected: {:?}", reason);
+        match reason {
+            client::DisconnectReason::ReceivedDisconnect(_) => Ok(()),
+            client::DisconnectReason::Error(e) => Err(e),
+        }
+    }
+}
+
+pub(crate) fn build_ssh_client_config() -> client::Config {
+    client::Config {
+        inactivity_timeout: None,
+        keepalive_interval: Some(Duration::from_secs(30)),
+        keepalive_max: 10,
+        ..Default::default()
     }
 }
 
@@ -48,13 +68,18 @@ impl SshBackend {
         size: TerminalSize,
         output_tx: mpsc::Sender<Bytes>,
     ) -> Result<Self, SessionError> {
-        let config = Arc::new(client::Config {
-            inactivity_timeout: Some(Duration::from_secs(300)),
-            keepalive_interval: Some(Duration::from_secs(15)),
-            ..Default::default()
-        });
+        let config = Arc::new(build_ssh_client_config());
 
-        let mut handle = client::connect(config, (host.as_str(), port), SshClientHandler)
+        let stream = TcpStream::connect((host.as_str(), port))
+            .await
+            .map_err(|e| SessionError::Ssh(e.to_string()))?;
+        let _ = stream.set_nodelay(true);
+        let tcp_ka = socket2::TcpKeepalive::new()
+            .with_time(Duration::from_secs(30))
+            .with_interval(Duration::from_secs(10));
+        let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(&tcp_ka);
+
+        let mut handle = client::connect_stream(config, stream, SshClientHandler)
             .await
             .map_err(|e| SessionError::Ssh(e.to_string()))?;
 
@@ -115,7 +140,8 @@ impl SshBackend {
                     ctrl = ctrl_rx.recv() => {
                         match ctrl {
                             Some(SshControl::Write(data)) => {
-                                if channel.data(&data[..]).await.is_err() {
+                                if let Err(err) = channel.data(&data[..]).await {
+                                    tracing::warn!("SSH channel write failed, closing loop: {err}");
                                     break;
                                 }
                             }
@@ -125,6 +151,7 @@ impl SshBackend {
                                     .await;
                             }
                             Some(SshControl::Close) | None => {
+                                tracing::debug!("SSH control close requested");
                                 let _ = channel.eof().await;
                                 let _ = channel.close().await;
                                 break;
@@ -137,10 +164,22 @@ impl SshBackend {
                             | Some(ChannelMsg::ExtendedData { data, .. }) => {
                                 let bytes = Bytes::copy_from_slice(&data);
                                 if output_tx.send(bytes).await.is_err() {
+                                    tracing::warn!("SSH output_tx closed, breaking channel loop");
                                     break;
                                 }
                             }
-                            Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
+                            Some(ChannelMsg::Eof) => {
+                                tracing::debug!("SSH channel received EOF");
+                                break;
+                            }
+                            Some(ChannelMsg::Close) => {
+                                tracing::debug!("SSH channel received Close");
+                                break;
+                            }
+                            None => {
+                                tracing::debug!("SSH channel wait returned None");
+                                break;
+                            }
                             _ => {}
                         }
                     }
@@ -366,5 +405,18 @@ impl SessionBackend for SshBackend {
         SftpSession::new(channel.into_stream())
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssh_client_config_disables_inactivity_timeout_and_uses_resilient_keepalive() {
+        let cfg = build_ssh_client_config();
+        assert!(cfg.inactivity_timeout.is_none());
+        assert_eq!(cfg.keepalive_interval, Some(Duration::from_secs(30)));
+        assert_eq!(cfg.keepalive_max, 10);
     }
 }

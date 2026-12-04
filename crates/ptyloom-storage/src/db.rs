@@ -731,6 +731,9 @@ impl StorageRepository {
         if to_save.language != "en" && to_save.language != "ko" {
             to_save.language = "en".into();
         }
+        if to_save.sftp_open_mode != "sidebar" && to_save.sftp_open_mode != "tab" {
+            to_save.sftp_open_mode = "sidebar".into();
+        }
         to_save.master_password_enabled = self.get_settings()?.master_password_enabled;
         self.save_settings_raw(&to_save)
     }
@@ -1536,12 +1539,18 @@ mod tests {
 
         let mut settings = repo.get_settings().unwrap();
         settings.language = "invalid-lang".into();
+        settings.sftp_open_mode = "invalid-mode".into();
         settings.custom_themes = (1..=4).map(make_tpl).collect();
         repo.save_settings(&settings).unwrap();
 
         let saved = repo.get_settings().unwrap();
         assert_eq!(saved.language, "en");
+        assert_eq!(saved.sftp_open_mode, "sidebar");
         assert_eq!(saved.custom_themes.len(), 4);
+
+        settings.sftp_open_mode = "tab".into();
+        repo.save_settings(&settings).unwrap();
+        assert_eq!(repo.get_settings().unwrap().sftp_open_mode, "tab");
 
         settings.custom_themes.push(make_tpl(5));
         assert!(repo.save_settings(&settings).is_err());
@@ -1561,6 +1570,7 @@ mod tests {
         let parsed: AppSettings = serde_json::from_str(legacy_json).unwrap();
         assert_eq!(parsed.theme, "dracula");
         assert_eq!(parsed.language, "en");
+        assert_eq!(parsed.sftp_open_mode, "sidebar");
         assert!(parsed.copy_on_select);
         assert!(parsed.right_click_paste);
         assert!(parsed.custom_themes.is_empty());

@@ -60,12 +60,16 @@ impl FlowController {
 /// Adaptive output coalescer:
 /// - In idle/interactive typing mode, flushes immediately (<1ms latency).
 /// - In burst flood mode, coalesces up to `MAX_BATCH_BYTES` or `COALESCE_WINDOW`.
+///
+/// `on_chunk` returns `Some(forwarded_bytes)` to credit flow control with the
+/// exact byte count delivered to the frontend (matching `ack` calls), or `None`
+/// to stop the pump.
 pub async fn run_output_pump<F>(
     mut raw_rx: mpsc::Receiver<Bytes>,
     flow: Arc<FlowController>,
     mut on_chunk: F,
 ) where
-    F: FnMut(Bytes) -> bool + Send + 'static,
+    F: FnMut(Bytes) -> Option<usize> + Send + 'static,
 {
     let mut buf = BytesMut::with_capacity(MAX_BATCH_BYTES);
     let mut last_flush = Instant::now() - COALESCE_WINDOW;
@@ -92,11 +96,15 @@ pub async fn run_output_pump<F>(
         }
 
         let payload = buf.split().freeze();
-        flow.consume(payload.len());
         last_flush = Instant::now();
 
-        if !on_chunk(payload) {
-            break;
+        match on_chunk(payload) {
+            Some(sent_bytes) => {
+                if sent_bytes > 0 {
+                    flow.consume(sent_bytes);
+                }
+            }
+            None => break,
         }
     }
 }
@@ -114,8 +122,9 @@ mod tests {
         let rec_clone = Arc::clone(&received);
 
         let handle = tokio::spawn(run_output_pump(rx, flow, move |chunk| {
+            let len = chunk.len();
             rec_clone.lock().unwrap().push(chunk);
-            true
+            Some(len)
         }));
 
         let start = Instant::now();
@@ -142,8 +151,9 @@ mod tests {
         drop(tx);
 
         run_output_pump(rx, flow, move |chunk| {
+            let len = chunk.len();
             rec_clone.lock().unwrap().push(chunk);
-            true
+            Some(len)
         })
         .await;
 
@@ -171,5 +181,35 @@ mod tests {
             .await
             .expect("waiter should resume after ack")
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn skipped_or_shrunk_decoded_chunks_do_not_leak_flow_credits() {
+        let (tx, rx) = mpsc::channel(16);
+        let flow = FlowController::new();
+        let flushed = Arc::new(Notify::new());
+        let flushed_cb = Arc::clone(&flushed);
+
+        let mut call_idx = 0usize;
+        let handle = tokio::spawn(run_output_pump(rx, Arc::clone(&flow), move |chunk| {
+            call_idx += 1;
+            assert!(!chunk.is_empty());
+            let res = if call_idx == 1 { Some(0) } else { Some(5) };
+            flushed_cb.notify_one();
+            res
+        }));
+
+        tx.send(Bytes::from_static(b"partial-utf8-only")).await.unwrap();
+        flushed.notified().await;
+        assert_eq!(flow.in_flight(), 0);
+
+        tx.send(Bytes::from_static(b"shrunk-bytes")).await.unwrap();
+        flushed.notified().await;
+        drop(tx);
+        handle.await.unwrap();
+
+        assert_eq!(flow.in_flight(), 5);
+        flow.ack(5);
+        assert_eq!(flow.in_flight(), 0);
     }
 }
