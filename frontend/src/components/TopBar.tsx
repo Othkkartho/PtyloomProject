@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { BookOpen, Plus, Settings, Terminal, X, Zap } from 'lucide-react';
+import { BookOpen, FolderOpen, Plus, Settings, Terminal, X, Zap } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { useAppStore } from '../store/useAppStore';
+import { isSftpTab, useAppStore } from '../store/useAppStore';
 
 const LayoutLeftIcon: React.FC<{ active: boolean }> = ({ active }) => (
   <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -87,9 +87,14 @@ export const TopBar: React.FC = () => {
     openManual,
     setDraggingItem,
     detachPaneToNewTab,
+    reorderTab,
   } = useAppStore();
 
   const [tabDropHover, setTabDropHover] = useState(false);
+  const [tabReorderHint, setTabReorderHint] = useState<{
+    tabId: string;
+    position: 'before' | 'after';
+  } | null>(null);
 
   return (
     <header className="topbar">
@@ -104,49 +109,127 @@ export const TopBar: React.FC = () => {
           onDragOver={(e) => {
             if (draggingItem?.kind === 'pane') {
               e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
               setTabDropHover(true);
+            } else if (draggingItem?.kind === 'tab') {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
             }
           }}
-          onDragLeave={() => setTabDropHover(false)}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setTabDropHover(false);
+              setTabReorderHint(null);
+            }
+          }}
           onDrop={(e) => {
             setTabDropHover(false);
+            setTabReorderHint(null);
             if (draggingItem?.kind === 'pane') {
               e.preventDefault();
               detachPaneToNewTab(draggingItem.tabId, draggingItem.paneId);
               setDraggingItem(null);
+            } else if (draggingItem?.kind === 'tab') {
+              e.preventDefault();
+              const lastTab = tabs[tabs.length - 1];
+              if (lastTab && lastTab.id !== draggingItem.tabId) {
+                reorderTab(draggingItem.tabId, lastTab.id, 'after');
+              }
+              setDraggingItem(null);
             }
           }}
         >
-          {tabs.map((tab) => (
-            <div
-              key={tab.id}
-              className={`tab-item ${tab.id === activeTabId ? 'active' : ''}`}
-              onClick={() => setActiveTab(tab.id)}
-              role="button"
-              tabIndex={0}
-              draggable
-              title={t('tabDragTooltip')}
-              onDragStart={(e) => {
-                e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('text/plain', tab.id);
-                setDraggingItem({ kind: 'tab', tabId: tab.id });
-              }}
-              onDragEnd={() => setDraggingItem(null)}
-            >
-              <span className="tab-title">{tab.title}</span>
-              <button
-                className="icon-btn"
-                style={{ padding: 2 }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  requestCloseTab(tab.id);
+          {tabs.map((tab) => {
+            const isDragged =
+              draggingItem?.kind === 'tab' && draggingItem.tabId === tab.id;
+            const dropClass =
+              tabReorderHint?.tabId === tab.id
+                ? tabReorderHint.position === 'before'
+                  ? 'tab-drop-before'
+                  : 'tab-drop-after'
+                : '';
+
+            return (
+              <div
+                key={tab.id}
+                className={`tab-item ${tab.id === activeTabId ? 'active' : ''} ${
+                  isDragged ? 'tab-dragging' : ''
+                } ${dropClass}`}
+                onClick={() => setActiveTab(tab.id)}
+                role="button"
+                tabIndex={0}
+                draggable
+                title={t('tabDragTooltip')}
+                onDragStart={(e) => {
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', tab.id);
+                  setDraggingItem({ kind: 'tab', tabId: tab.id });
                 }}
-                title={t('closeTabTooltip')}
+                onDragOver={(e) => {
+                  if (
+                    draggingItem?.kind === 'tab' &&
+                    draggingItem.tabId !== tab.id
+                  ) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = 'move';
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const position =
+                      e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+                    setTabDropHover(false);
+                    setTabReorderHint((prev) =>
+                      prev?.tabId === tab.id && prev.position === position
+                        ? prev
+                        : { tabId: tab.id, position }
+                    );
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setTabReorderHint((prev) =>
+                      prev?.tabId === tab.id ? null : prev
+                    );
+                  }
+                }}
+                onDrop={(e) => {
+                  if (draggingItem?.kind === 'tab') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const position =
+                      e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+                    reorderTab(draggingItem.tabId, tab.id, position);
+                    setTabReorderHint(null);
+                    setDraggingItem(null);
+                  }
+                }}
+                onDragEnd={() => {
+                  setTabDropHover(false);
+                  setTabReorderHint(null);
+                  setDraggingItem(null);
+                }}
               >
-                <X size={12} />
-              </button>
-            </div>
-          ))}
+                {isSftpTab(tab) && (
+                  <FolderOpen
+                    size={13}
+                    style={{ flexShrink: 0, color: 'var(--accent)' }}
+                  />
+                )}
+                <span className="tab-title">{tab.title}</span>
+                <button
+                  className="icon-btn"
+                  style={{ padding: 2 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    requestCloseTab(tab.id);
+                  }}
+                  title={t('closeTabTooltip')}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            );
+          })}
 
           <button
             className="icon-btn"

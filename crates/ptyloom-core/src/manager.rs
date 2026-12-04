@@ -158,7 +158,7 @@ impl SessionManager {
     pub async fn create_session<F>(
         &self,
         config: SessionConfig,
-        mut on_output: F,
+        on_output: F,
     ) -> Result<SessionId, SessionError>
     where
         F: FnMut(Bytes) -> bool + Send + 'static,
@@ -209,6 +209,7 @@ impl SessionManager {
         };
 
         let last_activity_ms = Arc::new(AtomicU64::new(now_epoch_ms()));
+        let activity_reader = Arc::clone(&last_activity_ms);
         let first_output_notify = Arc::new(Notify::new());
         let first_output_seen = Arc::new(AtomicBool::new(false));
 
@@ -255,18 +256,32 @@ impl SessionManager {
 
         let mut decoder = StreamDecoder::new(initial_enc);
         let enc_reader = Arc::clone(&enc_state);
-        tokio::spawn(run_output_pump(raw_rx, flow, move |chunk| {
-            let target_enc = *enc_reader.read().unwrap_or_else(|e| e.into_inner());
-            decoder.set_encoding(target_enc);
-            let decoded = decoder.decode_chunk(chunk);
-            if decoded.is_empty() {
-                return true;
-            }
-            if !first_output_seen.swap(true, Ordering::AcqRel) {
-                first_output_notify.notify_waiters();
-            }
-            on_output(decoded)
-        }));
+        tokio::spawn(async move {
+            let on_output_cell = Arc::new(StdMutex::new(on_output));
+            let on_output_pump = Arc::clone(&on_output_cell);
+            run_output_pump(raw_rx, flow, move |chunk| {
+                let target_enc = *enc_reader.read().unwrap_or_else(|e| e.into_inner());
+                decoder.set_encoding(target_enc);
+                let decoded = decoder.decode_chunk(chunk);
+                if decoded.is_empty() {
+                    return Some(0);
+                }
+                activity_reader.store(now_epoch_ms(), Ordering::Release);
+                if !first_output_seen.swap(true, Ordering::AcqRel) {
+                    first_output_notify.notify_waiters();
+                }
+                let sent_len = decoded.len();
+                let mut cb = on_output_pump.lock().unwrap_or_else(|e| e.into_inner());
+                if (*cb)(decoded) {
+                    Some(sent_len)
+                } else {
+                    None
+                }
+            })
+            .await;
+            let mut cb = on_output_cell.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = (*cb)(Bytes::new());
+        });
         Ok(id)
     }
 
@@ -746,5 +761,32 @@ mod tests {
         );
 
         manager.close_all().await;
+    }
+
+    #[tokio::test]
+    async fn output_pump_exits_cleanly_when_sender_drops_allowing_eof_notification() {
+        let (tx, rx) = mpsc::channel(4);
+        let flow = FlowController::new();
+        let seen = Arc::new(StdMutex::new(Vec::<Bytes>::new()));
+        let seen_pump = Arc::clone(&seen);
+
+        let handle = tokio::spawn(async move {
+            run_output_pump(rx, flow, move |chunk| {
+                let len = chunk.len();
+                seen_pump.lock().unwrap().push(chunk);
+                Some(len)
+            })
+            .await;
+            seen.lock().unwrap().push(Bytes::new());
+            seen.lock().unwrap().clone()
+        });
+
+        tx.send(Bytes::from_static(b"hello")).await.unwrap();
+        drop(tx);
+
+        let chunks = handle.await.unwrap();
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0], Bytes::from_static(b"hello"));
+        assert!(chunks[1].is_empty());
     }
 }

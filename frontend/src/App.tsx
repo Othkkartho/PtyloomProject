@@ -7,12 +7,18 @@ import { BottomPanel, SidePanel } from './components/DockPanels';
 import { MasterPasswordLockScreen } from './components/MasterPasswordLockScreen';
 import { QuickConnectModal } from './components/QuickConnectModal';
 import { SettingsModal } from './components/SettingsModal';
+import { SftpDrawer } from './components/SftpDrawer';
 import { SplitLayout } from './components/SplitLayout';
 import { SshPasswordModal } from './components/SshPasswordModal';
 import { TopBar } from './components/TopBar';
 import { UserManualModal } from './components/UserManualModal';
 import { useI18n } from './i18n';
-import { useAppStore } from './store/useAppStore';
+import {
+  collectPanes,
+  isSftpTab,
+  isTerminalTab,
+  useAppStore,
+} from './store/useAppStore';
 import { getThemePreset } from './themes/presets';
 
 export const App: React.FC = () => {
@@ -217,6 +223,16 @@ export const App: React.FC = () => {
   }
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+  const sftpTabSessionClosed =
+    activeTab && isSftpTab(activeTab) && activeTab.sessionId !== null
+      ? !tabs.some(
+          (tab) =>
+            isTerminalTab(tab) &&
+            collectPanes(tab.root).some(
+              (p) => p.sessionId === activeTab.sessionId && p.status === 'connected'
+            )
+        )
+      : false;
 
   return (
     <div className="app-shell">
@@ -227,7 +243,16 @@ export const App: React.FC = () => {
 
         <main className="center-column">
           <div className="terminal-stage">
-            {activeTab ? (
+            {activeTab && isSftpTab(activeTab) ? (
+              <SftpDrawer
+                key={activeTab.id}
+                mode="tab"
+                standaloneSessionId={activeTab.sessionId ?? undefined}
+                standaloneTitle={activeTab.sourceTitle}
+                standaloneInitialCwd={activeTab.initialCwd}
+                standaloneSessionClosed={sftpTabSessionClosed}
+              />
+            ) : activeTab && isTerminalTab(activeTab) ? (
               <SplitLayout tabId={activeTab.id} node={activeTab.root} />
             ) : (
               <div className="empty-state">

@@ -7,7 +7,7 @@ import { getThemePreset } from '../themes/presets';
 import type { AppTransport } from '../transport';
 import type { AppSettings, SessionConfig, SessionId } from '../types';
 
-const LOW_WATERMARK_ACK = 128 * 1024;
+const LOW_WATERMARK_ACK = 64 * 1024;
 
 interface RegistryEntry {
   term: Terminal;
@@ -304,6 +304,10 @@ export function ensureAndAttachTerminal(
         return;
       }
       entry.sessionId = sid;
+      if (ackPendingBytes > 0) {
+        transport.ack(sid, ackPendingBytes);
+        ackPendingBytes = 0;
+      }
       callbacks.onSessionReady(sid);
     })
     .catch((err: unknown) => {

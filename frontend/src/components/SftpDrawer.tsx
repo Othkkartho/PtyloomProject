@@ -114,6 +114,7 @@ function expandInitialCwd(
 }
 
 export interface SftpDrawerProps {
+  mode?: 'dock' | 'tab' | 'window';
   standaloneSessionId?: SessionId;
   standaloneTitle?: string;
   standaloneInitialCwd?: string | null;
@@ -121,6 +122,7 @@ export interface SftpDrawerProps {
 }
 
 export const SftpDrawer: React.FC<SftpDrawerProps> = ({
+  mode,
   standaloneSessionId,
   standaloneTitle,
   standaloneInitialCwd,
@@ -129,7 +131,9 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
   const { t } = useI18n();
   const { transport, getActivePane, requestDeleteSftpEntry } = useAppStore();
   const activePane = getActivePane();
-  const isStandalone = standaloneSessionId !== undefined;
+  const effectiveMode =
+    mode ?? (standaloneSessionId !== undefined ? 'window' : 'dock');
+  const isStandaloneWindow = effectiveMode === 'window';
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const detectedCwdRef = useRef<string | undefined>(
@@ -170,10 +174,11 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
   const [chmodErr, setChmodErr] = useState<string | null>(null);
 
   const sshSessionId =
-    standaloneSessionId ??
-    (activePane?.protocol === 'ssh' && activePane.sessionId !== null
-      ? activePane.sessionId
-      : null);
+    effectiveMode === 'dock'
+      ? activePane?.protocol === 'ssh' && activePane.sessionId !== null
+        ? activePane.sessionId
+        : null
+      : standaloneSessionId ?? null;
 
   currentPathRef.current = path;
 
@@ -402,7 +407,7 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
   };
 
   useEffect(() => {
-    if (!isStandalone || sshSessionId === null) return;
+    if (!isStandaloneWindow || sshSessionId === null) return;
     let unlisten: (() => void) | undefined;
     void getCurrentWebview()
       .onDragDropEvent((event) => {
@@ -432,7 +437,7 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
       })
       .catch(() => {});
     return () => unlisten?.();
-  }, [isStandalone, sshSessionId, transport, uploadLocalFiles]);
+  }, [isStandaloneWindow, sshSessionId, transport, uploadLocalFiles]);
 
   const handleDownloadEntry = async (entry: SftpEntry) => {
     if (sshSessionId === null) return;
@@ -643,7 +648,7 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
         void handleUploadFiles(e.dataTransfer.files);
       }}
     >
-      {isStandalone && (
+      {isStandaloneWindow && (
         <div className="sftp-standalone-header">
           <span>
             SFTP — {standaloneTitle ?? `Session #${sshSessionId ?? ''}`}
@@ -684,7 +689,7 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
           )}
         </button>
 
-        {!isStandalone && sshSessionId !== null && (
+        {!isStandaloneWindow && sshSessionId !== null && (
           <button
             type="button"
             className="icon-btn"
@@ -692,8 +697,8 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
             onClick={() =>
               void transport.openSftpWindow(
                 sshSessionId,
-                activePane?.title || 'SSH',
-                activePane?.detectedCwd ?? null
+                standaloneTitle || activePane?.title || 'SSH',
+                standaloneInitialCwd ?? activePane?.detectedCwd ?? null
               )
             }
             title={t('sftpPopoutTooltip')}
