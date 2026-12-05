@@ -10,6 +10,8 @@ import type {
   Folder,
   HostMenuEvent,
   ImportMode,
+  LocalFsEntry,
+  LocalFsInfo,
   LocalUploadFile,
   MasterPasswordStatus,
   SessionConfig,
@@ -312,6 +314,30 @@ export class TauriTransport implements AppTransport {
 
   async sftpUploadChunkAbort(transferId: string): Promise<void> {
     await invoke('sftp_upload_chunk_abort', { transferId });
+  }
+
+  async createSftpSession(bookmarkId: string): Promise<SessionId> {
+    return invoke<SessionId>('create_sftp_session', { bookmarkId });
+  }
+
+  async localFsInfo(): Promise<LocalFsInfo> {
+    return invoke<LocalFsInfo>('local_fs_info');
+  }
+
+  async localFsListDir(path: string): Promise<LocalFsEntry[]> {
+    return invoke<LocalFsEntry[]>('local_fs_list_dir', { path });
+  }
+
+  async localFsMkdir(path: string): Promise<void> {
+    await invoke('local_fs_mkdir', { path });
+  }
+
+  async localFsRename(fromPath: string, toPath: string): Promise<void> {
+    await invoke('local_fs_rename', { fromPath, toPath });
+  }
+
+  async localFsRemove(path: string, isDir: boolean): Promise<void> {
+    await invoke('local_fs_remove', { path, isDir });
   }
 
   async saveFileWithDialog(

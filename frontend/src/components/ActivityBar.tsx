@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { FolderOpen, FolderTree, Radio } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
-import { getViewsInZone, isSftpTab, useAppStore } from '../store/useAppStore';
+import { getViewsInZone, useAppStore } from '../store/useAppStore';
 import type { DockViewId, DockZone } from '../types';
 
 const VIEW_META: Record<
@@ -39,9 +39,6 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ zone }) => {
     rightActiveView,
     bottomOpen,
     bottomActiveView,
-    settings,
-    tabs,
-    activeTabId,
     draggingItem,
     toggleView,
     moveViewToZone,
@@ -94,10 +91,7 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ zone }) => {
       {views.map((viewId) => {
         const meta = VIEW_META[viewId];
         const Icon = meta.icon;
-        const active =
-          viewId === 'sftp' && settings.sftp_open_mode === 'tab'
-            ? tabs.some((tab) => tab.id === activeTabId && isSftpTab(tab))
-            : isOpen && activeView === viewId;
+        const active = isOpen && activeView === viewId;
         const tooltip = `${t(meta.labelKey)} (${meta.shortcut})`;
         return (
           <button

@@ -132,7 +132,6 @@ export interface BookmarkTree {
 }
 
 export type AppLanguage = 'en' | 'ko';
-export type SftpOpenMode = 'sidebar' | 'tab';
 
 export interface CustomThemeTemplate {
   id: string;
@@ -171,7 +170,6 @@ export interface AppSettings {
   copy_on_select: boolean;
   right_click_paste: boolean;
   keepalive_interval_secs: number;
-  sftp_open_mode: SftpOpenMode;
   custom_themes: CustomThemeTemplate[];
   shortcuts: Record<string, string>;
 }
@@ -252,6 +250,21 @@ export interface LocalUploadFile {
   name: string;
   size: number;
   is_dir: boolean;
+}
+
+export interface LocalFsInfo {
+  home_dir: string;
+  roots: string[];
+  separator: string;
+}
+
+export interface LocalFsEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  modified?: number | null;
+  file_type: string;
 }
 
 export interface SftpWindowMeta {
@@ -355,6 +368,13 @@ export type PendingDeleteState =
       name: string;
       isDir: boolean;
       onDone: () => void;
+    }
+  | {
+      kind: 'local-fs';
+      path: string;
+      name: string;
+      isDir: boolean;
+      onDone: () => void;
     };
 
 export type HostMenuEvent =
@@ -407,10 +427,12 @@ export interface SftpTabItem {
   kind: 'sftp';
   id: string;
   title: string;
+  bookmarkId: string;
+  bookmarkName: string;
+  hostLabel: string;
   sessionId: SessionId | null;
-  sourcePaneId: string | null;
-  sourceTitle: string;
-  initialCwd?: string | null;
+  status: 'connecting' | 'connected' | 'closed' | 'error';
+  errorMessage?: string;
 }
 
 export type TabItem = TerminalTabItem | SftpTabItem;

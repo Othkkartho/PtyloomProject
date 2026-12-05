@@ -5,11 +5,15 @@ use ptyloom_core::updater::{
     check_for_updates as core_check_for_updates, download_and_stage_update, resolve_install_dir,
     spawn_detached_update_applier, UpdateCheckResult,
 };
+use ptyloom_core::local_fs::{
+    get_local_fs_info, list_local_dir, local_mkdir, local_remove, local_rename,
+};
 use ptyloom_core::SessionManager;
 use ptyloom_protocol::{
     AppSettings, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult, BookmarkTree,
-    BookmarkUpsertRequest, Folder, MasterPasswordStatus, SessionConfig, SessionId, SftpEntry,
-    SftpSessionInfo, SshAuth, TerminalSize, TreeReorderRequest, WorkspaceState,
+    BookmarkUpsertRequest, Folder, LocalFsEntry, LocalFsInfo, MasterPasswordStatus, SessionConfig,
+    SessionId, SftpEntry, SftpSessionInfo, SshAuth, TerminalSize, TreeReorderRequest,
+    WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
 use serde::{Deserialize, Serialize};
@@ -774,4 +778,58 @@ pub async fn sftp_upload_chunk_finish(
 #[tauri::command]
 pub fn sftp_upload_chunk_abort(state: State<'_, AppState>, transfer_id: String) {
     state.sessions.sftp_upload_chunk_abort(&transfer_id);
+}
+
+#[tauri::command]
+pub async fn create_sftp_session(
+    state: State<'_, AppState>,
+    bookmark_id: String,
+) -> Result<SessionId, String> {
+    ensure_unlocked(&state)?;
+    let cfg = state
+        .storage
+        .build_session_config(&bookmark_id, TerminalSize { cols: 80, rows: 24 })
+        .map_err(|e| e.to_string())?;
+    state
+        .sessions
+        .create_sftp_session(cfg)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn local_fs_info() -> LocalFsInfo {
+    get_local_fs_info()
+}
+
+#[tauri::command]
+pub async fn local_fs_list_dir(path: String) -> Result<Vec<LocalFsEntry>, String> {
+    tokio::task::spawn_blocking(move || list_local_dir(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn local_fs_mkdir(path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || local_mkdir(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn local_fs_rename(from_path: String, to_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || local_rename(&from_path, &to_path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn local_fs_remove(path: String, is_dir: bool) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || local_remove(&path, is_dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }

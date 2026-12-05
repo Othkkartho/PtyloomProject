@@ -143,10 +143,6 @@ fn default_true() -> bool {
     true
 }
 
-fn default_sftp_open_mode() -> String {
-    "sidebar".into()
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CustomThemeTemplate {
     pub id: String,
@@ -193,8 +189,6 @@ pub struct AppSettings {
     pub right_click_paste: bool,
     #[serde(default)]
     pub keepalive_interval_secs: u32,
-    #[serde(default = "default_sftp_open_mode")]
-    pub sftp_open_mode: String, // "sidebar" | "tab"
     #[serde(default)]
     pub custom_themes: Vec<CustomThemeTemplate>,
     pub shortcuts: HashMap<String, String>,
@@ -239,7 +233,6 @@ impl Default for AppSettings {
             copy_on_select: true,
             right_click_paste: true,
             keepalive_interval_secs: 0,
-            sftp_open_mode: "sidebar".into(),
             custom_themes: Vec::new(),
             shortcuts,
         }
@@ -364,7 +357,6 @@ mod tests {
         assert!(settings.right_click_paste);
         assert!(settings.custom_themes.is_empty());
         assert!(!settings.master_password_enabled);
-        assert_eq!(settings.sftp_open_mode, "sidebar");
         assert_eq!(
             settings.shortcuts.get("quick_connect").map(String::as_str),
             Some("Ctrl+Shift+E")

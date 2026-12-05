@@ -67,7 +67,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   copy_on_select: true,
   right_click_paste: true,
   keepalive_interval_secs: 0,
-  sftp_open_mode: 'sidebar',
   custom_themes: [],
   shortcuts: {
     manual: 'F1',
@@ -381,7 +380,6 @@ function normalizeSettings(
       0,
       Number(loaded.keepalive_interval_secs ?? 0) || 0
     ),
-    sftp_open_mode: loaded.sftp_open_mode === 'tab' ? 'tab' : 'sidebar',
     custom_themes: Array.isArray(loaded.custom_themes)
       ? loaded.custom_themes.slice(0, 4)
       : [],
@@ -701,7 +699,6 @@ interface AppState {
     bookmarkId?: string | null
   ) => void;
   openLocalTab: () => void;
-  openSftpTab: () => void;
   setActiveTab: (tabId: string) => void;
   cycleTab: (direction: 1 | -1) => void;
   reorderTab: (
@@ -788,6 +785,12 @@ interface AppState {
     isDir: boolean;
     onDone: () => void;
   }) => void;
+  requestDeleteLocalEntry: (params: {
+    path: string;
+    name: string;
+    isDir: boolean;
+    onDone: () => void;
+  }) => void;
   confirmPendingDelete: () => Promise<void>;
   cancelPendingDelete: () => void;
   openBookmarkTransfer: (tab: 'export' | 'import') => void;
@@ -798,6 +801,8 @@ interface AppState {
     mode: ImportMode
   ) => Promise<BookmarkImportResult>;
   connectBookmark: (bookmark: Bookmark) => Promise<void>;
+  connectBookmarkSftp: (bookmark: Bookmark) => Promise<void>;
+  reconnectSftpTab: (tabId: string) => Promise<void>;
   updateSettings: (settings: AppSettings) => Promise<void>;
   getActivePane: () => PaneNode | null;
 }
@@ -1107,67 +1112,6 @@ export const useAppStore = create<AppState>((set, get) => {
       get().openSessionTab('Local Shell', createLocalPtyConfig());
     },
 
-    openSftpTab: () => {
-      const { tabs, activeTabId } = get();
-      const activePane = get().getActivePane();
-      const sshSessionId =
-        activePane?.protocol === 'ssh' && activePane.sessionId !== null
-          ? activePane.sessionId
-          : null;
-
-      if (sshSessionId !== null && activePane) {
-        const existing = tabs.find(
-          (t): t is SftpTabItem => isSftpTab(t) && t.sessionId === sshSessionId
-        );
-        if (existing) {
-          set({ activeTabId: existing.id, activePaneId: null });
-          return;
-        }
-        const sftpTab: SftpTabItem = {
-          kind: 'sftp',
-          id: `tab-${uid()}`,
-          title: `SFTP · ${activePane.title}`,
-          sessionId: sshSessionId,
-          sourcePaneId: activePane.id,
-          sourceTitle: activePane.title,
-          initialCwd: activePane.detectedCwd ?? null,
-        };
-        const activeIdx = tabs.findIndex((t) => t.id === activeTabId);
-        const nextTabs =
-          activeIdx === -1
-            ? [...tabs, sftpTab]
-            : [
-                ...tabs.slice(0, activeIdx + 1),
-                sftpTab,
-                ...tabs.slice(activeIdx + 1),
-              ];
-        set({ tabs: nextTabs, activeTabId: sftpTab.id, activePaneId: null });
-        return;
-      }
-
-      const unbound = tabs.find(
-        (t): t is SftpTabItem => isSftpTab(t) && t.sessionId === null
-      );
-      if (unbound) {
-        set({ activeTabId: unbound.id, activePaneId: null });
-        return;
-      }
-      const fallbackSftpTab: SftpTabItem = {
-        kind: 'sftp',
-        id: `tab-${uid()}`,
-        title: 'SFTP',
-        sessionId: null,
-        sourcePaneId: null,
-        sourceTitle: 'SFTP',
-        initialCwd: null,
-      };
-      set((s) => ({
-        tabs: [...s.tabs, fallbackSftpTab],
-        activeTabId: fallbackSftpTab.id,
-        activePaneId: null,
-      }));
-    },
-
     setActiveTab: (tabId) => {
       const tab = get().tabs.find((t) => t.id === tabId);
       if (!tab) return;
@@ -1223,6 +1167,8 @@ export const useAppStore = create<AppState>((set, get) => {
       const target = tabs.find((t) => t.id === tabId);
       if (target && isTerminalTab(target)) {
         collectPanes(target.root).forEach((p) => disposeTerminal(p.id));
+      } else if (target && isSftpTab(target) && target.sessionId !== null) {
+        void get().transport.close(target.sessionId);
       }
 
       const remaining = tabs.filter((t) => t.id !== tabId);
@@ -1775,10 +1721,6 @@ export const useAppStore = create<AppState>((set, get) => {
 
     toggleView: (viewId) => {
       const s = get();
-      if (viewId === 'sftp' && s.settings.sftp_open_mode === 'tab') {
-        s.openSftpTab();
-        return;
-      }
       const zone = s.viewZone[viewId];
       if (zone === 'left') {
         if (s.leftOpen && s.leftActiveView === viewId) {
@@ -2155,6 +2097,14 @@ export const useAppStore = create<AppState>((set, get) => {
         },
       }),
 
+    requestDeleteLocalEntry: (params) =>
+      set({
+        pendingDelete: {
+          kind: 'local-fs',
+          ...params,
+        },
+      }),
+
     confirmPendingDelete: async () => {
       const pending = get().pendingDelete;
       if (!pending) return;
@@ -2163,6 +2113,9 @@ export const useAppStore = create<AppState>((set, get) => {
         await get().removeBookmark(pending.id);
       } else if (pending.kind === 'folder') {
         await get().removeFolder(pending.id);
+      } else if (pending.kind === 'local-fs') {
+        await get().transport.localFsRemove(pending.path, pending.isDir);
+        pending.onDone();
       } else {
         await get().transport.sftpRemove(
           pending.sessionId,
@@ -2193,6 +2146,126 @@ export const useAppStore = create<AppState>((set, get) => {
         rows: 30,
       });
       get().openSessionTab(bookmark.name, cfg, bookmark.id);
+    },
+
+    connectBookmarkSftp: async (bookmark) => {
+      if (bookmark.protocol !== 'ssh') return;
+      const host = bookmark.host?.trim() || '127.0.0.1';
+      const port = bookmark.port || 22;
+      const user = bookmark.username?.trim();
+      const hostLabel = user ? `${user}@${host}:${port}` : `${host}:${port}`;
+
+      const tabId = `tab-${uid()}`;
+      const sftpTab: SftpTabItem = {
+        kind: 'sftp',
+        id: tabId,
+        title: `SFTP · ${bookmark.name}`,
+        bookmarkId: bookmark.id,
+        bookmarkName: bookmark.name,
+        hostLabel,
+        sessionId: null,
+        status: 'connecting',
+      };
+
+      set((s) => ({
+        tabs: [...s.tabs, sftpTab],
+        activeTabId: tabId,
+        activePaneId: null,
+      }));
+
+      try {
+        const sid = await get().transport.createSftpSession(bookmark.id);
+        const stillExists = get().tabs.some((t) => t.id === tabId);
+        if (!stillExists) {
+          void get().transport.close(sid);
+          return;
+        }
+        set((s) => ({
+          tabs: s.tabs.map((t): TabItem =>
+            t.id === tabId && isSftpTab(t)
+              ? {
+                  ...t,
+                  sessionId: sid,
+                  status: 'connected' as const,
+                  errorMessage: undefined,
+                }
+              : t
+          ),
+        }));
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          tabs: s.tabs.map((t): TabItem =>
+            t.id === tabId && isSftpTab(t)
+              ? {
+                  ...t,
+                  sessionId: null,
+                  status: 'error' as const,
+                  errorMessage: message,
+                }
+              : t
+          ),
+        }));
+      }
+    },
+
+    reconnectSftpTab: async (tabId) => {
+      const target = get().tabs.find(
+        (t): t is SftpTabItem => t.id === tabId && isSftpTab(t)
+      );
+      if (!target) return;
+
+      if (target.sessionId !== null) {
+        void get().transport.close(target.sessionId);
+      }
+
+      set((s) => ({
+        tabs: s.tabs.map((t): TabItem =>
+          t.id === tabId && isSftpTab(t)
+            ? {
+                ...t,
+                sessionId: null,
+                status: 'connecting' as const,
+                errorMessage: undefined,
+              }
+            : t
+        ),
+      }));
+
+      try {
+        const sid = await get().transport.createSftpSession(target.bookmarkId);
+        const stillExists = get().tabs.some((t) => t.id === tabId);
+        if (!stillExists) {
+          void get().transport.close(sid);
+          return;
+        }
+        set((s) => ({
+          tabs: s.tabs.map((t): TabItem =>
+            t.id === tabId && isSftpTab(t)
+              ? {
+                  ...t,
+                  sessionId: sid,
+                  status: 'connected' as const,
+                  errorMessage: undefined,
+                }
+              : t
+          ),
+        }));
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          tabs: s.tabs.map((t): TabItem =>
+            t.id === tabId && isSftpTab(t)
+              ? {
+                  ...t,
+                  sessionId: null,
+                  status: 'error' as const,
+                  errorMessage: message,
+                }
+              : t
+          ),
+        }));
+      }
     },
 
     updateSettings: async (settings) => {

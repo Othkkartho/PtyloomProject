@@ -25,7 +25,6 @@ import type {
   AppLanguage,
   AppSettings,
   CustomThemeTemplate,
-  SftpOpenMode,
   UpdateCheckResult,
 } from '../types';
 import {
@@ -101,13 +100,6 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
     titleKey: 'fieldKeepaliveInterval',
     descKey: 'fieldKeepaliveIntervalDesc',
     keywords: ['keepalive', 'keep-alive', 'interval', 'enter', '세션 유지', '주기'],
-  },
-  {
-    id: 'sftp-open-mode',
-    category: 'general',
-    titleKey: 'fieldSftpOpenMode',
-    descKey: 'fieldSftpOpenModeDesc',
-    keywords: ['sftp', 'sidebar', 'tab', 'panel', 'explorer', '사이드바', '새 탭', '탭', '열기'],
   },
   {
     id: 'reset-defaults',
@@ -316,7 +308,7 @@ export const SettingsModal: React.FC = () => {
       void transport
         .getAppVersion()
         .then(setAppVersion)
-        .catch(() => setAppVersion('0.7.0'));
+        .catch(() => setAppVersion('0.7.1'));
     }
   }, [settingsOpen, settings, loadSystemFonts, transport]);
 
@@ -777,40 +769,6 @@ export const SettingsModal: React.FC = () => {
                           })
                         }
                       />
-                    </div>
-                  </div>
-
-                  <div
-                    id="setting-item-sftp-open-mode"
-                    className={`obsidian-setting-row ${
-                      highlightedSettingId === 'sftp-open-mode'
-                        ? 'highlighted'
-                        : ''
-                    }`}
-                  >
-                    <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">
-                        {t('fieldSftpOpenMode')}
-                      </div>
-                      <div className="obsidian-setting-desc">
-                        {t('fieldSftpOpenModeDesc')}
-                      </div>
-                    </div>
-                    <div className="obsidian-setting-control">
-                      <select
-                        value={draft.sftp_open_mode ?? 'sidebar'}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            sftp_open_mode: e.target.value as SftpOpenMode,
-                          })
-                        }
-                      >
-                        <option value="sidebar">
-                          {t('sftpOpenModeSidebar')}
-                        </option>
-                        <option value="tab">{t('sftpOpenModeTab')}</option>
-                      </select>
                     </div>
                   </div>
                 </div>

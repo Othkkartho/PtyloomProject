@@ -44,6 +44,7 @@ export const Sidebar: React.FC = () => {
     requestDeleteFolder,
     requestDeleteBookmark,
     connectBookmark,
+    connectBookmarkSftp,
     openQuickConnect,
     openBookmarkTransfer,
     setDraggingItem,
@@ -900,6 +901,19 @@ export const Sidebar: React.FC = () => {
               <div className="context-menu-title">
                 {t('contextSessionPrefix', { name: contextMenu.bookmark.name })}
               </div>
+              {contextMenu.bookmark.protocol === 'ssh' && (
+                <button
+                  className="context-menu-item"
+                  onClick={() => {
+                    const targetBm = contextMenu.bookmark;
+                    setContextMenu(null);
+                    void connectBookmarkSftp(targetBm);
+                  }}
+                >
+                  <FolderOpen size={13} />
+                  <span>{t('connectSftp')}</span>
+                </button>
+              )}
               <button
                 className="context-menu-item"
                 onClick={() => {
