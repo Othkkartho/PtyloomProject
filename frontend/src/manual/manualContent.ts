@@ -122,8 +122,8 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
         heading: 'Pop-Out Window, Last-Path Memory & Non-Blocking Transfers',
         body: [
           'Opens at your last visited directory for the active SSH session (remembers location across SFTP close/reopen until app exit), or starts at the terminal working directory / remote home directory (~).',
-          'Configure in Terminal Settings -> General (SFTP Open Mode) whether opening SFTP shows it in the docked sidebar/panel or opens directly as a new top tab.',
-          'Click [New Window] in the SFTP tab bar to pop the explorer out into a separate window with native OS drag-and-drop. Heavy file uploads stream in chunks over an isolated transfer channel so the terminal and file browser remain responsive.',
+          'Right-click any SSH session bookmark in Session Bookmarks and choose [Connect SFTP] to open a dedicated FileZilla-style dual-pane SFTP tab (Local site tree & files on the left, Remote site tree & files on the right, and Queued/Failed/Successful transfer tabs at the bottom).',
+          'Click [New Window] in the docked SFTP tab bar to pop the explorer out into a separate window with native OS drag-and-drop. Heavy file uploads stream in chunks over an isolated transfer channel so the terminal and file browser remain responsive.',
           'Click column headers to sort, right-click the Size header to switch units (B / KB / MB / GB), and right-click entries to Download, Rename, Change Permissions (chmod), or Delete.',
           'Use the History tab to inspect pending, failed, and succeeded transfers (resets on panel/app close, or right-click to Clear All).',
         ],
@@ -141,7 +141,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
         heading: 'Searchable Categories (General · Appearance · Terminal · Security · Updates)',
         body: [
           'Use the top-left search box in Terminal Settings (Ctrl+,) to search across all categories and jump directly to any setting.',
-          'General & Terminal: Choose UI Language (English / 한국어), Close Behavior, global Keep-Alive interval (inherited by sessions without an override), SFTP Open Mode (Sidebar / New Tab), Cursor style/blink, Scrollback, and Mouse Interaction.',
+          'General & Terminal: Choose UI Language (English / 한국어), Close Behavior, global Keep-Alive interval (inherited by sessions without an override), Cursor style/blink, Scrollback, and Mouse Interaction.',
           'Appearance: Filter installed OS fonts and font size, toggle ligatures, choose from 4 built-in Color Templates (GitHub Light, Pure White, Tokyo Night, Dracula), or create up to 4 Custom Templates.',
           'Security & Updates: Manage Master Password lock or reset saved sessions, or check for new GitHub Releases and auto-update from the Updates tab (uses uninstaller executable for app removal).',
         ],
@@ -279,8 +279,8 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         heading: '새 창 분리 · 마지막 위치 기억 · 비동기 스트리밍 전송',
         body: [
           'SFTP 탐색기(Ctrl+Shift+S)는 같은 SSH 세션에서 창을 닫았다 다시 열어도 앱이 종료될 때까지 마지막 탐색 경로를 기억하며, 최초 연결 시에는 터미널 현재 위치 또는 홈 디렉토리(~)에서 시작합니다.',
-          '터미널 설정 → 일반의 [SFTP 열기 방식]에서 SFTP 아이콘/단축키를 누를 때 기존 사이드바(패널)에 열지, 바로 새 탭으로 열지 선택할 수 있습니다.',
-          '상단의 [새 창] 버튼으로 SFTP 탐색기를 별도 독립 창으로 띄워 사용할 수 있으며, 파일 업로드는 별도 SFTP 전송 채널에서 청크 단위로 스트리밍되어 업로드 중에도 터미널과 파일 탐색기가 멈추지 않습니다.',
+          '세션 북마크에서 SSH 항목을 우클릭하고 [SFTP 연결]을 누르면 새 탭에서 FileZilla 스타일의 2단 SFTP 화면(좌측 로컬 사이트 트리/파일, 우측 원격 사이트 트리/파일, 하단 대기/실패/완료 전송 큐 및 히스토리)이 열립니다.',
+          '사이드/하단 SFTP 패널 상단의 [새 창] 버튼으로 별도 독립 창을 띄워 사용할 수 있으며, 파일 업로드는 별도 SFTP 전송 채널에서 청크 단위로 스트리밍되어 업로드 중에도 터미널과 파일 탐색기가 멈추지 않습니다.',
           '컬럼 헤더 클릭으로 정렬하고, 크기 헤더 우클릭으로 B/KB/MB/GB 단위를 변경할 수 있습니다. 항목 우클릭으로 다운로드, 이름 변경, 파일 권한 변경(chmod), 삭제(확인창)가 가능합니다.',
           '히스토리 탭에서 대기/성공/실패 내역을 확인할 수 있으며 창·앱 종료 시 초기화되고 우클릭 [모두 삭제]로 비울 수 있습니다.',
         ],
@@ -297,7 +297,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         heading: '검색 지원 카테고리 (일반 · 외형 · 터미널 · 보안 · 업데이트)',
         body: [
           '터미널 설정(Ctrl+,) 좌측 상단 검색창에 키워드를 입력하면 일치하는 설정 항목으로 즉시 필터링되며, 클릭 시 해당 옵션으로 바로 이동합니다.',
-          '일반 & 터미널: 언어(English / 한국어), 종료 확인, 전역 세션 유지(Keep-Alive) 주기(세션 설정 우선, 미지정 시 전역 설정 상속), SFTP 열기 방식(사이드바 / 새 탭), 커서, 스크롤백, 마우스 인터랙션을 설정합니다.',
+          '일반 & 터미널: 언어(English / 한국어), 종료 확인, 전역 세션 유지(Keep-Alive) 주기(세션 설정 우선, 미지정 시 전역 설정 상속), 커서, 스크롤백, 마우스 인터랙션을 설정합니다.',
           '외형: OS 설치 폰트·크기 검색 선택, 합자(Ligatures), 기본 4종 템플릿(GitHub Light, Pure White, Tokyo Night, Dracula) 및 최대 4개의 커스텀 색깔 템플릿을 관리합니다.',
           '보안 & 업데이트: 마스터 패스워드·세션 초기화를 관리하고, 업데이트 탭에서 최신 버전을 확인해 앱 자동 종료 후 업데이트를 진행할 수 있습니다 (앱 제거는 uninstaller 사용).',
         ],

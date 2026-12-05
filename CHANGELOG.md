@@ -8,6 +8,19 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.7.1] - 2026-12-05
+
+### Added
+- **Bookmark Right-Click `Connect SFTP` (`SFTP 연결`)**: Right-clicking an SSH bookmark in Session Bookmarks now offers **Connect SFTP**, opening a dedicated SFTP-only SSH session in a new top tab without spawning a shell PTY.
+- **FileZilla-Style Dual-Pane SFTP Tab (`SftpTabView`)**:
+  - Side-by-side resizable **Local site** (left) and **Remote site** (right) panels, each featuring an editable path bar, expandable lazy-loaded folder tree above, and sortable file listing below.
+  - Supports double-click and drag-and-drop file transfers between Local and Remote panels (and OS file drops), local/remote folder creation, rename, delete confirmation, and `chmod`.
+  - Added a bottom resizable transfer queue and history panel with **Queued files**, **Failed transfers** (with right-click Retry), and **Successful transfers** sub-tabs plus queue count summary.
+- **Native Local Filesystem & Direct SFTP Session APIs**: Added `ptyloom_core::local_fs` (`local_fs_info`, `local_fs_list_dir`, `local_fs_mkdir`, `local_fs_rename`, `local_fs_remove`) and `create_sftp_session` (`SshBackend::connect_sftp_only`).
+
+### Removed
+- **SFTP Open Mode Setting**: Removed the `SFTP Open Mode` (`Sidebar` / `New Tab`) option from Terminal Settings (`General`); the Activity Bar SFTP icon and `Ctrl+Shift+S` always toggle the docked SFTP explorer panel, while bookmark right-click **Connect SFTP** opens the dual-pane SFTP tab.
+
 ## [0.7.0] - 2026-12-04
 
 ### Added
