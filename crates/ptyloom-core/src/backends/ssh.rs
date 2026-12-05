@@ -55,22 +55,20 @@ enum SshControl {
 
 pub struct SshBackend {
     handle: Arc<client::Handle<SshClientHandler>>,
-    ctrl_tx: mpsc::Sender<SshControl>,
+    ctrl_tx: Option<mpsc::Sender<SshControl>>,
     sftp_cache: Mutex<Option<Arc<SftpClient>>>,
 }
 
 impl SshBackend {
-    pub async fn connect(
-        host: String,
+    async fn connect_and_authenticate(
+        host: &str,
         port: u16,
         username: String,
         auth: SshAuth,
-        size: TerminalSize,
-        output_tx: mpsc::Sender<Bytes>,
-    ) -> Result<Self, SessionError> {
+    ) -> Result<Arc<client::Handle<SshClientHandler>>, SessionError> {
         let config = Arc::new(build_ssh_client_config());
 
-        let stream = TcpStream::connect((host.as_str(), port))
+        let stream = TcpStream::connect((host, port))
             .await
             .map_err(|e| SessionError::Ssh(e.to_string()))?;
         let _ = stream.set_nodelay(true);
@@ -105,7 +103,18 @@ impl SshBackend {
             return Err(SessionError::Ssh("SSH authentication failed".into()));
         }
 
-        let handle = Arc::new(handle);
+        Ok(Arc::new(handle))
+    }
+
+    pub async fn connect(
+        host: String,
+        port: u16,
+        username: String,
+        auth: SshAuth,
+        size: TerminalSize,
+        output_tx: mpsc::Sender<Bytes>,
+    ) -> Result<Self, SessionError> {
+        let handle = Self::connect_and_authenticate(&host, port, username, auth).await?;
         let mut channel = handle
             .channel_open_session()
             .await
@@ -189,7 +198,22 @@ impl SshBackend {
 
         Ok(Self {
             handle,
-            ctrl_tx,
+            ctrl_tx: Some(ctrl_tx),
+            sftp_cache: Mutex::new(None),
+        })
+    }
+
+    /// Connects and authenticates an SSH transport exclusively for SFTP operations without opening a PTY shell.
+    pub async fn connect_sftp_only(
+        host: String,
+        port: u16,
+        username: String,
+        auth: SshAuth,
+    ) -> Result<Self, SessionError> {
+        let handle = Self::connect_and_authenticate(&host, port, username, auth).await?;
+        Ok(Self {
+            handle,
+            ctrl_tx: None,
             sftp_cache: Mutex::new(None),
         })
     }
@@ -315,21 +339,27 @@ impl SshBackend {
 #[async_trait]
 impl SessionBackend for SshBackend {
     async fn write(&self, data: Bytes) -> Result<(), SessionError> {
-        self.ctrl_tx
-            .send(SshControl::Write(data))
+        let tx = self.ctrl_tx.as_ref().ok_or(SessionError::Closed)?;
+        tx.send(SshControl::Write(data))
             .await
             .map_err(|_| SessionError::Closed)
     }
 
     async fn resize(&self, size: TerminalSize) -> Result<(), SessionError> {
-        self.ctrl_tx
-            .send(SshControl::Resize(size))
+        let tx = self.ctrl_tx.as_ref().ok_or(SessionError::Closed)?;
+        tx.send(SshControl::Resize(size))
             .await
             .map_err(|_| SessionError::Closed)
     }
 
     async fn close(&self) -> Result<(), SessionError> {
-        let _ = self.ctrl_tx.send(SshControl::Close).await;
+        if let Some(tx) = &self.ctrl_tx {
+            let _ = tx.send(SshControl::Close).await;
+        }
+        let _ = self
+            .handle
+            .disconnect(russh::Disconnect::ByApplication, "", "en")
+            .await;
         Ok(())
     }
 

@@ -285,6 +285,46 @@ impl SessionManager {
         Ok(id)
     }
 
+    pub async fn create_sftp_session(&self, config: SessionConfig) -> Result<SessionId, SessionError> {
+        let (host, port, username, auth) = match config {
+            SessionConfig::Ssh {
+                host,
+                port,
+                username,
+                auth,
+                ..
+            } => (host, port, username, auth),
+            _ => {
+                return Err(SessionError::Sftp(
+                    "SFTP sessions are only supported for SSH connections.".into(),
+                ))
+            }
+        };
+
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let label = format!("SFTP {username}@{host}:{port}");
+        let backend = SshBackend::connect_sftp_only(host, port, username, auth).await?;
+
+        self.sessions.insert(
+            id,
+            SessionEntry {
+                info: SessionInfo {
+                    id,
+                    protocol: "sftp".into(),
+                    label,
+                },
+                backend: Arc::new(backend),
+                flow: FlowController::new(),
+                encoding: Arc::new(RwLock::new(encoding_rs::UTF_8)),
+                last_activity_ms: Arc::new(AtomicU64::new(now_epoch_ms())),
+                uses_global_keepalive: false,
+                keepalive_task: StdMutex::new(None),
+                bg_tasks: Vec::new(),
+            },
+        );
+        Ok(id)
+    }
+
     pub fn set_encoding(&self, id: SessionId, label: &str) -> Result<(), SessionError> {
         let entry = self.sessions.get(&id).ok_or(SessionError::NotFound(id))?;
         let enc = resolve_encoding(label);
@@ -788,5 +828,22 @@ mod tests {
         assert_eq!(chunks.len(), 2);
         assert_eq!(chunks[0], Bytes::from_static(b"hello"));
         assert!(chunks[1].is_empty());
+    }
+
+    #[tokio::test]
+    async fn create_sftp_session_rejects_non_ssh_configs() {
+        let manager = SessionManager::new();
+        let err = manager
+            .create_sftp_session(SessionConfig::LocalPty {
+                shell: None,
+                cwd: None,
+                size: TerminalSize { cols: 80, rows: 24 },
+                encoding: "utf-8".into(),
+                startup_command: None,
+                keepalive_interval_secs: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SessionError::Sftp(_)));
     }
 }

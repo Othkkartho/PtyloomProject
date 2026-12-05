@@ -30,3 +30,20 @@ pub struct SftpEntry {
     #[serde(default)]
     pub group: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalFsInfo {
+    pub home_dir: String,
+    pub roots: Vec<String>,
+    pub separator: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalFsEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: Option<u64>,
+    pub file_type: String,
+}
