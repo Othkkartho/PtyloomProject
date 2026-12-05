@@ -66,6 +66,14 @@ export const ConfirmDeleteModal: React.FC = () => {
               })}
             </p>
           )}
+          {pendingDelete.kind === 'local-fs' && (
+            <p style={{ margin: 0, lineHeight: 1.55 }}>
+              {t('confirmDeleteLocalMsg', {
+                kind: pendingDelete.isDir ? t('localFolder') : t('localFile'),
+                name: pendingDelete.name,
+              })}
+            </p>
+          )}
         </div>
 
         <div className="modal-footer">

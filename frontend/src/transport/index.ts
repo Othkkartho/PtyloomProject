@@ -8,6 +8,8 @@ import type {
   Folder,
   HostMenuEvent,
   ImportMode,
+  LocalFsEntry,
+  LocalFsInfo,
   LocalUploadFile,
   MasterPasswordStatus,
   SessionConfig,
@@ -98,6 +100,12 @@ export interface AppTransport {
   sftpUploadChunkWrite(transferId: string, chunkB64: string): Promise<void>;
   sftpUploadChunkFinish(transferId: string): Promise<void>;
   sftpUploadChunkAbort(transferId: string): Promise<void>;
+  createSftpSession(bookmarkId: string): Promise<SessionId>;
+  localFsInfo(): Promise<LocalFsInfo>;
+  localFsListDir(path: string): Promise<LocalFsEntry[]>;
+  localFsMkdir(path: string): Promise<void>;
+  localFsRename(fromPath: string, toPath: string): Promise<void>;
+  localFsRemove(path: string, isDir: boolean): Promise<void>;
 
   // Native File Dialogs & In-App Updater
   saveFileWithDialog(
