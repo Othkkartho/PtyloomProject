@@ -8,6 +8,11 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.8.1] - 2026-12-08
+
+### Fixed
+- **macOS Gatekeeper "Damaged App" Packaging & Updater Fix**: Added Ad-hoc code signing (`codesign --force --deep --sign - --identifier "dev.ptyloom.terminal"` + `codesign --verify --deep --strict`), `PkgInfo`, `LSMinimumSystemVersion`, extended-attribute cleanup (`xattr -cr`), and signature-safe archiving (`COPYFILE_DISABLE=1 tar` and `ditto -c -k --keepParent`) in `.github/workflows/release.yml`, and updated the macOS in-app updater to remove the existing `.app` bundle before copying the new release so stale code signature seals are never left behind.
+
 ## [0.8.0] - 2026-12-08
 
 ### Added

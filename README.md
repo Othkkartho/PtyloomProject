@@ -93,7 +93,7 @@ ptyloom/
 ### Option 1. Download Release Archive (Recommended)
 Download the archive for your OS from GitHub [Releases](../../releases), extract it, and run the binary directly:
 - **Windows (`x86_64`)**: Extract `.zip` and run `ptyloom.exe` (update via Settings -> Updates; uninstall: `uninstaller.exe`)
-- **macOS (`arm64`)**: Extract `.tar.gz` or `.zip` and open `Ptyloom Terminal.app` (run `xattr -cr "Ptyloom Terminal.app"` if blocked by Gatekeeper; update via Settings -> Updates; uninstall: `./uninstaller`)
+- **macOS (`arm64`)**: Extract `.tar.gz` or `.zip` and open `Ptyloom Terminal.app` (Ad-hoc signed; if Gatekeeper prompts on first launch, allow via **System Settings -> Privacy & Security -> Open Anyway**; update via Settings -> Updates; uninstall: `./uninstaller`)
 - **Linux (`x86_64`)**: Extract `.tar.gz` and run `./ptyloom` (requires `libwebkit2gtk-4.1`; update via Settings -> Updates; uninstall: `./uninstaller`)
 
 ### Option 2. Build & Run from Source

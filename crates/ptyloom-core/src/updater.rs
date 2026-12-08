@@ -499,6 +499,70 @@ pub fn download_and_stage_update(
     })
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn sh_quote(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\'', "'\"'\"'");
+    format!("'{s}'")
+}
+
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+pub(crate) fn build_unix_update_script(
+    package_root: &Path,
+    install_dir: &Path,
+    current_exe: &Path,
+    temp_root: &Path,
+    current_pid: u32,
+    is_macos: bool,
+) -> String {
+    let pkg_q = sh_quote(package_root);
+    let dst_q = sh_quote(install_dir);
+    let temp_q = sh_quote(temp_root);
+    let app_bundle = install_dir.join("Ptyloom Terminal.app");
+    let pkg_app_bundle = package_root.join("Ptyloom Terminal.app");
+    let flat_bin = install_dir.join("ptyloom");
+
+    let macos_cleanup = if is_macos {
+        let app_q = sh_quote(&app_bundle);
+        let pkg_app_q = sh_quote(&pkg_app_bundle);
+        format!("if [ -d {pkg_app_q} ]; then rm -rf {app_q}; fi\n")
+    } else {
+        String::new()
+    };
+
+    let relaunch_cmd = if is_macos {
+        let app_q = sh_quote(&app_bundle);
+        let cur_q = sh_quote(current_exe);
+        format!(
+            "if [ -d {app_q} ]; then open {app_q}; else nohup {cur_q} >/dev/null 2>&1 & fi"
+        )
+    } else {
+        let bin_q = sh_quote(&flat_bin);
+        let cur_q = sh_quote(current_exe);
+        format!(
+            "if [ -x {bin_q} ]; then nohup {bin_q} >/dev/null 2>&1 & else nohup {cur_q} >/dev/null 2>&1 & fi"
+        )
+    };
+
+    format!(
+        "#!/bin/sh\n\
+         PID={current_pid}\n\
+         COUNT=0\n\
+         while kill -0 \"$PID\" 2>/dev/null; do\n\
+           sleep 0.3\n\
+           COUNT=$((COUNT+1))\n\
+           if [ \"$COUNT\" -ge 40 ]; then\n\
+             kill -9 \"$PID\" 2>/dev/null || true\n\
+             break\n\
+           fi\n\
+         done\n\
+         sleep 0.3\n\
+         {macos_cleanup}cp -Rf {pkg_q}/. {dst_q}/\n\
+         rm -f {dst_q}/ptyloom-manager\n\
+         {relaunch_cmd}\n\
+         rm -rf {temp_q}\n"
+    )
+}
+
 pub fn spawn_detached_update_applier(
     staged: &StagedUpdate,
     install_dir: &Path,
@@ -578,48 +642,13 @@ pub fn spawn_detached_update_applier(
         use std::os::unix::fs::PermissionsExt;
 
         let script_path = staged.temp_root.join("apply_update.sh");
-        let sh_quote = |p: &Path| -> String {
-            let s = p.to_string_lossy().replace('\'', "'\"'\"'");
-            format!("'{s}'")
-        };
-
-        let pkg_q = sh_quote(&staged.package_root);
-        let dst_q = sh_quote(install_dir);
-        let temp_q = sh_quote(&staged.temp_root);
-        let app_bundle = install_dir.join("Ptyloom Terminal.app");
-        let flat_bin = install_dir.join("ptyloom");
-
-        let relaunch_cmd = if cfg!(target_os = "macos") {
-            let app_q = sh_quote(&app_bundle);
-            let cur_q = sh_quote(current_exe);
-            format!(
-                "if [ -d {app_q} ]; then open {app_q}; else nohup {cur_q} >/dev/null 2>&1 & fi"
-            )
-        } else {
-            let bin_q = sh_quote(&flat_bin);
-            let cur_q = sh_quote(current_exe);
-            format!(
-                "if [ -x {bin_q} ]; then nohup {bin_q} >/dev/null 2>&1 & else nohup {cur_q} >/dev/null 2>&1 & fi"
-            )
-        };
-
-        let script = format!(
-            "#!/bin/sh\n\
-             PID={current_pid}\n\
-             COUNT=0\n\
-             while kill -0 \"$PID\" 2>/dev/null; do\n\
-               sleep 0.3\n\
-               COUNT=$((COUNT+1))\n\
-               if [ \"$COUNT\" -ge 40 ]; then\n\
-                 kill -9 \"$PID\" 2>/dev/null || true\n\
-                 break\n\
-               fi\n\
-             done\n\
-             sleep 0.3\n\
-             cp -Rf {pkg_q}/. {dst_q}/\n\
-             rm -f {dst_q}/ptyloom-manager\n\
-             {relaunch_cmd}\n\
-             rm -rf {temp_q}\n"
+        let script = build_unix_update_script(
+            &staged.package_root,
+            install_dir,
+            current_exe,
+            &staged.temp_root,
+            current_pid,
+            cfg!(target_os = "macos"),
         );
 
         fs::write(&script_path, script)
@@ -732,5 +761,49 @@ mod tests {
             resolve_install_dir(&mac_bundle),
             Some(PathBuf::from("/Applications/Ptyloom"))
         );
+    }
+
+    #[test]
+    fn unix_update_script_replaces_macos_app_bundle_cleanly() {
+        let pkg_root = Path::new("/tmp/ptyloom_upd/extracted/ptyloom-v0.8.0-macos-arm64");
+        let install_dir = Path::new("/Applications/Ptyloom");
+        let current_exe = Path::new("/Applications/Ptyloom/Ptyloom Terminal.app/Contents/MacOS/ptyloom-desktop");
+        let temp_root = Path::new("/tmp/ptyloom_upd");
+
+        let expected_app = install_dir.join("Ptyloom Terminal.app");
+        let expected_pkg_app = pkg_root.join("Ptyloom Terminal.app");
+        let expected_app_q = sh_quote(&expected_app);
+        let expected_pkg_app_q = sh_quote(&expected_pkg_app);
+
+        let mac_script = build_unix_update_script(
+            pkg_root,
+            install_dir,
+            current_exe,
+            temp_root,
+            1234,
+            true,
+        );
+        let rm_pos = mac_script
+            .find(&format!("rm -rf {expected_app_q}"))
+            .unwrap();
+        let cp_pos = mac_script.find("cp -Rf ").unwrap();
+        assert!(rm_pos < cp_pos);
+        assert!(mac_script.contains(&format!(
+            "if [ -d {expected_pkg_app_q} ]; then rm -rf {expected_app_q}; fi"
+        )));
+        assert!(mac_script.contains(&format!("open {expected_app_q}")));
+
+        let linux_install = Path::new("/opt/ptyloom");
+        let linux_bin_q = sh_quote(&linux_install.join("ptyloom"));
+        let linux_script = build_unix_update_script(
+            Path::new("/tmp/ptyloom_upd/extracted/ptyloom-v0.8.0-linux"),
+            linux_install,
+            Path::new("/opt/ptyloom/ptyloom"),
+            temp_root,
+            5678,
+            false,
+        );
+        assert!(!linux_script.contains("Ptyloom Terminal.app"));
+        assert!(linux_script.contains(&format!("nohup {linux_bin_q}")));
     }
 }

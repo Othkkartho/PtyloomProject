@@ -134,13 +134,19 @@ jobs:
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>CFBundleExecutable</key><string>ptyloom-desktop</string>
             <key>CFBundlePackageType</key><string>APPL</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict>
           </plist>
           PLIST
+          printf 'APPL????' > "${APP}/Contents/PkgInfo"
           cp README.md LICENSE "${STAGE}/"
-          tar -czf "artifacts/${PKG}.tar.gz" -C staging "${PKG}"
-          (cd staging && zip -r -y "../artifacts/${PKG}.zip" "${PKG}")
+          xattr -cr "${STAGE}"
+          codesign --force --deep --sign - --identifier "dev.ptyloom.terminal" "${APP}"
+          codesign --force --sign - "${STAGE}/uninstaller"
+          codesign --verify --deep --strict --verbose=2 "${APP}"
+          COPYFILE_DISABLE=1 tar -czf "artifacts/${PKG}.tar.gz" -C staging "${PKG}"
+          ditto -c -k --keepParent "${STAGE}" "artifacts/${PKG}.zip"
 
       - name: Upload portable archives
         uses: actions/upload-artifact@v7
@@ -183,7 +189,7 @@ jobs:
               "",
               "## 실행 방법 (압축 해제 후 바로 실행)",
               "- **Windows (`x86_64`)**: `ptyloom-" + tag + "-windows-x86_64.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
-              "- **macOS (`arm64`)**: `ptyloom-" + tag + "-macos-arm64.tar.gz` 또는 `.zip` 압축 해제 후 `Ptyloom Terminal.app` 실행 (최초 실행 시 보안 경고가 뜨면 `xattr -cr \"Ptyloom Terminal.app\"`, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)"
+              "- **macOS (`arm64`)**: `ptyloom-" + tag + "-macos-arm64.tar.gz` 또는 `.zip` 압축 해제 후 `Ptyloom Terminal.app` 실행 (Ad-hoc 서명 적용 — 최초 실행 시 경고가 뜨면 **시스템 설정 → 개인정보 보호 및 보안 → \"확인 없이 열기\"**로 실행 허용, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)"
             ].join("\n");
             fs.writeFileSync("release-notes.md", section + "\n" + usage + "\n");
           '
