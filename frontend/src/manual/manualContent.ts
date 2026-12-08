@@ -56,7 +56,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
         heading: 'Supported Protocols',
         body: [
           'Local PTY: Windows (PowerShell/CMD), macOS (Zsh), Linux (Bash) or custom shell and working directory.',
-          'SSH: Password and Private Key (optional passphrase) authentication with keepalive.',
+          'SSH: Supports None (no authentication), Password (prompts on connect if left blank), and Private Key (optional passphrase) authentication with keepalive.',
           'Serial: Auto-enumerates COM / ttyUSB ports with configurable baud rate.',
           'Telnet: Supports RFC 854 IAC negotiation and NAWS window resizing.',
         ],
@@ -68,12 +68,12 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
     title: '3. Drag-to-Split, Mouse & Broadcast',
     badge: 'Workspace',
     summary:
-      'Arrange up to 2×2 split panes per tab, configure mouse copy/paste, and broadcast commands across sessions.',
+      'Arrange unlimited recursive split panes per tab, configure mouse copy/paste, and broadcast commands across sessions.',
     blocks: [
       {
-        heading: 'Drag-to-Split (Up to 2×2), Tab Reordering & Mouse Interaction',
+        heading: 'Unlimited Drag-to-Split, Tab Reordering & Mouse Interaction',
         body: [
-          'Drag tabs directly along the top tab bar to reorder them, or drag any tab, terminal header, or bookmark onto another pane edge (left/right/top/bottom) to split (or center to swap). Drop a pane header onto the top tab bar to detach into a new tab.',
+          'Drag tabs directly along the top tab bar to reorder them, or drag any tab, terminal header, or bookmark onto another pane edge (left/right/top/bottom) to split recursively without pane limits (or center to swap). Drop a pane header onto the top tab bar to detach into a new tab.',
           'Mouse Interaction (configurable in Terminal Settings -> General): Auto-copy selected text on drag release, and right-click to paste from the clipboard.',
         ],
       },
@@ -122,7 +122,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
         heading: 'Pop-Out Window, Last-Path Memory & Non-Blocking Transfers',
         body: [
           'Opens at your last visited directory for the active SSH session (remembers location across SFTP close/reopen until app exit), or starts at the terminal working directory / remote home directory (~).',
-          'Right-click any SSH session bookmark in Session Bookmarks and choose [Connect SFTP] to open a dedicated FileZilla-style dual-pane SFTP tab (Local site tree & files on the left, Remote site tree & files on the right, and Queued/Failed/Successful transfer tabs at the bottom).',
+          'Right-click any SSH session bookmark in Session Bookmarks and choose [Connect SFTP] to open a dedicated FileZilla-style dual-pane SFTP window (Local site tree & files on the left, Remote site tree & files on the right, sticky table headers, draggable column width dividers, and Queued/Failed/Successful transfer tabs at the bottom).',
           'Click [New Window] in the docked SFTP tab bar to pop the explorer out into a separate window with native OS drag-and-drop. Heavy file uploads stream in chunks over an isolated transfer channel so the terminal and file browser remain responsive.',
           'Click column headers to sort, right-click the Size header to switch units (B / KB / MB / GB), and right-click entries to Download, Rename, Change Permissions (chmod), or Delete.',
           'Use the History tab to inspect pending, failed, and succeeded transfers (resets on panel/app close, or right-click to Clear All).',
@@ -159,6 +159,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
         heading: 'Keyboard Shortcuts & Safe Exit',
         body: [
           'F1 : Open User Manual',
+          'Ctrl+W : Close Active Session (or SFTP Window)',
           'Ctrl+Tab / Ctrl+Shift+Tab : Next / Previous Tab',
           'Ctrl+B / Ctrl+J / Ctrl+Alt+B : Toggle Left / Bottom / Right Panel',
           'Ctrl+Shift+B / M / S : Toggle Bookmarks / Broadcast / SFTP',
@@ -169,6 +170,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
           'Ctrl+, : Open Terminal Settings',
         ],
         tips: [
+          'On macOS, primary shortcuts automatically map Ctrl to Command (Cmd), while Ctrl+Tab remains available for tab cycling.',
           'Closing the application while sessions are connected displays a confirmation popup to prevent accidental disconnection.',
         ],
       },
@@ -218,7 +220,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         heading: '지원 프로토콜',
         body: [
           'Local PTY: Windows(PowerShell/CMD), macOS(Zsh), Linux(Bash) 기본 쉘 또는 사용자 지정 쉘/작업 폴더.',
-          'SSH: 비밀번호 및 개인키(Passphrase 포함) 인증과 Keepalive 지원.',
+          'SSH: 인증 방식 없음, 비밀번호(미입력 시 연결 시점 입력창 표시), 개인키(Passphrase 포함) 인증과 Keepalive 지원.',
           'Serial: 연결된 COM / ttyUSB 포트를 자동 열거하고 Baud Rate를 지정해 접속.',
           'Telnet: RFC 854 IAC 협상 및 NAWS 창 크기 동기화 지원.',
         ],
@@ -229,12 +231,12 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
     id: 'tabs-splits-broadcast',
     title: '3. 화면 분할 · 마우스 인터랙션 · Broadcast',
     badge: '워크스페이스',
-    summary: '최대 2×2 화면 분할, 드래그 자동 복사/우클릭 붙여넣기, 하단 Broadcast를 지원합니다.',
+    summary: '제한 없는 다중 화면 분할, 드래그 자동 복사/우클릭 붙여넣기, 하단 Broadcast를 지원합니다.',
     blocks: [
       {
-        heading: '드래그 탭 순서 변경 · 자동 분할 · 마우스 인터랙션',
+        heading: '드래그 탭 순서 변경 · 자유 화면 분할 · 마우스 인터랙션',
         body: [
-          '상단 탭 바에서 탭을 드래그해 순서를 자유롭게 재배치할 수 있으며, 탭이나 터미널 헤더, 북마크를 다른 패인 가장자리에 놓으면 최대 2×2로 분할됩니다.',
+          '상단 탭 바에서 탭을 드래그해 순서를 자유롭게 재배치할 수 있으며, 탭이나 터미널 헤더, 북마크를 다른 패인 가장자리에 놓으면 개수 제한 없이 계속 화면을 분할할 수 있습니다.',
           '터미널 설정 → 일반 탭의 [마우스 인터랙션]에서 드래그 선택 시 자동 복사 및 우클릭 붙여넣기를 각각 ON/OFF 할 수 있습니다.',
         ],
       },
@@ -279,7 +281,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         heading: '새 창 분리 · 마지막 위치 기억 · 비동기 스트리밍 전송',
         body: [
           'SFTP 탐색기(Ctrl+Shift+S)는 같은 SSH 세션에서 창을 닫았다 다시 열어도 앱이 종료될 때까지 마지막 탐색 경로를 기억하며, 최초 연결 시에는 터미널 현재 위치 또는 홈 디렉토리(~)에서 시작합니다.',
-          '세션 북마크에서 SSH 항목을 우클릭하고 [SFTP 연결]을 누르면 새 탭에서 FileZilla 스타일의 2단 SFTP 화면(좌측 로컬 사이트 트리/파일, 우측 원격 사이트 트리/파일, 하단 대기/실패/완료 전송 큐 및 히스토리)이 열립니다.',
+          '세션 북마크에서 SSH 항목을 우클릭하고 [SFTP 연결]을 누르면 새 창에서 FileZilla 스타일의 2단 SFTP 화면(좌측 로컬 사이트 트리/파일, 우측 원격 사이트 트리/파일, 스크롤 시 상단 헤더 고정 및 컬럼 비율 드래그 조절, 하단 대기/실패/완료 전송 큐)이 열립니다.',
           '사이드/하단 SFTP 패널 상단의 [새 창] 버튼으로 별도 독립 창을 띄워 사용할 수 있으며, 파일 업로드는 별도 SFTP 전송 채널에서 청크 단위로 스트리밍되어 업로드 중에도 터미널과 파일 탐색기가 멈추지 않습니다.',
           '컬럼 헤더 클릭으로 정렬하고, 크기 헤더 우클릭으로 B/KB/MB/GB 단위를 변경할 수 있습니다. 항목 우클릭으로 다운로드, 이름 변경, 파일 권한 변경(chmod), 삭제(확인창)가 가능합니다.',
           '히스토리 탭에서 대기/성공/실패 내역을 확인할 수 있으며 창·앱 종료 시 초기화되고 우클릭 [모두 삭제]로 비울 수 있습니다.',
@@ -314,6 +316,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         heading: '기본 단축키 및 안전 종료',
         body: [
           'F1 : 사용자 매뉴얼 열기',
+          'Ctrl+W : 현재 세션(또는 SFTP 창) 종료',
           'Ctrl+Tab / Ctrl+Shift+Tab : 다음 / 이전 세션 탭 순환 이동',
           'Ctrl+B / Ctrl+J / Ctrl+Alt+B : 좌측 / 하단 / 우측 패널 토글',
           'Ctrl+Shift+B / M / S : 세션 북마크 / Broadcast / SFTP 탐색기 뷰 토글',
@@ -324,6 +327,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
           'Ctrl+, : 터미널 설정 열기',
         ],
         tips: [
+          'macOS에서는 기본 단축키의 Ctrl이 Command(Cmd) 키로 자동 매핑되며, 탭 순환(Ctrl+Tab)은 그대로 사용할 수 있습니다.',
           '세션이 연결된 상태에서 창 닫기(X)를 누르면 전체 세션을 닫고 종료할지 확인 팝업이 표시됩니다.',
         ],
       },
