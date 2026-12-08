@@ -44,6 +44,16 @@ pub struct SftpWindowMeta {
     pub initial_cwd: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct DualSftpWindowMeta {
+    pub window_id: String,
+    pub bookmark_id: String,
+    pub bookmark_name: String,
+    pub host_label: String,
+    pub session_id: Option<SessionId>,
+    pub needs_password_prompt: bool,
+}
+
 pub struct AppState {
     pub sessions: Arc<SessionManager>,
     pub storage: Arc<StorageRepository>,
@@ -52,6 +62,7 @@ pub struct AppState {
     pub frontend_ready: AtomicBool,
     pub cached_fonts: tokio::sync::OnceCell<Vec<String>>,
     pub sftp_windows: DashMap<SessionId, SftpWindowMeta>,
+    pub dual_sftp_windows: DashMap<String, DualSftpWindowMeta>,
 }
 
 fn ensure_unlocked(state: &AppState) -> Result<(), String> {
@@ -678,6 +689,94 @@ pub fn get_sftp_window_meta(
 }
 
 #[tauri::command]
+pub async fn open_dual_sftp_window(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    bookmark_id: String,
+    bookmark_name: String,
+    host_label: String,
+    session_id: Option<SessionId>,
+    needs_password_prompt: bool,
+) -> Result<(), String> {
+    ensure_unlocked(&state)?;
+    let safe_id: String = bookmark_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let label = format!("sftp-dual-{safe_id}");
+    let window_title = format!("SFTP — {bookmark_name}");
+
+    let meta = DualSftpWindowMeta {
+        window_id: label.clone(),
+        bookmark_id,
+        bookmark_name,
+        host_label,
+        session_id,
+        needs_password_prompt,
+    };
+
+    let prev_session_to_close = if let Some(prev) = state.dual_sftp_windows.get(&label) {
+        match (prev.session_id, session_id) {
+            (Some(old_sid), Some(new_sid)) if old_sid != new_sid => Some(old_sid),
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    state.dual_sftp_windows.insert(label.clone(), meta.clone());
+
+    if let Some(old_sid) = prev_session_to_close {
+        let _ = state.sessions.close(old_sid).await;
+    }
+
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.set_title(&window_title);
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = win.emit("dual-sftp-meta-updated", &meta);
+        return Ok(());
+    }
+
+    let url = PathBuf::from(format!("index.html?mode=sftp-dual&windowId={label}"));
+    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url))
+        .title(&window_title)
+        .inner_size(1160.0, 760.0)
+        .min_inner_size(760.0, 520.0)
+        .disable_drag_drop_handler()
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_dual_sftp_window_meta(
+    state: State<'_, AppState>,
+    window_id: String,
+) -> Option<DualSftpWindowMeta> {
+    state.dual_sftp_windows.get(&window_id).map(|m| m.clone())
+}
+
+#[tauri::command]
+pub fn set_dual_sftp_window_session(
+    state: State<'_, AppState>,
+    window_id: String,
+    session_id: Option<SessionId>,
+) -> Result<(), String> {
+    if let Some(mut entry) = state.dual_sftp_windows.get_mut(&window_id) {
+        entry.session_id = session_id;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn pick_upload_files() -> Result<Vec<LocalUploadFile>, String> {
     let Some(handles) = rfd::AsyncFileDialog::new().pick_files().await else {
         return Ok(Vec::new());
@@ -784,12 +883,23 @@ pub fn sftp_upload_chunk_abort(state: State<'_, AppState>, transfer_id: String) 
 pub async fn create_sftp_session(
     state: State<'_, AppState>,
     bookmark_id: String,
+    password_override: Option<String>,
 ) -> Result<SessionId, String> {
     ensure_unlocked(&state)?;
-    let cfg = state
+    let mut cfg = state
         .storage
         .build_session_config(&bookmark_id, TerminalSize { cols: 80, rows: 24 })
         .map_err(|e| e.to_string())?;
+    if let (
+        Some(pw),
+        SessionConfig::Ssh {
+            auth: SshAuth::Password { password },
+            ..
+        },
+    ) = (password_override, &mut cfg)
+    {
+        *password = pw;
+    }
     state
         .sessions
         .create_sftp_session(cfg)

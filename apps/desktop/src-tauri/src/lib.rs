@@ -6,6 +6,8 @@ use ptyloom_storage::StorageRepository;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
+use tauri::menu::PredefinedMenuItem;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager};
 
@@ -95,6 +97,16 @@ pub fn build_app_menu<R: tauri::Runtime>(
     )
     .accelerator("CmdOrCtrl+Shift+E")
     .build(app)?;
+    let close_session_item = MenuItemBuilder::with_id(
+        "close_session",
+        if is_ko {
+            "세션 닫기"
+        } else {
+            "Close Session"
+        },
+    )
+    .accelerator("CmdOrCtrl+W")
+    .build(app)?;
     let view_menu = SubmenuBuilder::new(app, if is_ko { "보기" } else { "View" })
         .item(&view_left)
         .item(&view_right)
@@ -106,6 +118,8 @@ pub fn build_app_menu<R: tauri::Runtime>(
         .separator()
         .item(&quick_ssh_item)
         .item(&save_bookmark_item)
+        .separator()
+        .item(&close_session_item)
         .build()?;
 
     let manual_item = MenuItemBuilder::with_id(
@@ -133,10 +147,30 @@ pub fn build_app_menu<R: tauri::Runtime>(
         .item(&settings_item)
         .build()?;
 
-    MenuBuilder::new(app)
-        .item(&view_menu)
-        .item(&help_menu)
-        .build()
+    let builder = MenuBuilder::new(app);
+    #[cfg(target_os = "macos")]
+    let builder = {
+        let app_menu = SubmenuBuilder::new(app, "Ptyloom Terminal")
+            .item(&PredefinedMenuItem::about(app, None, None)?)
+            .separator()
+            .item(&PredefinedMenuItem::hide(app, None)?)
+            .item(&PredefinedMenuItem::hide_others(app, None)?)
+            .item(&PredefinedMenuItem::show_all(app, None)?)
+            .separator()
+            .item(&PredefinedMenuItem::quit(app, None)?)
+            .build()?;
+        let edit_menu = SubmenuBuilder::new(app, if is_ko { "편집" } else { "Edit" })
+            .item(&PredefinedMenuItem::undo(app, None)?)
+            .item(&PredefinedMenuItem::redo(app, None)?)
+            .separator()
+            .item(&PredefinedMenuItem::cut(app, None)?)
+            .item(&PredefinedMenuItem::copy(app, None)?)
+            .item(&PredefinedMenuItem::paste(app, None)?)
+            .item(&PredefinedMenuItem::select_all(app, None)?)
+            .build()?;
+        builder.item(&app_menu).item(&edit_menu)
+    };
+    builder.item(&view_menu).item(&help_menu).build()
 }
 
 pub fn run() {
@@ -174,6 +208,7 @@ pub fn run() {
                 frontend_ready: AtomicBool::new(false),
                 cached_fonts: tokio::sync::OnceCell::new(),
                 sftp_windows: dashmap::DashMap::new(),
+                dual_sftp_windows: dashmap::DashMap::new(),
             });
 
             let menu = build_app_menu(app.handle(), &initial_lang)?;
@@ -182,16 +217,33 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
-                    let state = window.state::<AppState>();
-                    if state.frontend_ready.load(Ordering::Acquire)
-                        && !state.allow_close.load(Ordering::Acquire)
-                    {
-                        api.prevent_close();
-                        let _ = window.emit("app-close-requested", ());
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    if window.label() == "main" {
+                        let state = window.state::<AppState>();
+                        if state.frontend_ready.load(Ordering::Acquire)
+                            && !state.allow_close.load(Ordering::Acquire)
+                        {
+                            api.prevent_close();
+                            let _ = window.emit("app-close-requested", ());
+                        }
                     }
                 }
+                tauri::WindowEvent::Destroyed => {
+                    let label = window.label().to_string();
+                    if label.starts_with("sftp-dual-") {
+                        let state = window.state::<AppState>();
+                        if let Some((_, meta)) = state.dual_sftp_windows.remove(&label) {
+                            if let Some(sid) = meta.session_id {
+                                let sessions = Arc::clone(&state.sessions);
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = sessions.close(sid).await;
+                                });
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -224,6 +276,20 @@ pub fn run() {
             }
             "toggle_view_sftp" => {
                 let _ = app.emit("toggle-view-sftp", ());
+            }
+            "close_session" => {
+                let focused_sftp = app
+                    .webview_windows()
+                    .into_iter()
+                    .find(|(label, win)| {
+                        label.starts_with("sftp-") && win.is_focused().unwrap_or(false)
+                    })
+                    .map(|(_, win)| win);
+                if let Some(sftp_win) = focused_sftp {
+                    let _ = sftp_win.close();
+                } else if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.emit("close-active-session", ());
+                }
             }
             _ => {}
         })
@@ -269,6 +335,9 @@ pub fn run() {
             commands::sftp_download_to_path,
             commands::open_sftp_window,
             commands::get_sftp_window_meta,
+            commands::open_dual_sftp_window,
+            commands::get_dual_sftp_window_meta,
+            commands::set_dual_sftp_window_session,
             commands::pick_upload_files,
             commands::get_local_path_meta,
             commands::sftp_upload_from_path,
