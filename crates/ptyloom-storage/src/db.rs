@@ -358,7 +358,12 @@ impl StorageRepository {
             }
         }
 
-        if let Some(secret) = secret_plaintext {
+        if bookmark_to_save.auth_type.as_deref() == Some("none") {
+            if let Some(old_cred_id) = bookmark_to_save.credential_id.take() {
+                let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+                conn.execute("DELETE FROM secrets WHERE id = ?1", params![old_cred_id])?;
+            }
+        } else if let Some(secret) = secret_plaintext {
             if !secret.is_empty() {
                 let cred_id = bookmark_to_save
                     .credential_id
@@ -902,6 +907,7 @@ impl StorageRepository {
         match bm.protocol.as_str() {
             "ssh" => {
                 let auth = match bm.auth_type.as_deref() {
+                    Some("none") => SshAuth::None,
                     Some("private_key") => SshAuth::PrivateKey {
                         key_path: bm.key_path.unwrap_or_default(),
                         passphrase: secret,
@@ -1672,5 +1678,79 @@ mod tests {
             .unwrap();
         assert_eq!(cfg.startup_command(), Some("su - testuser"));
         assert_eq!(cfg.keepalive_interval_secs(), Some(30));
+    }
+
+    #[test]
+    fn ssh_auth_none_and_empty_password_bookmark_behavior() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        let none_bm = Bookmark {
+            id: "bm-none".into(),
+            folder_id: None,
+            name: "No Auth SSH".into(),
+            protocol: "ssh".into(),
+            host: Some("10.0.0.20".into()),
+            port: Some(22),
+            username: Some("guest".into()),
+            shell: None,
+            cwd: None,
+            serial_port: None,
+            baud_rate: None,
+            auth_type: Some("none".into()),
+            key_path: None,
+            credential_id: Some("old-cred".into()),
+            encoding: "utf-8".into(),
+            sort_order: 0,
+            port_forwards: vec![],
+            notes: String::new(),
+            startup_command: None,
+            keepalive_interval_secs: None,
+        };
+        repo.save_secret("old-cred", "stale-secret").unwrap();
+        repo.upsert_bookmark(&none_bm, Some("ignored")).unwrap();
+
+        let tree = repo.list_tree().unwrap();
+        let saved_none = tree.bookmarks.iter().find(|b| b.id == "bm-none").unwrap();
+        assert_eq!(saved_none.auth_type.as_deref(), Some("none"));
+        assert!(saved_none.credential_id.is_none());
+        assert!(repo.load_secret("old-cred").unwrap().is_none());
+
+        let cfg = repo
+            .build_session_config("bm-none", TerminalSize::default())
+            .unwrap();
+        match cfg {
+            SessionConfig::Ssh { auth, .. } => assert_eq!(auth, SshAuth::None),
+            other => panic!("Expected SSH config, got {other:?}"),
+        }
+
+        let pw_empty_bm = Bookmark {
+            id: "bm-pw-empty".into(),
+            folder_id: None,
+            name: "Prompt PW SSH".into(),
+            protocol: "ssh".into(),
+            host: Some("10.0.0.21".into()),
+            port: Some(22),
+            username: Some("admin".into()),
+            shell: None,
+            cwd: None,
+            serial_port: None,
+            baud_rate: None,
+            auth_type: Some("password".into()),
+            key_path: None,
+            credential_id: None,
+            encoding: "utf-8".into(),
+            sort_order: 1,
+            port_forwards: vec![],
+            notes: String::new(),
+            startup_command: None,
+            keepalive_interval_secs: None,
+        };
+        repo.upsert_bookmark(&pw_empty_bm, None).unwrap();
+        let tree = repo.list_tree().unwrap();
+        let saved_pw = tree
+            .bookmarks
+            .iter()
+            .find(|b| b.id == "bm-pw-empty")
+            .unwrap();
+        assert!(saved_pw.credential_id.is_none());
     }
 }

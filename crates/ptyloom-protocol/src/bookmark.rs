@@ -44,7 +44,7 @@ pub struct Bookmark {
     pub cwd: Option<String>,
     pub serial_port: Option<String>,
     pub baud_rate: Option<u32>,
-    pub auth_type: Option<String>, // "password" | "private_key"
+    pub auth_type: Option<String>, // "none" | "password" | "private_key"
     pub key_path: Option<String>,
     pub credential_id: Option<String>,
     #[serde(default = "default_encoding")]
@@ -205,6 +205,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         let mut shortcuts = HashMap::new();
         shortcuts.insert("manual".into(), "F1".into());
+        shortcuts.insert("close_session".into(), "Ctrl+W".into());
         shortcuts.insert("new_tab".into(), "Ctrl+Shift+T".into());
         shortcuts.insert("next_tab".into(), "Ctrl+Tab".into());
         shortcuts.insert("prev_tab".into(), "Ctrl+Shift+Tab".into());
@@ -360,6 +361,10 @@ mod tests {
         assert_eq!(
             settings.shortcuts.get("quick_connect").map(String::as_str),
             Some("Ctrl+Shift+E")
+        );
+        assert_eq!(
+            settings.shortcuts.get("close_session").map(String::as_str),
+            Some("Ctrl+W")
         );
     }
 }
