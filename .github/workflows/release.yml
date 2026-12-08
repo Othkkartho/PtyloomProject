@@ -65,8 +65,6 @@ jobs:
             target_name: windows-x86_64
           - os: macos-latest
             target_name: macos-arm64
-          - os: ubuntu-latest
-            target_name: linux-x86_64
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -75,12 +73,6 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-
-      - name: Install Linux Tauri dependencies
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libssl-dev libgtk-3-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libsecret-1-dev libudev-dev
 
       - name: Generate desktop icons
         run: node scripts/generate-icons.mjs
@@ -150,23 +142,6 @@ jobs:
           tar -czf "artifacts/${PKG}.tar.gz" -C staging "${PKG}"
           (cd staging && zip -r -y "../artifacts/${PKG}.zip" "${PKG}")
 
-      - name: Package Linux tar.gz archive
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          TARGET: ${{ matrix.target_name }}
-        run: |
-          PKG="ptyloom-v${VERSION}-${TARGET}"
-          STAGE="staging/${PKG}"
-          mkdir -p "${STAGE}" artifacts
-          cp target/release/ptyloom-desktop "${STAGE}/ptyloom"
-          chmod +x "${STAGE}/ptyloom"
-          cp target/release/uninstaller "${STAGE}/uninstaller"
-          chmod +x "${STAGE}/uninstaller"
-          cp README.md LICENSE "${STAGE}/"
-          tar -czf "artifacts/${PKG}.tar.gz" -C staging "${PKG}"
-
       - name: Upload portable archives
         uses: actions/upload-artifact@v7
         with:
@@ -208,8 +183,7 @@ jobs:
               "",
               "## 실행 방법 (압축 해제 후 바로 실행)",
               "- **Windows (`x86_64`)**: `ptyloom-" + tag + "-windows-x86_64.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
-              "- **macOS (`arm64`)**: `ptyloom-" + tag + "-macos-arm64.tar.gz` 또는 `.zip` 압축 해제 후 `Ptyloom Terminal.app` 실행 (최초 실행 시 보안 경고가 뜨면 `xattr -cr \"Ptyloom Terminal.app\"`, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)",
-              "- **Linux (`x86_64`)**: `ptyloom-" + tag + "-linux-x86_64.tar.gz` 압축 해제 후 `./ptyloom` 실행 (시스템에 `libwebkit2gtk-4.1` 필요, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)"
+              "- **macOS (`arm64`)**: `ptyloom-" + tag + "-macos-arm64.tar.gz` 또는 `.zip` 압축 해제 후 `Ptyloom Terminal.app` 실행 (최초 실행 시 보안 경고가 뜨면 `xattr -cr \"Ptyloom Terminal.app\"`, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)"
             ].join("\n");
             fs.writeFileSync("release-notes.md", section + "\n" + usage + "\n");
           '

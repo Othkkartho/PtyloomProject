@@ -26,6 +26,7 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: npm install
+      - run: npm test
       - run: npm run build
 
   rust:
@@ -35,7 +36,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -44,11 +45,6 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - name: Install Linux Tauri dependencies
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libssl-dev libgtk-3-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libsecret-1-dev libudev-dev
       - name: Generate desktop icons for Tauri context
         run: node scripts/generate-icons.mjs
       - name: Install frontend dependencies for Tauri context
