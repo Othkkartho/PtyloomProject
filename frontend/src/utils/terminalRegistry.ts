@@ -6,6 +6,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { getThemePreset } from '../themes/presets';
 import type { AppTransport } from '../transport';
 import type { AppSettings, SessionConfig, SessionId } from '../types';
+import { isAppShortcutEvent, isMacPlatform } from './platform';
 
 const LOW_WATERMARK_ACK = 64 * 1024;
 
@@ -168,8 +169,24 @@ export function ensureAndAttachTerminal(
   term.loadAddon(webLinksAddon);
   term.open(hostEl);
   term.attachCustomKeyEventHandler((e) => {
-    if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') {
+    if (isAppShortcutEvent(e)) {
       return false;
+    }
+    if (
+      isMacPlatform() &&
+      e.type === 'keydown' &&
+      e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey
+    ) {
+      const lower = e.key.toLowerCase();
+      if (lower === 'c' && term.hasSelection()) {
+        void copyTextToClipboard(term.getSelection());
+        return false;
+      }
+      if (lower === 'v') {
+        return false;
+      }
     }
     return true;
   });

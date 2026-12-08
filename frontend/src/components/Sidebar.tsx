@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ChevronDown,
@@ -12,6 +12,7 @@ import {
   Server,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getProtocolBadge, useAppStore } from '../store/useAppStore';
@@ -61,6 +62,29 @@ export const Sidebar: React.FC = () => {
     alignLeftward: boolean;
     placeAbove: boolean;
   } | null>(null);
+  const [folderModal, setFolderModal] = useState<{
+    parentId: string | null;
+    parentName: string | null;
+  } | null>(null);
+  const [folderNameInput, setFolderNameInput] = useState('');
+  const [folderModalError, setFolderModalError] = useState<string | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!folderModal) return;
+    const timer = window.setTimeout(() => folderInputRef.current?.focus(), 20);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setFolderModal(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [folderModal]);
 
   const showMaxDepthTooltip = (e: React.MouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -217,28 +241,43 @@ export const Sidebar: React.FC = () => {
     });
   };
 
-  const handleAddFolder = async (parentId: string | null) => {
+  const handleAddFolder = (parentId: string | null) => {
     if (parentId && getFolderDepth(parentId) >= 3) {
       return;
     }
-    const promptMsg = parentId
-      ? t('promptSubfolderName')
-      : t('promptFolderName');
-    const name = window.prompt(promptMsg);
-    if (!name || !name.trim()) return;
+    const parentName = parentId ? folderMap.get(parentId)?.name ?? null : null;
+    setFolderNameInput('');
+    setFolderModalError(null);
+    setFolderModal({ parentId, parentName });
+  };
+
+  const handleConfirmAddFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!folderModal) return;
+    const trimmed = folderNameInput.trim();
+    if (!trimmed) {
+      setFolderModalError(t('folderNameRequiredErr'));
+      return;
+    }
+    const { parentId } = folderModal;
     const siblingCount = (foldersByParent.get(parentId) ?? []).length;
-    await saveFolder({
-      id: `fld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      parent_id: parentId,
-      name: name.trim(),
-      sort_order: siblingCount,
-    });
-    if (parentId) {
-      setCollapsed((prev) => {
-        const next = new Set(prev);
-        next.delete(parentId);
-        return next;
+    try {
+      await saveFolder({
+        id: `fld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        parent_id: parentId,
+        name: trimmed,
+        sort_order: siblingCount,
       });
+      if (parentId) {
+        setCollapsed((prev) => {
+          const next = new Set(prev);
+          next.delete(parentId);
+          return next;
+        });
+      }
+      setFolderModal(null);
+    } catch (err: unknown) {
+      setFolderModalError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -699,7 +738,7 @@ export const Sidebar: React.FC = () => {
                   cursor: atMaxDepth ? 'not-allowed' : 'pointer',
                 }}
                 disabled={atMaxDepth}
-                onClick={() => void handleAddFolder(folder.id)}
+                onClick={() => handleAddFolder(folder.id)}
               >
                 <FolderPlus size={12} />
               </button>
@@ -760,7 +799,7 @@ export const Sidebar: React.FC = () => {
           <button
             className="icon-btn"
             style={{ padding: 4 }}
-            onClick={() => void handleAddFolder(null)}
+            onClick={() => handleAddFolder(null)}
             title={t('addRootFolderTooltip')}
           >
             <FolderPlus size={14} />
@@ -864,7 +903,7 @@ export const Sidebar: React.FC = () => {
                         const targetId = contextMenu.folder.id;
                         setContextMenu(null);
                         hideMaxDepthTooltip();
-                        void handleAddFolder(targetId);
+                        handleAddFolder(targetId);
                       }}
                     >
                       <FolderPlus size={13} />
@@ -944,7 +983,7 @@ export const Sidebar: React.FC = () => {
                 className="context-menu-item"
                 onClick={() => {
                   setContextMenu(null);
-                  void handleAddFolder(null);
+                  handleAddFolder(null);
                 }}
               >
                 <FolderPlus size={13} />
@@ -978,6 +1017,77 @@ export const Sidebar: React.FC = () => {
             }}
           >
             {floatingTooltip.text}
+          </div>,
+          document.body
+        )}
+
+      {folderModal &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            onClick={() => setFolderModal(null)}
+          >
+            <div
+              className="modal-card"
+              style={{ width: 360 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <span>
+                  {folderModal.parentId
+                    ? t('addSubfolderModalTitle')
+                    : t('addFolderModalTitle')}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setFolderModal(null)}
+                  title={t('closeEscTooltip')}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <form onSubmit={(e) => void handleConfirmAddFolder(e)}>
+                <div className="modal-body">
+                  {folderModal.parentName && (
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      {t('folderParentLabel')}: <strong>{folderModal.parentName}</strong>
+                    </div>
+                  )}
+                  <div className="form-field">
+                    <label>
+                      {folderModal.parentId
+                        ? t('promptSubfolderName')
+                        : t('promptFolderName')}
+                    </label>
+                    <input
+                      ref={folderInputRef}
+                      type="text"
+                      value={folderNameInput}
+                      onChange={(e) => {
+                        setFolderNameInput(e.target.value);
+                        if (folderModalError) setFolderModalError(null);
+                      }}
+                    />
+                  </div>
+                  {folderModalError && (
+                    <div className="error-text">{folderModalError}</div>
+                  )}
+                </div>
+                <div className="modal-footer">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setFolderModal(null)}
+                  >
+                    {t('cancel')}
+                  </button>
+                  <button type="submit" className="btn-primary">
+                    {t('confirm')}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>,
           document.body
         )}

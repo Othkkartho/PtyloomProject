@@ -22,7 +22,7 @@ export const EN_MESSAGES = {
 
   // TopBar
   newLocalTabTooltip: 'New Local Terminal Tab (Ctrl+Shift+T)',
-  tabDragTooltip: 'Drag tabs to reorder, or drag onto another pane to split (up to 2×2)',
+  tabDragTooltip: 'Drag tabs to reorder, or drag onto another pane to split',
   closeTabTooltip: 'Close Tab',
   quickSshBtn: 'New Connection',
   quickSshTooltip: 'Quick SSH Connect (Ctrl+Shift+E)',
@@ -49,12 +49,12 @@ export const EN_MESSAGES = {
 
   // Terminal Pane
   paneDragTooltip:
-    'Drag header onto another pane to split (up to 2×2), or drop on tab bar to detach',
+    'Drag header onto another pane to split, or drop on tab bar to detach',
   paneEncodingTooltip: 'Session character encoding',
   saveBookmarkTooltip: 'Save current session to bookmarks (Ctrl+Shift+D)',
   exportLogTooltip: 'Export terminal output log (.log)',
   searchTooltip: 'Search (Ctrl+Shift+F)',
-  closePaneTooltip: 'Close Pane',
+  closePaneTooltip: 'Close Session (Ctrl+W)',
   searchPlaceholder: 'Search terminal output...',
   searchPrev: 'Prev',
   searchNext: 'Next',
@@ -79,6 +79,10 @@ export const EN_MESSAGES = {
     'No saved bookmarks yet. Use the toolbar buttons or right-click empty space to add folders or sessions.',
   promptSubfolderName: 'Enter subfolder name:',
   promptFolderName: 'Enter folder name:',
+  addFolderModalTitle: 'New Folder',
+  addSubfolderModalTitle: 'New Subfolder',
+  folderParentLabel: 'Parent Folder',
+  folderNameRequiredErr: 'Please enter a folder name.',
   addSubfolderTooltip: 'Add subfolder here',
   folderMaxDepthError: 'Cannot create any more subfolders.',
   addSessionInFolderTooltip: 'Add session to this folder',
@@ -180,6 +184,7 @@ export const EN_MESSAGES = {
   sftpConnectingStatus: 'Connecting SFTP session...',
   sftpConnectedStatus: 'Connected',
   sftpClosedStatus: 'Disconnected',
+  sftpColResizeTooltip: 'Drag to resize column (double-click to reset)',
 
   // Quick Connect / Bookmark Modal
   modalEditBookmark: 'Edit Bookmark',
@@ -201,6 +206,7 @@ export const EN_MESSAGES = {
   fieldPort: 'Port',
   fieldUsername: 'Username',
   fieldAuthMethod: 'Authentication',
+  authNone: 'None',
   authPassword: 'Password',
   authPrivateKey: 'SSH Private Key',
   fieldPrivateKeyPath: 'Private Key Path',
@@ -249,7 +255,7 @@ export const EN_MESSAGES = {
   sessionHostDesc: 'IP address or domain name of the remote host.',
   sessionPortDesc: 'TCP port number used by the remote service.',
   sessionUsernameDesc: 'Login username for SSH authentication.',
-  sessionAuthMethodDesc: 'Authenticate using a password or SSH private key.',
+  sessionAuthMethodDesc: 'Choose no authentication, password, or SSH private key.',
   sessionPrivateKeyPathDesc: 'Path to your local SSH private key file.',
   sessionPasswordDesc:
     'Stored encrypted with AES-256-GCM when saved to bookmarks.',
@@ -267,6 +273,7 @@ export const EN_MESSAGES = {
   quickSshInvalidTarget:
     'Enter target in format: user@192.168.0.1 or user@192.168.0.1:2222',
   quickSshNoBookmarkHint: 'Connect immediately without saving a bookmark',
+  bookmarkPasswordTitle: 'Enter Password — {name}',
   passwordPromptPlaceholder: 'Password for {target}',
   quickSshStartupCmdPlaceholder: 'Startup command (optional, e.g. su - testuser)',
 
@@ -507,7 +514,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
 
   // TopBar
   newLocalTabTooltip: '새 로컬 터미널 탭 (Ctrl+Shift+T)',
-  tabDragTooltip: '드래그하여 탭 순서를 변경하거나 다른 창에 놓아 2×2 분할할 수 있습니다',
+  tabDragTooltip: '드래그하여 탭 순서를 변경하거나 다른 창에 놓아 화면 분할할 수 있습니다',
   closeTabTooltip: '탭 닫기',
   quickSshBtn: '새 연결',
   quickSshTooltip: '간편 SSH 연결 (Ctrl+Shift+E)',
@@ -534,12 +541,12 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
 
   // Terminal Pane
   paneDragTooltip:
-    '헤더를 드래그해 다른 쉘에 놓으면 자동 분할(최대 2×2), 탭 바에 놓으면 새 탭 분리',
+    '헤더를 드래그해 다른 쉘에 놓으면 화면 분할, 탭 바에 놓으면 새 탭 분리',
   paneEncodingTooltip: '세션 문자 인코딩 (변경 시 북마크에도 자동 고정)',
   saveBookmarkTooltip: '현재 세션을 북마크에 저장 (Ctrl+Shift+D)',
   exportLogTooltip: '터미널 출력 로그 내보내기 (.log)',
   searchTooltip: '검색 (Ctrl+Shift+F)',
-  closePaneTooltip: '패인 닫기',
+  closePaneTooltip: '세션 종료 (Ctrl+W)',
   searchPlaceholder: '터미널 출력 검색...',
   searchPrev: '이전',
   searchNext: '다음',
@@ -564,6 +571,10 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
     '저장된 북마크가 없습니다. 상단 버튼이나 빈 공간 우클릭으로 폴더·세션을 추가하세요.',
   promptSubfolderName: '하위 폴더 이름을 입력하세요:',
   promptFolderName: '새 폴더 이름을 입력하세요:',
+  addFolderModalTitle: '새 폴더 만들기',
+  addSubfolderModalTitle: '하위 폴더 만들기',
+  folderParentLabel: '상위 폴더',
+  folderNameRequiredErr: '폴더 이름을 입력해 주세요.',
   addSubfolderTooltip: '이 폴더에 하위 폴더 추가',
   folderMaxDepthError: '더 이상 하위 폴더를 만들 수 없습니다.',
   addSessionInFolderTooltip: '이 폴더에 세션 추가',
@@ -665,6 +676,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   sftpConnectingStatus: 'SFTP 세션 연결 중...',
   sftpConnectedStatus: '연결됨',
   sftpClosedStatus: '연결 종료됨',
+  sftpColResizeTooltip: '드래그하여 컬럼 비율 조절 (더블클릭 시 초기화)',
 
   // Quick Connect / Bookmark Modal
   modalEditBookmark: '북마크 편집',
@@ -686,6 +698,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   fieldPort: '포트',
   fieldUsername: '사용자명',
   fieldAuthMethod: '인증 방식',
+  authNone: '인증 방식 없음',
   authPassword: '비밀번호',
   authPrivateKey: 'SSH 개인키',
   fieldPrivateKeyPath: '개인키 경로',
@@ -735,7 +748,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   sessionHostDesc: '원격 호스트의 IP 주소 또는 도메인 이름입니다.',
   sessionPortDesc: '원격 서비스가 사용하는 TCP 포트 번호입니다.',
   sessionUsernameDesc: 'SSH 인증에 사용할 사용자 계정명입니다.',
-  sessionAuthMethodDesc: '비밀번호 또는 SSH 개인키 인증 방식을 선택합니다.',
+  sessionAuthMethodDesc: '인증 없음, 비밀번호 또는 SSH 개인키 방식을 선택합니다.',
   sessionPrivateKeyPathDesc: '로컬 SSH 개인키 파일 경로를 입력합니다.',
   sessionPasswordDesc:
     '북마크 저장 시 AES-256-GCM으로 안전하게 암호화되어 보관됩니다.',
@@ -752,6 +765,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   quickSshInvalidTarget:
     '예: test@192.168.0.1 또는 test@192.168.0.1:2222 형식으로 입력하세요.',
   quickSshNoBookmarkHint: '북마크 저장 없이 즉시 연결',
+  bookmarkPasswordTitle: '비밀번호 입력 — {name}',
   passwordPromptPlaceholder: 'Password for {target}',
   quickSshStartupCmdPlaceholder: '연결 직후 실행 명령어 (선택, 예: su - testuser)',
 

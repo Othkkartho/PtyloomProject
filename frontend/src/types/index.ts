@@ -6,7 +6,10 @@ export interface TerminalSize {
   rows: number;
 }
 
+export type SshAuthType = 'none' | 'password' | 'private_key';
+
 export type SshAuth =
+  | { auth_type: 'none' }
   | { auth_type: 'password'; password: string }
   | { auth_type: 'private_key'; key_path: string; passphrase?: string };
 
@@ -80,7 +83,7 @@ export interface Bookmark {
   cwd?: string | null;
   serial_port?: string | null;
   baud_rate?: number | null;
-  auth_type?: 'password' | 'private_key' | null;
+  auth_type?: SshAuthType | null;
   key_path?: string | null;
   credential_id?: string | null;
   encoding?: string;
@@ -196,7 +199,7 @@ export interface SavedPaneNode {
   host?: string | null;
   port?: number | null;
   username?: string | null;
-  auth_type?: 'password' | 'private_key' | null;
+  auth_type?: SshAuthType | null;
   key_path?: string | null;
   shell?: string | null;
   cwd?: string | null;
@@ -273,6 +276,15 @@ export interface SftpWindowMeta {
   initial_cwd?: string | null;
 }
 
+export interface DualSftpWindowMeta {
+  window_id: string;
+  bookmark_id: string;
+  bookmark_name: string;
+  host_label: string;
+  session_id: SessionId | null;
+  needs_password_prompt: boolean;
+}
+
 export interface SftpEntry {
   name: string;
   path: string;
@@ -331,6 +343,13 @@ export interface QuickSshPromptState {
   port: number;
   username: string;
   reconnectPaneId?: string;
+  bookmark?: Bookmark;
+  connectMode?: 'terminal' | 'sftp' | 'drop-split';
+  dropTarget?: {
+    targetTabId: string;
+    targetPaneId: string;
+    zone: DropZone;
+  };
 }
 
 export type QuickSshModalState =
@@ -388,6 +407,7 @@ export type HostMenuEvent =
   | 'toggle-view-bookmarks'
   | 'toggle-view-broadcast'
   | 'toggle-view-sftp'
+  | 'close-active-session'
   | 'app-close-requested';
 
 export interface PaneNode {
@@ -405,16 +425,11 @@ export interface PaneNode {
   detectedCwd?: string;
 }
 
-export interface SplitContainerNode {
-  type: 'split';
-  id: string;
-  direction: SplitDirection;
-  ratio: number;
-  first: SplitNode;
-  second: SplitNode;
-}
+import type { SplitTreeContainer, SplitTreeNode } from '../utils/splitTree';
 
-export type SplitNode = PaneNode | SplitContainerNode;
+export type SplitContainerNode = SplitTreeContainer<PaneNode>;
+
+export type SplitNode = SplitTreeNode<PaneNode>;
 
 export interface TerminalTabItem {
   kind?: 'terminal';

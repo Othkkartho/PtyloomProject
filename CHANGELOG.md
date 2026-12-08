@@ -8,6 +8,23 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.8.0] - 2026-12-08
+
+### Added
+- **Standalone Dual-Pane SFTP Window (`DualSftpWindowApp`)**: Right-clicking an SSH bookmark and selecting **Connect SFTP** (`SFTP 연결`) now opens the FileZilla-style dual-pane SFTP manager in a dedicated standalone window (`sftp-dual-<id>`) with `dragDropEnabled: false` and automatic session cleanup when the window closes.
+- **Resizable & Sticky SFTP Table Headers**: Added sticky `<thead>` column headers (staying pinned on scroll) and draggable column width dividers across SFTP tables (`SftpTabView` Local/Remote/Queue tables and `SftpDrawer` file table, with double-click to reset default ratios).
+- **Close Active Session Shortcut (`Ctrl+W` / `Cmd+W`)**: Added `Ctrl+W` (Windows) / `Cmd+W` (macOS) shortcut and native menu accelerator (`CmdOrCtrl+W`) to close the focused terminal pane/tab or standalone SFTP window.
+- **SSH Authentication `None` & Deferred Password Prompt**: Added `None` (`인증 방식 없음`, `SshAuth::None`) to SSH Session Settings. Bookmarks configured with `Password` authentication and no saved password now prompt cleanly via `SshPasswordModal` upon connecting (Terminal, Split-Drop, or SFTP).
+- **Unlimited Recursive Split Panes**: Removed the 2×2 split limit in `splitTree` / `canDropOnPane` so panes can be split recursively without pane-count caps, with `flex` overflow containment.
+
+### Changed
+- **macOS `Command` Key Shortcut Mapping & Native Edit Menu**: Mapped primary `Ctrl` shortcuts to `Command` (`Cmd`) on macOS (while keeping `Ctrl+Tab` / `Ctrl+Shift+Tab` for tab cycling), updated UI tooltips/manual labels dynamically per OS, and added standard macOS App/Edit menus (`Cmd+C/V/X/A/Z`).
+- **CI & Release Targets**: Removed `ubuntu-latest` / `linux-x86_64` from `.github/workflows/ci.yml` and `.github/workflows/release.yml` (targeting Windows and macOS; Linux support deferred), and added `npm test` to CI.
+
+### Fixed
+- **macOS New Folder Modal (`Sidebar`)**: Replaced the blocking `window.prompt()` call (which failed on macOS WKWebView) with an in-app React folder creation modal.
+- **Split-Pane Detach / Close Tab Title Synchronization**: Fixed `resolveTabTitle` across `detachPaneToNewTab`, `closePane`, and `dropOnPane` so detaching or closing the original pane (e.g., `test1` after merging `test2`) updates the remaining tab title to `test2` instead of keeping `test1` on both tabs.
+
 ## [0.7.1] - 2026-12-05
 
 ### Added

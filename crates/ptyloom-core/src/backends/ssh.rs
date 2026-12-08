@@ -82,6 +82,20 @@ impl SshBackend {
             .map_err(|e| SessionError::Ssh(e.to_string()))?;
 
         let authenticated = match auth {
+            SshAuth::None => {
+                let none_ok = handle
+                    .authenticate_none(username.clone())
+                    .await
+                    .map_err(|e| SessionError::Ssh(e.to_string()))?;
+                if none_ok {
+                    true
+                } else {
+                    handle
+                        .authenticate_password(username, "")
+                        .await
+                        .unwrap_or(false)
+                }
+            }
             SshAuth::Password { password } => handle
                 .authenticate_password(username, password)
                 .await
@@ -235,6 +249,20 @@ impl SshBackend {
             .map_err(|e| SessionError::Ssh(e.to_string()))?;
 
         let authenticated = match auth {
+            SshAuth::None => {
+                let none_ok = handle
+                    .authenticate_none(username.clone())
+                    .await
+                    .map_err(|e| SessionError::Ssh(e.to_string()))?;
+                if none_ok {
+                    true
+                } else {
+                    handle
+                        .authenticate_password(username, "")
+                        .await
+                        .unwrap_or(false)
+                }
+            }
             SshAuth::Password { password } => handle
                 .authenticate_password(username, password)
                 .await

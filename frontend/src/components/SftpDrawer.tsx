@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
+import { resizeAdjacentColumns } from '../utils/columnResize';
 import type {
   LocalUploadFile,
   RemoteOsKind,
@@ -113,6 +114,9 @@ function expandInitialCwd(
   return raw;
 }
 
+const DEFAULT_DRAWER_UNIX_COLS = [32, 13, 21, 18, 16];
+const DEFAULT_DRAWER_WIN_COLS = [52, 20, 28];
+
 export interface SftpDrawerProps {
   mode?: 'dock' | 'tab' | 'window';
   standaloneSessionId?: SessionId;
@@ -155,6 +159,10 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDir | null>(null);
   const [sizeUnit, setSizeUnit] = useState<SftpSizeUnit>('B');
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const lastResizeEndRef = useRef(0);
+  const [unixCols, setUnixCols] = useState<number[]>(DEFAULT_DRAWER_UNIX_COLS);
+  const [winCols, setWinCols] = useState<number[]>(DEFAULT_DRAWER_WIN_COLS);
 
   const [transfers, setTransfers] = useState<SftpTransferItem[]>([]);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
@@ -556,6 +564,7 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
   };
 
   const toggleSort = (key: SortKey) => {
+    if (Date.now() - lastResizeEndRef.current < 180) return;
     if (sortKey !== key) {
       setSortKey(key);
       setSortDir('asc');
@@ -565,6 +574,37 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
       setSortKey(null);
       setSortDir(null);
     }
+  };
+
+  const startColumnResize = (
+    e: React.MouseEvent,
+    colIndex: number,
+    startRatios: number[],
+    setter: React.Dispatch<React.SetStateAction<number[]>>
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const tableWidth =
+      tableRef.current?.getBoundingClientRect().width ?? 600;
+    const snapshot = [...startRatios];
+
+    const onMove = (ev: MouseEvent) => {
+      const next = resizeAdjacentColumns(
+        snapshot,
+        colIndex,
+        ev.clientX - startX,
+        tableWidth
+      );
+      setter(next);
+    };
+    const onUp = () => {
+      lastResizeEndRef.current = Date.now();
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
   };
 
   const sortedEntries = useMemo(() => {
@@ -774,7 +814,15 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
 
           {sshSessionId !== null && (
             <div className="sftp-table-wrap">
-              <table className="sftp-table">
+              <table
+                ref={tableRef}
+                className="sftp-table sftp-table-resizable"
+              >
+                <colgroup>
+                  {(showUnixCols ? unixCols : winCols).map((w, idx) => (
+                    <col key={idx} style={{ width: `${w.toFixed(2)}%` }} />
+                  ))}
+                </colgroup>
                 <thead>
                   <tr>
                     <th
@@ -785,6 +833,27 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
                         <span>{t('sftpColName')}</span>
                         {renderSortIcon('name')}
                       </span>
+                      <span
+                        className="sftp-col-resizer"
+                        title={t('sftpColResizeTooltip')}
+                        onMouseDown={(e) =>
+                          startColumnResize(
+                            e,
+                            0,
+                            showUnixCols ? unixCols : winCols,
+                            showUnixCols ? setUnixCols : setWinCols
+                          )
+                        }
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          if (showUnixCols) {
+                            setUnixCols(DEFAULT_DRAWER_UNIX_COLS);
+                          } else {
+                            setWinCols(DEFAULT_DRAWER_WIN_COLS);
+                          }
+                        }}
+                      />
                     </th>
                     <th
                       className="sftp-th-sortable"
@@ -806,6 +875,27 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
                         </span>
                         {renderSortIcon('size')}
                       </span>
+                      <span
+                        className="sftp-col-resizer"
+                        title={t('sftpColResizeTooltip')}
+                        onMouseDown={(e) =>
+                          startColumnResize(
+                            e,
+                            1,
+                            showUnixCols ? unixCols : winCols,
+                            showUnixCols ? setUnixCols : setWinCols
+                          )
+                        }
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          if (showUnixCols) {
+                            setUnixCols(DEFAULT_DRAWER_UNIX_COLS);
+                          } else {
+                            setWinCols(DEFAULT_DRAWER_WIN_COLS);
+                          }
+                        }}
+                      />
                     </th>
                     <th
                       className="sftp-th-sortable"
@@ -815,6 +905,20 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
                         <span>{t('sftpColModified')}</span>
                         {renderSortIcon('modified')}
                       </span>
+                      {showUnixCols && (
+                        <span
+                          className="sftp-col-resizer"
+                          title={t('sftpColResizeTooltip')}
+                          onMouseDown={(e) =>
+                            startColumnResize(e, 2, unixCols, setUnixCols)
+                          }
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            setUnixCols(DEFAULT_DRAWER_UNIX_COLS);
+                          }}
+                        />
+                      )}
                     </th>
                     {showUnixCols && (
                       <>
@@ -826,6 +930,18 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
                             <span>{t('sftpColPermissions')}</span>
                             {renderSortIcon('permissions')}
                           </span>
+                          <span
+                            className="sftp-col-resizer"
+                            title={t('sftpColResizeTooltip')}
+                            onMouseDown={(e) =>
+                              startColumnResize(e, 3, unixCols, setUnixCols)
+                            }
+                            onClick={(e) => e.stopPropagation()}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              setUnixCols(DEFAULT_DRAWER_UNIX_COLS);
+                            }}
+                          />
                         </th>
                         <th
                           className="sftp-th-sortable"

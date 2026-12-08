@@ -7,7 +7,7 @@ import {
 } from '../constants/encodings';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
-import type { Bookmark, ProtocolType, SessionConfig } from '../types';
+import type { Bookmark, ProtocolType, SessionConfig, SshAuthType } from '../types';
 import { FolderPicker } from './FolderPicker';
 
 type SessionSettingsTab = 'connection' | 'auth' | 'terminal';
@@ -38,9 +38,7 @@ export const QuickConnectModal: React.FC = () => {
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState(22);
   const [username, setUsername] = useState('root');
-  const [authType, setAuthType] = useState<'password' | 'private_key'>(
-    'password'
-  );
+  const [authType, setAuthType] = useState<SshAuthType>('password');
   const [password, setPassword] = useState('');
   const [keyPath, setKeyPath] = useState('~/.ssh/id_ed25519');
   const [shell, setShell] = useState('');
@@ -206,13 +204,15 @@ export const QuickConnectModal: React.FC = () => {
         port: Number(port) || 22,
         username: username.trim() || 'root',
         auth:
-          authType === 'password'
-            ? { auth_type: 'password', password }
-            : {
-                auth_type: 'private_key',
-                key_path: keyPath.trim(),
-                passphrase: password || undefined,
-              },
+          authType === 'none'
+            ? { auth_type: 'none' }
+            : authType === 'password'
+              ? { auth_type: 'password', password }
+              : {
+                  auth_type: 'private_key',
+                  key_path: keyPath.trim(),
+                  passphrase: password || undefined,
+                },
         size,
         encoding,
         startup_command: parsedStartupCmd,
@@ -267,7 +267,14 @@ export const QuickConnectModal: React.FC = () => {
             : `${cfg.host}:${cfg.port}`)
     ).trim();
 
+    const needsDeferredPassword =
+      protocol === 'ssh' &&
+      authType === 'password' &&
+      !password &&
+      !editingBookmark?.credential_id;
+
     let savedBookmarkId: string | null = editingBookmark?.id ?? null;
+    let savedBookmarkObj: Bookmark | null = null;
 
     if (saveToBookmarks) {
       const isDuplicateName = bookmarkTree.bookmarks.some(
@@ -305,7 +312,10 @@ export const QuickConnectModal: React.FC = () => {
           protocol === 'ssh' && authType === 'private_key'
             ? keyPath.trim()
             : null,
-        credential_id: editingBookmark?.credential_id ?? null,
+        credential_id:
+          protocol === 'ssh' && authType === 'none'
+            ? null
+            : editingBookmark?.credential_id ?? null,
         encoding,
         sort_order: defaultOrder,
         port_forwards: editingBookmark?.port_forwards ?? [],
@@ -314,27 +324,33 @@ export const QuickConnectModal: React.FC = () => {
         keepalive_interval_secs: parsedKeepalive,
       };
 
-      setTesting(true);
-      try {
-        await transport.testSessionConnection(cfg, editingBookmark?.id ?? null);
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setTesting(false);
-        if (!connectNow) {
-          setPendingForceSave({
-            bm,
-            password: password || undefined,
-            reason: msg,
-          });
+      if (!needsDeferredPassword) {
+        setTesting(true);
+        try {
+          await transport.testSessionConnection(cfg, editingBookmark?.id ?? null);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setTesting(false);
+          if (!connectNow) {
+            setPendingForceSave({
+              bm,
+              password: password || undefined,
+              reason: msg,
+            });
+            return;
+          }
+          setErrorMessage(t('errConnectionFailed', { msg }));
           return;
         }
-        setErrorMessage(t('errConnectionFailed', { msg }));
-        return;
       }
 
       try {
-        await saveBookmark(bm, password || undefined);
+        await saveBookmark(
+          bm,
+          authType === 'none' ? undefined : password || undefined
+        );
         savedBookmarkId = bm.id;
+        savedBookmarkObj = bm;
         if (saveFromPaneDraft?.sourcePaneId) {
           linkPaneToBookmark(saveFromPaneDraft.sourcePaneId, bm.id);
         }
@@ -348,6 +364,30 @@ export const QuickConnectModal: React.FC = () => {
     }
 
     if (connectNow) {
+      if (needsDeferredPassword && cfg.protocol === 'ssh') {
+        closeQuickConnect();
+        if (savedBookmarkObj) {
+          useAppStore.setState({
+            quickSshModal: {
+              step: 'password',
+              target: {
+                host: cfg.host,
+                port: cfg.port,
+                username: cfg.username,
+                bookmark: savedBookmarkObj,
+                connectMode: 'terminal',
+              },
+            },
+          });
+        } else {
+          useAppStore.getState().proceedQuickSshToPassword({
+            host: cfg.host,
+            port: cfg.port,
+            username: cfg.username,
+          });
+        }
+        return;
+      }
       openSessionTab(displayName, cfg, savedBookmarkId);
     }
     closeQuickConnect();
@@ -692,11 +732,10 @@ export const QuickConnectModal: React.FC = () => {
                     <select
                       value={authType}
                       onChange={(e) =>
-                        setAuthType(
-                          e.target.value as 'password' | 'private_key'
-                        )
+                        setAuthType(e.target.value as SshAuthType)
                       }
                     >
+                      <option value="none">{t('authNone')}</option>
                       <option value="password">{t('authPassword')}</option>
                       <option value="private_key">
                         {t('authPrivateKey')}
@@ -725,41 +764,43 @@ export const QuickConnectModal: React.FC = () => {
                   </div>
                 )}
 
-                <div className="obsidian-setting-row">
-                  <div className="obsidian-setting-info">
-                    <div className="obsidian-setting-name">
-                      {authType === 'password'
-                        ? saveFromPaneDraft
-                          ? t('passwordLabelSaveFromPane')
-                          : t('passwordLabelEncrypted')
-                        : t('passwordLabelPassphrase')}
+                {authType !== 'none' && (
+                  <div className="obsidian-setting-row">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">
+                        {authType === 'password'
+                          ? saveFromPaneDraft
+                            ? t('passwordLabelSaveFromPane')
+                            : t('passwordLabelEncrypted')
+                          : t('passwordLabelPassphrase')}
+                      </div>
+                      <div className="obsidian-setting-desc">
+                        {t('sessionPasswordDesc')}
+                      </div>
                     </div>
-                    <div className="obsidian-setting-desc">
-                      {t('sessionPasswordDesc')}
-                    </div>
-                  </div>
-                  <div className="obsidian-setting-control">
-                    <input
-                      ref={passwordInputRef}
-                      type="password"
-                      placeholder={
-                        editingBookmark?.credential_id
-                          ? t('passwordPlaceholderKeep')
-                          : saveFromPaneDraft
-                            ? t('passwordPlaceholderReenter')
-                            : ''
-                      }
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void handleSubmit(!saveFromPaneDraft);
+                    <div className="obsidian-setting-control">
+                      <input
+                        ref={passwordInputRef}
+                        type="password"
+                        placeholder={
+                          editingBookmark?.credential_id
+                            ? t('passwordPlaceholderKeep')
+                            : saveFromPaneDraft
+                              ? t('passwordPlaceholderReenter')
+                              : ''
                         }
-                      }}
-                    />
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleSubmit(!saveFromPaneDraft);
+                          }
+                        }}
+                      />
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
 

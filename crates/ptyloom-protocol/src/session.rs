@@ -14,9 +14,10 @@ impl Default for TerminalSize {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "auth_type", rename_all = "snake_case")]
 pub enum SshAuth {
+    None,
     Password {
         password: String,
     },
@@ -158,4 +159,18 @@ pub struct SessionInfo {
     pub id: SessionId,
     pub protocol: String,
     pub label: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssh_auth_none_roundtrip() {
+        let auth = SshAuth::None;
+        let json = serde_json::to_string(&auth).unwrap();
+        assert_eq!(json, r#"{"auth_type":"none"}"#);
+        let decoded: SshAuth = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, SshAuth::None);
+    }
 }

@@ -4,6 +4,7 @@ import type {
   BookmarkExportBundle,
   BookmarkImportResult,
   BookmarkTree,
+  DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
   HostMenuEvent,
@@ -89,6 +90,18 @@ export interface AppTransport {
     initialCwd?: string | null
   ): Promise<void>;
   getSftpWindowMeta(sessionId: SessionId): Promise<SftpWindowMeta | null>;
+  openDualSftpWindow(params: {
+    bookmarkId: string;
+    bookmarkName: string;
+    hostLabel: string;
+    sessionId?: SessionId | null;
+    needsPasswordPrompt: boolean;
+  }): Promise<void>;
+  getDualSftpWindowMeta(windowId: string): Promise<DualSftpWindowMeta | null>;
+  setDualSftpWindowSession(
+    windowId: string,
+    sessionId: SessionId | null
+  ): Promise<void>;
   pickUploadFiles(): Promise<LocalUploadFile[]>;
   getLocalPathMeta(path: string): Promise<LocalUploadFile>;
   sftpUploadFromPath(
@@ -100,7 +113,10 @@ export interface AppTransport {
   sftpUploadChunkWrite(transferId: string, chunkB64: string): Promise<void>;
   sftpUploadChunkFinish(transferId: string): Promise<void>;
   sftpUploadChunkAbort(transferId: string): Promise<void>;
-  createSftpSession(bookmarkId: string): Promise<SessionId>;
+  createSftpSession(
+    bookmarkId: string,
+    passwordOverride?: string | null
+  ): Promise<SessionId>;
   localFsInfo(): Promise<LocalFsInfo>;
   localFsListDir(path: string): Promise<LocalFsEntry[]>;
   localFsMkdir(path: string): Promise<void>;
@@ -126,4 +142,7 @@ export interface AppTransport {
   onHostMenuEvent(handler: (event: HostMenuEvent) => void): Promise<() => void>;
   onSettingsUpdated?(handler: (settings: AppSettings) => void): Promise<() => void>;
   onSftpSessionClosed?(handler: (sessionId: SessionId) => void): Promise<() => void>;
+  onDualSftpMetaUpdated?(
+    handler: (meta: DualSftpWindowMeta) => void
+  ): Promise<() => void>;
 }

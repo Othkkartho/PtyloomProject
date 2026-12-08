@@ -589,6 +589,9 @@ textarea:focus {
   display: flex;
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .split-container.horizontal {
@@ -644,6 +647,8 @@ textarea:focus {
   font-size: 12px;
   cursor: grab;
   user-select: none;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 .pane-title-group {
@@ -651,12 +656,14 @@ textarea:focus {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .pane-actions {
   display: flex;
   align-items: center;
   gap: 3px;
+  flex-shrink: 0;
 }
 
 .pane-encoding-select {
@@ -944,7 +951,16 @@ textarea:focus {
 
 .sftp-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.sftp-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-elevated);
+  box-shadow: inset 0 -1px 0 var(--border-color);
 }
 
 .sftp-table th,
@@ -952,6 +968,64 @@ textarea:focus {
   text-align: left;
   padding: 5px 10px;
   border-bottom: 1px solid var(--border-color);
+}
+
+.sftp-table-resizable {
+  table-layout: fixed;
+}
+
+.sftp-table-resizable th,
+.sftp-table-resizable td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sftp-col-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 4;
+  user-select: none;
+}
+
+.sftp-col-resizer::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 3px;
+  width: 1px;
+  background: var(--border-color);
+  transition: background 0.12s, width 0.12s;
+}
+
+.sftp-col-resizer:hover::after,
+.sftp-col-resizer.active::after {
+  width: 2px;
+  left: 2px;
+  background: var(--accent);
+}
+
+.sftp-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sftp-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sftp-mono-cell {
+  font-family: monospace;
+  font-size: 11px;
 }
 
 .sftp-th-sortable {

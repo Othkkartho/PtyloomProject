@@ -6,6 +6,7 @@ import type {
   BookmarkExportBundle,
   BookmarkImportResult,
   BookmarkTree,
+  DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
   HostMenuEvent,
@@ -274,6 +275,40 @@ export class TauriTransport implements AppTransport {
     return invoke<SftpWindowMeta | null>('get_sftp_window_meta', { sessionId });
   }
 
+  async openDualSftpWindow(params: {
+    bookmarkId: string;
+    bookmarkName: string;
+    hostLabel: string;
+    sessionId?: SessionId | null;
+    needsPasswordPrompt: boolean;
+  }): Promise<void> {
+    await invoke('open_dual_sftp_window', {
+      bookmarkId: params.bookmarkId,
+      bookmarkName: params.bookmarkName,
+      hostLabel: params.hostLabel,
+      sessionId: params.sessionId ?? null,
+      needsPasswordPrompt: params.needsPasswordPrompt,
+    });
+  }
+
+  async getDualSftpWindowMeta(
+    windowId: string
+  ): Promise<DualSftpWindowMeta | null> {
+    return invoke<DualSftpWindowMeta | null>('get_dual_sftp_window_meta', {
+      windowId,
+    });
+  }
+
+  async setDualSftpWindowSession(
+    windowId: string,
+    sessionId: SessionId | null
+  ): Promise<void> {
+    await invoke('set_dual_sftp_window_session', {
+      windowId,
+      sessionId,
+    });
+  }
+
   async pickUploadFiles(): Promise<LocalUploadFile[]> {
     return invoke<LocalUploadFile[]>('pick_upload_files');
   }
@@ -316,8 +351,14 @@ export class TauriTransport implements AppTransport {
     await invoke('sftp_upload_chunk_abort', { transferId });
   }
 
-  async createSftpSession(bookmarkId: string): Promise<SessionId> {
-    return invoke<SessionId>('create_sftp_session', { bookmarkId });
+  async createSftpSession(
+    bookmarkId: string,
+    passwordOverride?: string | null
+  ): Promise<SessionId> {
+    return invoke<SessionId>('create_sftp_session', {
+      bookmarkId,
+      passwordOverride: passwordOverride ?? null,
+    });
   }
 
   async localFsInfo(): Promise<LocalFsInfo> {
@@ -395,6 +436,7 @@ export class TauriTransport implements AppTransport {
       'toggle-view-bookmarks',
       'toggle-view-broadcast',
       'toggle-view-sftp',
+      'close-active-session',
       'app-close-requested',
     ];
     const unlisteners = await Promise.all(
@@ -415,6 +457,14 @@ export class TauriTransport implements AppTransport {
     handler: (sessionId: SessionId) => void
   ): Promise<() => void> {
     return listen<SessionId>('sftp-session-closed', (ev) =>
+      handler(ev.payload)
+    );
+  }
+
+  async onDualSftpMetaUpdated(
+    handler: (meta: DualSftpWindowMeta) => void
+  ): Promise<() => void> {
+    return listen<DualSftpWindowMeta>('dual-sftp-meta-updated', (ev) =>
       handler(ev.payload)
     );
   }
