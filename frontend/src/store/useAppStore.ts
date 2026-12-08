@@ -6,6 +6,19 @@ import {
   focusTerminal,
 } from '../utils/terminalRegistry';
 import { reorderTabsList } from '../utils/tabOrder';
+import { bookmarkNeedsPasswordPrompt } from '../utils/authUtils';
+import {
+  canSplitPaneAt,
+  collectPanes,
+  findPane,
+  firstPane,
+  insertSplitAtPane,
+  removePaneFromTree,
+  resolveTabTitle,
+  swapPanesInTree,
+  updateSplitRatioInTree,
+} from '../utils/splitTree';
+export { canSplitPaneAt, collectPanes };
 import type {
   AppSettings,
   Bookmark,
@@ -70,6 +83,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   custom_themes: [],
   shortcuts: {
     manual: 'F1',
+    close_session: 'Ctrl+W',
     new_tab: 'Ctrl+Shift+T',
     next_tab: 'Ctrl+Tab',
     prev_tab: 'Ctrl+Shift+Tab',
@@ -113,179 +127,6 @@ function makePane(
   };
 }
 
-function findPane(node: SplitNode, paneId: string): PaneNode | null {
-  if (node.type === 'pane') {
-    return node.id === paneId ? node : null;
-  }
-  return findPane(node.first, paneId) ?? findPane(node.second, paneId);
-}
-
-function firstPane(node: SplitNode): PaneNode {
-  return node.type === 'pane' ? node : firstPane(node.first);
-}
-
-export function collectPanes(node: SplitNode, out: PaneNode[] = []): PaneNode[] {
-  if (node.type === 'pane') {
-    out.push(node);
-  } else {
-    collectPanes(node.first, out);
-    collectPanes(node.second, out);
-  }
-  return out;
-}
-
-function countPanes(node: SplitNode): number {
-  if (node.type === 'pane') return 1;
-  return countPanes(node.first) + countPanes(node.second);
-}
-
-function collectAncestorDirections(
-  node: SplitNode,
-  targetPaneId: string,
-  acc: SplitDirection[] = []
-): SplitDirection[] | null {
-  if (node.type === 'pane') {
-    return node.id === targetPaneId ? acc : null;
-  }
-  const inFirst = collectAncestorDirections(node.first, targetPaneId, [
-    ...acc,
-    node.direction,
-  ]);
-  if (inFirst) return inFirst;
-  return collectAncestorDirections(node.second, targetPaneId, [
-    ...acc,
-    node.direction,
-  ]);
-}
-
-function hasDirectionInSubtree(
-  node: SplitNode,
-  direction: SplitDirection
-): boolean {
-  if (node.type === 'pane') return false;
-  if (node.direction === direction) return true;
-  return (
-    hasDirectionInSubtree(node.first, direction) ||
-    hasDirectionInSubtree(node.second, direction)
-  );
-}
-
-export function canSplitPaneAt(
-  root: SplitNode,
-  targetPaneId: string,
-  direction: SplitDirection,
-  incomingPaneCount = 1,
-  incomingNode?: SplitNode
-): boolean {
-  if (countPanes(root) + incomingPaneCount > 4) return false;
-  const ancestors = collectAncestorDirections(root, targetPaneId);
-  if (!ancestors) return false;
-  if (ancestors.includes(direction)) return false;
-  if (incomingNode && hasDirectionInSubtree(incomingNode, direction)) {
-    return false;
-  }
-  return true;
-}
-
-function mapPane(
-  node: SplitNode,
-  paneId: string,
-  updater: (p: PaneNode) => PaneNode
-): SplitNode {
-  if (node.type === 'pane') {
-    return node.id === paneId ? updater(node) : node;
-  }
-  return {
-    ...node,
-    first: mapPane(node.first, paneId, updater),
-    second: mapPane(node.second, paneId, updater),
-  };
-}
-
-function insertSplitAtPane(
-  node: SplitNode,
-  targetPaneId: string,
-  direction: SplitDirection,
-  incoming: SplitNode,
-  placeFirst: boolean
-): SplitNode {
-  if (node.type === 'pane') {
-    if (node.id !== targetPaneId) return node;
-    return {
-      type: 'split',
-      id: `split-${uid()}`,
-      direction,
-      ratio: 0.5,
-      first: placeFirst ? incoming : node,
-      second: placeFirst ? node : incoming,
-    };
-  }
-  return {
-    ...node,
-    first: insertSplitAtPane(
-      node.first,
-      targetPaneId,
-      direction,
-      incoming,
-      placeFirst
-    ),
-    second: insertSplitAtPane(
-      node.second,
-      targetPaneId,
-      direction,
-      incoming,
-      placeFirst
-    ),
-  };
-}
-
-function swapPanesInTree(
-  node: SplitNode,
-  paneIdA: string,
-  paneIdB: string
-): SplitNode {
-  const paneA = findPane(node, paneIdA);
-  const paneB = findPane(node, paneIdB);
-  if (!paneA || !paneB) return node;
-
-  const replace = (n: SplitNode): SplitNode => {
-    if (n.type === 'pane') {
-      if (n.id === paneIdA) return paneB;
-      if (n.id === paneIdB) return paneA;
-      return n;
-    }
-    return { ...n, first: replace(n.first), second: replace(n.second) };
-  };
-  return replace(node);
-}
-
-function updateSplitRatioInTree(
-  node: SplitNode,
-  splitId: string,
-  ratio: number
-): SplitNode {
-  if (node.type === 'pane') return node;
-  if (node.id === splitId) {
-    return { ...node, ratio: Math.min(0.85, Math.max(0.15, ratio)) };
-  }
-  return {
-    ...node,
-    first: updateSplitRatioInTree(node.first, splitId, ratio),
-    second: updateSplitRatioInTree(node.second, splitId, ratio),
-  };
-}
-
-function removePaneFromTree(node: SplitNode, paneId: string): SplitNode | null {
-  if (node.type === 'pane') {
-    return node.id === paneId ? null : node;
-  }
-  const nextFirst = removePaneFromTree(node.first, paneId);
-  const nextSecond = removePaneFromTree(node.second, paneId);
-  if (!nextFirst) return nextSecond;
-  if (!nextSecond) return nextFirst;
-  return { ...node, first: nextFirst, second: nextSecond };
-}
-
 export function canDropOnPane(
   tabs: TabItem[],
   targetTabId: string,
@@ -306,20 +147,12 @@ export function canDropOnPane(
   if (payload.kind === 'pane') {
     if (payload.paneId === targetPaneId) return { allowed: false };
     if (zone === 'center') return { allowed: true };
-    const direction: SplitDirection =
-      zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
     if (payload.tabId === targetTabId) {
       const reduced = removePaneFromTree(targetTab.root, payload.paneId);
       if (!reduced) return { allowed: false };
-      if (!canSplitPaneAt(reduced, targetPaneId, direction, 1)) {
-        return { allowed: false, reason: 'max_split' };
-      }
-      return { allowed: true };
+      return { allowed: canSplitPaneAt(reduced, targetPaneId) };
     }
-    if (!canSplitPaneAt(targetTab.root, targetPaneId, direction, 1)) {
-      return { allowed: false, reason: 'max_split' };
-    }
-    return { allowed: true };
+    return { allowed: canSplitPaneAt(targetTab.root, targetPaneId) };
   }
 
   if (payload.kind === 'tab') {
@@ -328,34 +161,30 @@ export function canDropOnPane(
     }
     const sourceTab = tabs.find((t) => t.id === payload.tabId);
     if (!sourceTab || !isTerminalTab(sourceTab)) return { allowed: false };
-    const direction: SplitDirection =
-      zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
-    const incomingCount = countPanes(sourceTab.root);
-    if (
-      !canSplitPaneAt(
-        targetTab.root,
-        targetPaneId,
-        direction,
-        incomingCount,
-        sourceTab.root
-      )
-    ) {
-      return { allowed: false, reason: 'max_split' };
-    }
-    return { allowed: true };
+    return { allowed: canSplitPaneAt(targetTab.root, targetPaneId) };
   }
 
   if (payload.kind === 'bookmark') {
     if (zone === 'center') return { allowed: false };
-    const direction: SplitDirection =
-      zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
-    if (!canSplitPaneAt(targetTab.root, targetPaneId, direction, 1)) {
-      return { allowed: false, reason: 'max_split' };
-    }
-    return { allowed: true };
+    return { allowed: canSplitPaneAt(targetTab.root, targetPaneId) };
   }
 
   return { allowed: false };
+}
+
+function mapPane(
+  node: SplitNode,
+  paneId: string,
+  updater: (p: PaneNode) => PaneNode
+): SplitNode {
+  if (node.type === 'pane') {
+    return node.id === paneId ? updater(node) : node;
+  }
+  return {
+    ...node,
+    first: mapPane(node.first, paneId, updater),
+    second: mapPane(node.second, paneId, updater),
+  };
 }
 
 export function getViewsInZone(
@@ -535,6 +364,13 @@ async function restoreSplitNode(
     if (bm) {
       try {
         const cfg = await transport.buildConfigFromBookmark(bm.id, size);
+        if (bookmarkNeedsPasswordPrompt(bm)) {
+          return makePane(bm.name || saved.title, cfg, bm.id, {
+            id: paneId,
+            status: 'closed',
+            needsReconnectPrompt: true,
+          });
+        }
         return makePane(bm.name || saved.title, cfg, bm.id, { id: paneId });
       } catch {
         // Fall through to metadata restore if bookmark build fails
@@ -546,6 +382,24 @@ async function restoreSplitNode(
     const host = saved.host || '127.0.0.1';
     const port = saved.port || 22;
     const username = saved.username || 'root';
+    if (saved.auth_type === 'none') {
+      return makePane(
+        saved.title,
+        {
+          protocol: 'ssh',
+          host,
+          port,
+          username,
+          auth: { auth_type: 'none' },
+          size,
+          encoding,
+          startup_command,
+          keepalive_interval_secs,
+        },
+        null,
+        { id: paneId }
+      );
+    }
     if (saved.auth_type === 'private_key' && saved.key_path) {
       return makePane(
         saved.title,
@@ -711,6 +565,7 @@ interface AppState {
   closePane: (tabId: string, paneId: string) => void;
   requestCloseTab: (tabId: string) => void;
   requestClosePane: (tabId: string, paneId: string) => void;
+  requestCloseActiveSession: () => void;
   requestAppExit: () => Promise<void>;
   confirmPendingClose: () => void;
   cancelPendingClose: () => void;
@@ -766,7 +621,10 @@ interface AppState {
   openReconnectSshPrompt: (paneId: string, target: QuickSshPromptState) => void;
   proceedQuickSshToPassword: (target: QuickSshPromptState) => void;
   closeQuickSshModal: () => void;
-  submitSshPassword: (password: string, startupCommand?: string) => void;
+  submitSshPassword: (
+    password: string,
+    startupCommand?: string
+  ) => Promise<void>;
   toggleSearchPane: (paneId: string | null) => void;
 
   // Storage & Delete Confirmation / Import-Export
@@ -1226,7 +1084,9 @@ export const useAppStore = create<AppState>((set, get) => {
       const nextActive = firstPane(nextRoot).id;
       set({
         tabs: tabs.map((t) =>
-          t.id === tabId && isTerminalTab(t) ? { ...t, root: nextRoot } : t
+          t.id === tabId && isTerminalTab(t)
+            ? { ...t, title: resolveTabTitle(t.title, nextRoot), root: nextRoot }
+            : t
         ),
         activePaneId: nextActive,
       });
@@ -1279,6 +1139,31 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
       get().closePane(tabId, paneId);
+    },
+
+    requestCloseActiveSession: () => {
+      const s = get();
+      if (
+        s.pendingClose ||
+        s.pendingDelete ||
+        s.settingsOpen ||
+        s.manualOpen ||
+        s.quickConnectOpen ||
+        s.quickSshModal ||
+        s.bookmarkTransferModal
+      ) {
+        return;
+      }
+      const activeTab = s.tabs.find((t) => t.id === s.activeTabId);
+      if (!activeTab) return;
+      if (isTerminalTab(activeTab)) {
+        const pane = s.getActivePane();
+        if (pane) {
+          s.requestClosePane(activeTab.id, pane.id);
+        }
+      } else {
+        s.requestCloseTab(activeTab.id);
+      }
     },
 
     requestAppExit: async () => {
@@ -1490,12 +1375,18 @@ export const useAppStore = create<AppState>((set, get) => {
 
         if (payload.tabId === targetTabId) {
           if (zone === 'center') {
+            const nextRoot = swapPanesInTree(
+              targetTab.root,
+              payload.paneId,
+              targetPaneId
+            );
             set({
               tabs: tabs.map((t) =>
                 t.id === targetTabId && isTerminalTab(t)
                   ? {
                       ...t,
-                      root: swapPanesInTree(t.root, payload.paneId, targetPaneId),
+                      title: resolveTabTitle(t.title, nextRoot),
+                      root: nextRoot,
                     }
                   : t
               ),
@@ -1511,12 +1402,17 @@ export const useAppStore = create<AppState>((set, get) => {
             targetPaneId,
             direction,
             sourcePane,
-            placeFirst
+            placeFirst,
+            () => `split-${uid()}`
           );
           set({
             tabs: tabs.map((t) =>
               t.id === targetTabId && isTerminalTab(t)
-                ? { ...t, root: nextRoot }
+                ? {
+                    ...t,
+                    title: resolveTabTitle(t.title, nextRoot),
+                    root: nextRoot,
+                  }
                 : t
             ),
             activePaneId: sourcePane.id,
@@ -1541,9 +1437,17 @@ export const useAppStore = create<AppState>((set, get) => {
           set({
             tabs: tabs.map((t) => {
               if (t.id === sourceTab.id && isTerminalTab(t))
-                return { ...t, root: nextSourceRoot };
+                return {
+                  ...t,
+                  title: resolveTabTitle(t.title, nextSourceRoot),
+                  root: nextSourceRoot,
+                };
               if (t.id === targetTab.id && isTerminalTab(t))
-                return { ...t, root: nextTargetRoot };
+                return {
+                  ...t,
+                  title: resolveTabTitle(t.title, nextTargetRoot),
+                  root: nextTargetRoot,
+                };
               return t;
             }),
             activeTabId: targetTabId,
@@ -1559,14 +1463,25 @@ export const useAppStore = create<AppState>((set, get) => {
           targetPaneId,
           direction,
           sourcePane,
-          placeFirst
+          placeFirst,
+          () => `split-${uid()}`
         );
         const nextTabs = tabs
           .map((t): TabItem | null => {
             if (t.id === targetTabId && isTerminalTab(t))
-              return { ...t, root: nextTargetRoot };
+              return {
+                ...t,
+                title: resolveTabTitle(t.title, nextTargetRoot),
+                root: nextTargetRoot,
+              };
             if (t.id === payload.tabId && isTerminalTab(t)) {
-              return reducedSource ? { ...t, root: reducedSource } : null;
+              return reducedSource
+                ? {
+                    ...t,
+                    title: resolveTabTitle(t.title, reducedSource),
+                    root: reducedSource,
+                  }
+                : null;
             }
             return t;
           })
@@ -1589,13 +1504,18 @@ export const useAppStore = create<AppState>((set, get) => {
           targetPaneId,
           direction,
           sourceTab.root,
-          placeFirst
+          placeFirst,
+          () => `split-${uid()}`
         );
         const nextTabs = tabs
           .filter((t) => t.id !== payload.tabId)
           .map((t) =>
             t.id === targetTabId && isTerminalTab(t)
-              ? { ...t, root: nextTargetRoot }
+              ? {
+                  ...t,
+                  title: resolveTabTitle(t.title, nextTargetRoot),
+                  root: nextTargetRoot,
+                }
               : t
           );
         set({
@@ -1608,6 +1528,22 @@ export const useAppStore = create<AppState>((set, get) => {
       }
 
       if (payload.kind === 'bookmark') {
+        if (bookmarkNeedsPasswordPrompt(payload.bookmark)) {
+          set({
+            quickSshModal: {
+              step: 'password',
+              target: {
+                host: payload.bookmark.host || '127.0.0.1',
+                port: payload.bookmark.port || 22,
+                username: payload.bookmark.username || 'root',
+                bookmark: payload.bookmark,
+                connectMode: 'drop-split',
+                dropTarget: { targetTabId, targetPaneId, zone },
+              },
+            },
+          });
+          return;
+        }
         try {
           const cfg = await transport.buildConfigFromBookmark(
             payload.bookmark.id,
@@ -1621,19 +1557,24 @@ export const useAppStore = create<AppState>((set, get) => {
           const currentTabs = get().tabs;
           const latestTarget = currentTabs.find((t) => t.id === targetTabId);
           if (!latestTarget || !isTerminalTab(latestTarget)) return;
-          if (!canSplitPaneAt(latestTarget.root, targetPaneId, direction, 1))
+          if (!canSplitPaneAt(latestTarget.root, targetPaneId))
             return;
           const nextRoot = insertSplitAtPane(
             latestTarget.root,
             targetPaneId,
             direction,
             newPane,
-            placeFirst
+            placeFirst,
+            () => `split-${uid()}`
           );
           set({
             tabs: currentTabs.map((t) =>
               t.id === targetTabId && isTerminalTab(t)
-                ? { ...t, root: nextRoot }
+                ? {
+                    ...t,
+                    title: resolveTabTitle(t.title, nextRoot),
+                    root: nextRoot,
+                  }
                 : t
             ),
             activeTabId: targetTabId,
@@ -1665,7 +1606,13 @@ export const useAppStore = create<AppState>((set, get) => {
       set({
         tabs: [
           ...tabs.map((t) =>
-            t.id === sourceTabId && isTerminalTab(t) ? { ...t, root: reduced } : t
+            t.id === sourceTabId && isTerminalTab(t)
+              ? {
+                  ...t,
+                  title: resolveTabTitle(t.title, reduced),
+                  root: reduced,
+                }
+              : t
           ),
           newTab,
         ],
@@ -1979,12 +1926,85 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ quickSshModal: { step: 'password', target } }),
     closeQuickSshModal: () => set({ quickSshModal: null }),
 
-    submitSshPassword: (password, startupCommand) => {
+    submitSshPassword: async (password, startupCommand) => {
       const modal = get().quickSshModal;
       if (!modal || modal.step !== 'password') return;
       const prompt = modal.target;
-      set({ quickSshModal: null });
       const cleanCmd = startupCommand?.trim() || null;
+
+      if (prompt.bookmark) {
+        const bm = prompt.bookmark;
+        if (prompt.connectMode === 'sftp') {
+          const host = bm.host?.trim() || '127.0.0.1';
+          const port = bm.port || 22;
+          const user = bm.username?.trim();
+          const hostLabel = user ? `${user}@${host}:${port}` : `${host}:${port}`;
+          const sid = await get().transport.createSftpSession(bm.id, password);
+          await get().transport.openDualSftpWindow({
+            bookmarkId: bm.id,
+            bookmarkName: bm.name,
+            hostLabel,
+            sessionId: sid,
+            needsPasswordPrompt: true,
+          });
+          set({ quickSshModal: null });
+          return;
+        }
+
+        set({ quickSshModal: null });
+        const baseCfg = await get().transport.buildConfigFromBookmark(bm.id, {
+          cols: 100,
+          rows: 30,
+        });
+        const cfg: SessionConfig =
+          baseCfg.protocol === 'ssh'
+            ? { ...baseCfg, auth: { auth_type: 'password', password } }
+            : baseCfg;
+
+        if (prompt.connectMode === 'drop-split' && prompt.dropTarget) {
+          const { targetTabId, targetPaneId, zone } = prompt.dropTarget;
+          const direction: SplitDirection =
+            zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical';
+          const placeFirst = zone === 'left' || zone === 'top';
+          const newPane = makePane(bm.name, cfg, bm.id);
+          const currentTabs = get().tabs;
+          const targetTab = currentTabs.find((t) => t.id === targetTabId);
+          if (
+            targetTab &&
+            isTerminalTab(targetTab) &&
+            canSplitPaneAt(targetTab.root, targetPaneId)
+          ) {
+            const nextRoot = insertSplitAtPane(
+              targetTab.root,
+              targetPaneId,
+              direction,
+              newPane,
+              placeFirst,
+              () => `split-${uid()}`
+            );
+            set({
+              tabs: currentTabs.map((t) =>
+                t.id === targetTabId && isTerminalTab(t)
+                  ? {
+                      ...t,
+                      title: resolveTabTitle(t.title, nextRoot),
+                      root: nextRoot,
+                    }
+                  : t
+              ),
+              activeTabId: targetTabId,
+              activePaneId: newPane.id,
+            });
+            scheduleSaveWorkspaceState();
+            return;
+          }
+        }
+
+        get().openSessionTab(bm.name, cfg, bm.id);
+        return;
+      }
+
+      set({ quickSshModal: null });
 
       if (prompt.reconnectPaneId) {
         const targetPaneId = prompt.reconnectPaneId;
@@ -2141,6 +2161,21 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     connectBookmark: async (bookmark) => {
+      if (bookmarkNeedsPasswordPrompt(bookmark)) {
+        set({
+          quickSshModal: {
+            step: 'password',
+            target: {
+              host: bookmark.host?.trim() || '127.0.0.1',
+              port: bookmark.port || 22,
+              username: bookmark.username?.trim() || 'root',
+              bookmark,
+              connectMode: 'terminal',
+            },
+          },
+        });
+        return;
+      }
       const cfg = await get().transport.buildConfigFromBookmark(bookmark.id, {
         cols: 100,
         rows: 30,
@@ -2150,63 +2185,33 @@ export const useAppStore = create<AppState>((set, get) => {
 
     connectBookmarkSftp: async (bookmark) => {
       if (bookmark.protocol !== 'ssh') return;
+      if (bookmarkNeedsPasswordPrompt(bookmark)) {
+        set({
+          quickSshModal: {
+            step: 'password',
+            target: {
+              host: bookmark.host?.trim() || '127.0.0.1',
+              port: bookmark.port || 22,
+              username: bookmark.username?.trim() || 'root',
+              bookmark,
+              connectMode: 'sftp',
+            },
+          },
+        });
+        return;
+      }
       const host = bookmark.host?.trim() || '127.0.0.1';
       const port = bookmark.port || 22;
       const user = bookmark.username?.trim();
       const hostLabel = user ? `${user}@${host}:${port}` : `${host}:${port}`;
 
-      const tabId = `tab-${uid()}`;
-      const sftpTab: SftpTabItem = {
-        kind: 'sftp',
-        id: tabId,
-        title: `SFTP · ${bookmark.name}`,
+      await get().transport.openDualSftpWindow({
         bookmarkId: bookmark.id,
         bookmarkName: bookmark.name,
         hostLabel,
         sessionId: null,
-        status: 'connecting',
-      };
-
-      set((s) => ({
-        tabs: [...s.tabs, sftpTab],
-        activeTabId: tabId,
-        activePaneId: null,
-      }));
-
-      try {
-        const sid = await get().transport.createSftpSession(bookmark.id);
-        const stillExists = get().tabs.some((t) => t.id === tabId);
-        if (!stillExists) {
-          void get().transport.close(sid);
-          return;
-        }
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isSftpTab(t)
-              ? {
-                  ...t,
-                  sessionId: sid,
-                  status: 'connected' as const,
-                  errorMessage: undefined,
-                }
-              : t
-          ),
-        }));
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isSftpTab(t)
-              ? {
-                  ...t,
-                  sessionId: null,
-                  status: 'error' as const,
-                  errorMessage: message,
-                }
-              : t
-          ),
-        }));
-      }
+        needsPasswordPrompt: false,
+      });
     },
 
     reconnectSftpTab: async (tabId) => {

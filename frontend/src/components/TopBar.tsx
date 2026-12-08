@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { BookOpen, FolderOpen, Plus, Settings, Terminal, X, Zap } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { isSftpTab, useAppStore } from '../store/useAppStore';
+import { formatShortcutLabel } from '../utils/platform';
 
 const LayoutLeftIcon: React.FC<{ active: boolean }> = ({ active }) => (
   <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -234,7 +235,7 @@ export const TopBar: React.FC = () => {
           <button
             className="icon-btn"
             onClick={openLocalTab}
-            title={t('newLocalTabTooltip')}
+            title={formatShortcutLabel(t('newLocalTabTooltip'))}
           >
             <Plus size={15} />
           </button>
@@ -245,7 +246,7 @@ export const TopBar: React.FC = () => {
         <button
           className="icon-btn"
           onClick={openQuickSshModal}
-          title={t('quickSshTooltip')}
+          title={formatShortcutLabel(t('quickSshTooltip'))}
         >
           <Zap size={15} />
           <span>{t('quickSshBtn')}</span>
@@ -255,21 +256,21 @@ export const TopBar: React.FC = () => {
           <button
             className={`layout-toggle-btn ${leftOpen ? 'is-on' : ''}`}
             onClick={() => toggleZoneOpen('left')}
-            title={t('toggleLeftSidebarTooltip')}
+            title={formatShortcutLabel(t('toggleLeftSidebarTooltip'))}
           >
             <LayoutLeftIcon active={leftOpen} />
           </button>
           <button
             className={`layout-toggle-btn ${bottomOpen ? 'is-on' : ''}`}
             onClick={() => toggleZoneOpen('bottom')}
-            title={t('toggleBottomPanelTooltip')}
+            title={formatShortcutLabel(t('toggleBottomPanelTooltip'))}
           >
             <LayoutBottomIcon active={bottomOpen} />
           </button>
           <button
             className={`layout-toggle-btn ${rightOpen ? 'is-on' : ''}`}
             onClick={() => toggleZoneOpen('right')}
-            title={t('toggleRightSidebarTooltip')}
+            title={formatShortcutLabel(t('toggleRightSidebarTooltip'))}
           >
             <LayoutRightIcon active={rightOpen} />
           </button>
@@ -278,7 +279,7 @@ export const TopBar: React.FC = () => {
         <button
           className="icon-btn"
           onClick={() => setSettingsOpen(true)}
-          title={t('settingsTooltip')}
+          title={formatShortcutLabel(t('settingsTooltip'))}
         >
           <Settings size={15} />
         </button>

@@ -19,6 +19,7 @@ import {
   useAppStore,
 } from './store/useAppStore';
 import { getThemePreset } from './themes/presets';
+import { formatShortcutLabel, isPrimaryModifier } from './utils/platform';
 
 export const App: React.FC = () => {
   const { t } = useI18n();
@@ -39,6 +40,7 @@ export const App: React.FC = () => {
     openManual,
     toggleSearchPane,
     getActivePane,
+    requestCloseActiveSession,
     requestAppExit,
   } = useAppStore();
 
@@ -106,6 +108,9 @@ export const App: React.FC = () => {
           case 'toggle-view-sftp':
             toggleView('sftp');
             break;
+          case 'close-active-session':
+            requestCloseActiveSession();
+            break;
         }
       })
       .then((fn) => {
@@ -115,6 +120,7 @@ export const App: React.FC = () => {
   }, [
     transport,
     requestAppExit,
+    requestCloseActiveSession,
     openManual,
     setSettingsOpen,
     openQuickSshModal,
@@ -128,6 +134,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (appLockState !== 'unlocked') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') {
         e.preventDefault();
         e.stopPropagation();
@@ -136,57 +143,76 @@ export const App: React.FC = () => {
       }
       if (e.key === 'F1') {
         e.preventDefault();
+        e.stopPropagation();
         openManual();
         return;
       }
-      if (e.ctrlKey && e.key === ',') {
+      if (!isPrimaryModifier(e)) return;
+
+      if (!e.shiftKey && !e.altKey && e.key === ',') {
         e.preventDefault();
+        e.stopPropagation();
         setSettingsOpen(true);
         return;
       }
-      if (!e.ctrlKey) return;
 
       const key = e.key.toUpperCase();
-      if (e.altKey && key === 'B') {
+      if (e.altKey && !e.shiftKey && key === 'B') {
         e.preventDefault();
+        e.stopPropagation();
         toggleZoneOpen('right');
         return;
       }
       if (!e.shiftKey && !e.altKey) {
+        if (key === 'W') {
+          e.preventDefault();
+          e.stopPropagation();
+          requestCloseActiveSession();
+          return;
+        }
         if (key === 'B') {
           e.preventDefault();
+          e.stopPropagation();
           toggleZoneOpen('left');
           return;
         }
         if (key === 'J') {
           e.preventDefault();
+          e.stopPropagation();
           toggleZoneOpen('bottom');
           return;
         }
       }
 
-      if (!e.shiftKey) return;
+      if (!e.shiftKey || e.altKey) return;
       if (key === 'T') {
         e.preventDefault();
+        e.stopPropagation();
         openLocalTab();
       } else if (key === 'E') {
         e.preventDefault();
+        e.stopPropagation();
         openQuickSshModal();
       } else if (key === 'D') {
         e.preventDefault();
+        e.stopPropagation();
         const pane = getActivePane();
         if (pane) openSaveBookmarkFromPane(pane);
       } else if (key === 'B') {
         e.preventDefault();
+        e.stopPropagation();
         toggleView('bookmarks');
       } else if (key === 'M') {
         e.preventDefault();
+        e.stopPropagation();
         toggleView('broadcast');
       } else if (key === 'S') {
         e.preventDefault();
+        e.stopPropagation();
         toggleView('sftp');
       } else if (key === 'F') {
         e.preventDefault();
+        e.stopPropagation();
         const pane = getActivePane();
         if (pane) toggleSearchPane(pane.id);
       }
@@ -199,6 +225,7 @@ export const App: React.FC = () => {
     cycleTab,
     openManual,
     setSettingsOpen,
+    requestCloseActiveSession,
     openLocalTab,
     openQuickSshModal,
     openSaveBookmarkFromPane,
@@ -241,13 +268,13 @@ export const App: React.FC = () => {
                 <p>{t('noOpenSessions')}</p>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button className="btn-primary" onClick={openLocalTab}>
-                    {t('openNewLocalTerminal')}
+                    {formatShortcutLabel(t('openNewLocalTerminal'))}
                   </button>
                   <button
                     className="btn-secondary"
                     onClick={openQuickSshModal}
                   >
-                    {t('openQuickSsh')}
+                    {formatShortcutLabel(t('openQuickSsh'))}
                   </button>
                   <button
                     className="btn-secondary"

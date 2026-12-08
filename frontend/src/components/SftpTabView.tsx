@@ -29,6 +29,7 @@ import type {
   SftpSizeUnit,
   SftpTabItem,
 } from '../types';
+import { resizeAdjacentColumns } from '../utils/columnResize';
 import {
   getLocalParentPath,
   getLocalPathAncestors,
@@ -132,11 +133,17 @@ function getTreeNodeLabel(path: string, sep: string): string {
   return idx === -1 ? normalized : normalized.slice(idx + 1) || normalized;
 }
 
+const DEFAULT_LOCAL_COLS = [40, 16, 20, 24];
+const DEFAULT_REMOTE_UNIX_COLS = [32, 13, 21, 18, 16];
+const DEFAULT_REMOTE_WIN_COLS = [52, 20, 28];
+const DEFAULT_QUEUE_COLS = [30, 8, 30, 12, 20];
+
 interface SftpTabViewProps {
   tab: SftpTabItem;
+  onReconnect?: () => Promise<void>;
 }
 
-export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
+export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) => {
   const { t } = useI18n();
   const {
     transport,
@@ -149,6 +156,19 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
   const panesRef = useRef<HTMLDivElement | null>(null);
   const leftPaneRef = useRef<HTMLDivElement | null>(null);
   const rightPaneRef = useRef<HTMLDivElement | null>(null);
+  const localTableRef = useRef<HTMLTableElement | null>(null);
+  const remoteTableRef = useRef<HTMLTableElement | null>(null);
+  const queueTableRef = useRef<HTMLTableElement | null>(null);
+  const lastResizeEndRef = useRef(0);
+
+  const [localCols, setLocalCols] = useState<number[]>(DEFAULT_LOCAL_COLS);
+  const [remoteUnixCols, setRemoteUnixCols] = useState<number[]>(
+    DEFAULT_REMOTE_UNIX_COLS
+  );
+  const [remoteWinCols, setRemoteWinCols] = useState<number[]>(
+    DEFAULT_REMOTE_WIN_COLS
+  );
+  const [queueCols, setQueueCols] = useState<number[]>(DEFAULT_QUEUE_COLS);
 
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [localTreeRatio, setLocalTreeRatio] = useState(0.38);
@@ -633,6 +653,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
 
   // Sorting helpers
   const toggleLocalSort = (key: LocalSortKey) => {
+    if (Date.now() - lastResizeEndRef.current < 180) return;
     if (localSortKey !== key) {
       setLocalSortKey(key);
       setLocalSortDir('asc');
@@ -645,6 +666,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
   };
 
   const toggleRemoteSort = (key: RemoteSortKey) => {
+    if (Date.now() - lastResizeEndRef.current < 180) return;
     if (remoteSortKey !== key) {
       setRemoteSortKey(key);
       setRemoteSortDir('asc');
@@ -654,6 +676,38 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
       setRemoteSortKey(null);
       setRemoteSortDir(null);
     }
+  };
+
+  const startColumnResize = (
+    e: React.MouseEvent,
+    tableRef: React.RefObject<HTMLTableElement | null>,
+    colIndex: number,
+    startRatios: number[],
+    setter: React.Dispatch<React.SetStateAction<number[]>>
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const tableWidth =
+      tableRef.current?.getBoundingClientRect().width ?? 600;
+    const snapshot = [...startRatios];
+
+    const onMove = (ev: MouseEvent) => {
+      const next = resizeAdjacentColumns(
+        snapshot,
+        colIndex,
+        ev.clientX - startX,
+        tableWidth
+      );
+      setter(next);
+    };
+    const onUp = () => {
+      lastResizeEndRef.current = Date.now();
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
   };
 
   const sortedLocalEntries = useMemo(() => {
@@ -1072,7 +1126,9 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
               type="button"
               className="btn-primary"
               style={{ padding: '3px 10px', fontSize: 12 }}
-              onClick={() => void reconnectSftpTab(tab.id)}
+              onClick={() =>
+                void (onReconnect ? onReconnect() : reconnectSftpTab(tab.id))
+              }
             >
               <RotateCcw size={12} style={{ marginRight: 4 }} />
               {t('sftpReconnect')}
@@ -1195,7 +1251,15 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
               setContextMenu({ kind: 'local-bg', x: e.clientX, y: e.clientY });
             }}
           >
-            <table className="sftp-table">
+            <table
+              ref={localTableRef}
+              className="sftp-table sftp-table-resizable"
+            >
+              <colgroup>
+                {localCols.map((w, idx) => (
+                  <col key={idx} style={{ width: `${w.toFixed(2)}%` }} />
+                ))}
+              </colgroup>
               <thead>
                 <tr>
                   <th
@@ -1206,6 +1270,24 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
                       <span>{t('sftpColName')}</span>
                       {renderLocalSortIcon('name')}
                     </span>
+                    <span
+                      className="sftp-col-resizer"
+                      title={t('sftpColResizeTooltip')}
+                      onMouseDown={(e) =>
+                        startColumnResize(
+                          e,
+                          localTableRef,
+                          0,
+                          localCols,
+                          setLocalCols
+                        )
+                      }
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setLocalCols(DEFAULT_LOCAL_COLS);
+                      }}
+                    />
                   </th>
                   <th
                     className="sftp-th-sortable"
@@ -1226,6 +1308,24 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
                       </span>
                       {renderLocalSortIcon('size')}
                     </span>
+                    <span
+                      className="sftp-col-resizer"
+                      title={t('sftpColResizeTooltip')}
+                      onMouseDown={(e) =>
+                        startColumnResize(
+                          e,
+                          localTableRef,
+                          1,
+                          localCols,
+                          setLocalCols
+                        )
+                      }
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setLocalCols(DEFAULT_LOCAL_COLS);
+                      }}
+                    />
                   </th>
                   <th
                     className="sftp-th-sortable"
@@ -1235,6 +1335,24 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
                       <span>{t('sftpColFiletype')}</span>
                       {renderLocalSortIcon('filetype')}
                     </span>
+                    <span
+                      className="sftp-col-resizer"
+                      title={t('sftpColResizeTooltip')}
+                      onMouseDown={(e) =>
+                        startColumnResize(
+                          e,
+                          localTableRef,
+                          2,
+                          localCols,
+                          setLocalCols
+                        )
+                      }
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setLocalCols(DEFAULT_LOCAL_COLS);
+                      }}
+                    />
                   </th>
                   <th
                     className="sftp-th-sortable"
@@ -1457,7 +1575,17 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
               setContextMenu({ kind: 'remote-bg', x: e.clientX, y: e.clientY });
             }}
           >
-            <table className="sftp-table">
+            <table
+              ref={remoteTableRef}
+              className="sftp-table sftp-table-resizable"
+            >
+              <colgroup>
+                {(showRemoteUnixCols ? remoteUnixCols : remoteWinCols).map(
+                  (w, idx) => (
+                    <col key={idx} style={{ width: `${w.toFixed(2)}%` }} />
+                  )
+                )}
+              </colgroup>
               <thead>
                 <tr>
                   <th
@@ -1468,6 +1596,30 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
                       <span>{t('sftpColName')}</span>
                       {renderRemoteSortIcon('name')}
                     </span>
+                    <span
+                      className="sftp-col-resizer"
+                      title={t('sftpColResizeTooltip')}
+                      onMouseDown={(e) =>
+                        startColumnResize(
+                          e,
+                          remoteTableRef,
+                          0,
+                          showRemoteUnixCols ? remoteUnixCols : remoteWinCols,
+                          showRemoteUnixCols
+                            ? setRemoteUnixCols
+                            : setRemoteWinCols
+                        )
+                      }
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        if (showRemoteUnixCols) {
+                          setRemoteUnixCols(DEFAULT_REMOTE_UNIX_COLS);
+                        } else {
+                          setRemoteWinCols(DEFAULT_REMOTE_WIN_COLS);
+                        }
+                      }}
+                    />
                   </th>
                   <th
                     className="sftp-th-sortable"
@@ -1488,6 +1640,30 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
                       </span>
                       {renderRemoteSortIcon('size')}
                     </span>
+                    <span
+                      className="sftp-col-resizer"
+                      title={t('sftpColResizeTooltip')}
+                      onMouseDown={(e) =>
+                        startColumnResize(
+                          e,
+                          remoteTableRef,
+                          1,
+                          showRemoteUnixCols ? remoteUnixCols : remoteWinCols,
+                          showRemoteUnixCols
+                            ? setRemoteUnixCols
+                            : setRemoteWinCols
+                        )
+                      }
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        if (showRemoteUnixCols) {
+                          setRemoteUnixCols(DEFAULT_REMOTE_UNIX_COLS);
+                        } else {
+                          setRemoteWinCols(DEFAULT_REMOTE_WIN_COLS);
+                        }
+                      }}
+                    />
                   </th>
                   <th
                     className="sftp-th-sortable"
@@ -1497,6 +1673,26 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
                       <span>{t('sftpColModified')}</span>
                       {renderRemoteSortIcon('modified')}
                     </span>
+                    {showRemoteUnixCols && (
+                      <span
+                        className="sftp-col-resizer"
+                        title={t('sftpColResizeTooltip')}
+                        onMouseDown={(e) =>
+                          startColumnResize(
+                            e,
+                            remoteTableRef,
+                            2,
+                            remoteUnixCols,
+                            setRemoteUnixCols
+                          )
+                        }
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setRemoteUnixCols(DEFAULT_REMOTE_UNIX_COLS);
+                        }}
+                      />
+                    )}
                   </th>
                   {showRemoteUnixCols && (
                     <>
@@ -1508,6 +1704,24 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
                           <span>{t('sftpColPermissions')}</span>
                           {renderRemoteSortIcon('permissions')}
                         </span>
+                        <span
+                          className="sftp-col-resizer"
+                          title={t('sftpColResizeTooltip')}
+                          onMouseDown={(e) =>
+                            startColumnResize(
+                              e,
+                              remoteTableRef,
+                              3,
+                              remoteUnixCols,
+                              setRemoteUnixCols
+                            )
+                          }
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            setRemoteUnixCols(DEFAULT_REMOTE_UNIX_COLS);
+                          }}
+                        />
                       </th>
                       <th
                         className="sftp-th-sortable"
@@ -1622,16 +1836,108 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab }) => {
       {/* Bottom Queue & Transfer History Panel */}
       <div className="sftp-dual-queue" style={{ height: queueHeight }}>
         <div className="sftp-dual-queue-table-wrap">
-          <table className="sftp-table">
+          <table
+            ref={queueTableRef}
+            className="sftp-table sftp-table-resizable"
+          >
+            <colgroup>
+              {queueCols.map((w, idx) => (
+                <col key={idx} style={{ width: `${w.toFixed(2)}%` }} />
+              ))}
+            </colgroup>
             <thead>
               <tr>
-                <th>{t('sftpQueueColLocal')}</th>
-                <th style={{ width: 72, textAlign: 'center' }}>
-                  {t('sftpQueueColDirection')}
+                <th>
+                  <span className="sftp-th-inner">
+                    <span>{t('sftpQueueColLocal')}</span>
+                  </span>
+                  <span
+                    className="sftp-col-resizer"
+                    title={t('sftpColResizeTooltip')}
+                    onMouseDown={(e) =>
+                      startColumnResize(
+                        e,
+                        queueTableRef,
+                        0,
+                        queueCols,
+                        setQueueCols
+                      )
+                    }
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      setQueueCols(DEFAULT_QUEUE_COLS);
+                    }}
+                  />
                 </th>
-                <th>{t('sftpQueueColRemote')}</th>
-                <th style={{ width: 100 }}>{t('sftpColSize')}</th>
-                <th style={{ width: 220 }}>{t('sftpHistoryColStatus')}</th>
+                <th style={{ textAlign: 'center' }}>
+                  <span>{t('sftpQueueColDirection')}</span>
+                  <span
+                    className="sftp-col-resizer"
+                    title={t('sftpColResizeTooltip')}
+                    onMouseDown={(e) =>
+                      startColumnResize(
+                        e,
+                        queueTableRef,
+                        1,
+                        queueCols,
+                        setQueueCols
+                      )
+                    }
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      setQueueCols(DEFAULT_QUEUE_COLS);
+                    }}
+                  />
+                </th>
+                <th>
+                  <span className="sftp-th-inner">
+                    <span>{t('sftpQueueColRemote')}</span>
+                  </span>
+                  <span
+                    className="sftp-col-resizer"
+                    title={t('sftpColResizeTooltip')}
+                    onMouseDown={(e) =>
+                      startColumnResize(
+                        e,
+                        queueTableRef,
+                        2,
+                        queueCols,
+                        setQueueCols
+                      )
+                    }
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      setQueueCols(DEFAULT_QUEUE_COLS);
+                    }}
+                  />
+                </th>
+                <th>
+                  <span className="sftp-th-inner">
+                    <span>{t('sftpColSize')}</span>
+                  </span>
+                  <span
+                    className="sftp-col-resizer"
+                    title={t('sftpColResizeTooltip')}
+                    onMouseDown={(e) =>
+                      startColumnResize(
+                        e,
+                        queueTableRef,
+                        3,
+                        queueCols,
+                        setQueueCols
+                      )
+                    }
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      setQueueCols(DEFAULT_QUEUE_COLS);
+                    }}
+                  />
+                </th>
+                <th>{t('sftpHistoryColStatus')}</th>
               </tr>
             </thead>
             <tbody>

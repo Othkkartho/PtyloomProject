@@ -40,9 +40,6 @@ export const SplitLayout: React.FC<SplitLayoutProps> = ({ tabId, node }) => {
     window.addEventListener('mouseup', onUp);
   };
 
-  const firstPct = `${(node.ratio * 100).toFixed(2)}%`;
-  const secondPct = `${((1 - node.ratio) * 100).toFixed(2)}%`;
-
   return (
     <div
       ref={containerRef}
@@ -50,11 +47,12 @@ export const SplitLayout: React.FC<SplitLayoutProps> = ({ tabId, node }) => {
     >
       <div
         style={{
-          flexBasis: firstPct,
-          flexGrow: 0,
-          flexShrink: 0,
+          flexBasis: 0,
+          flexGrow: node.ratio,
+          flexShrink: 1,
           minWidth: 0,
           minHeight: 0,
+          overflow: 'hidden',
         }}
       >
         <SplitLayout tabId={tabId} node={node.first} />
@@ -67,11 +65,12 @@ export const SplitLayout: React.FC<SplitLayoutProps> = ({ tabId, node }) => {
 
       <div
         style={{
-          flexBasis: secondPct,
-          flexGrow: 1,
+          flexBasis: 0,
+          flexGrow: 1 - node.ratio,
           flexShrink: 1,
           minWidth: 0,
           minHeight: 0,
+          overflow: 'hidden',
         }}
       >
         <SplitLayout tabId={tabId} node={node.second} />

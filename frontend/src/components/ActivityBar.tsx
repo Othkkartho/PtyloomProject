@@ -3,6 +3,7 @@ import { FolderOpen, FolderTree, Radio } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { getViewsInZone, useAppStore } from '../store/useAppStore';
 import type { DockViewId, DockZone } from '../types';
+import { formatShortcutLabel } from '../utils/platform';
 
 const VIEW_META: Record<
   DockViewId,
@@ -92,7 +93,7 @@ export const ActivityBar: React.FC<ActivityBarProps> = ({ zone }) => {
         const meta = VIEW_META[viewId];
         const Icon = meta.icon;
         const active = isOpen && activeView === viewId;
-        const tooltip = `${t(meta.labelKey)} (${meta.shortcut})`;
+        const tooltip = `${t(meta.labelKey)} (${formatShortcutLabel(meta.shortcut)})`;
         return (
           <button
             key={viewId}

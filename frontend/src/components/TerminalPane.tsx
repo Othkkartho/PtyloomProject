@@ -15,6 +15,7 @@ import {
   getProtocolBadge,
   useAppStore,
 } from '../store/useAppStore';
+import { formatShortcutLabel } from '../utils/platform';
 import {
   detachTerminal,
   ensureAndAttachTerminal,
@@ -317,7 +318,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
               e.stopPropagation();
               openSaveBookmarkFromPane(pane);
             }}
-            title={t('saveBookmarkTooltip')}
+            title={formatShortcutLabel(t('saveBookmarkTooltip'))}
           >
             <BookmarkPlus size={12} />
           </button>
@@ -328,7 +329,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
               e.stopPropagation();
               toggleSearchPane(pane.id);
             }}
-            title={t('searchTooltip')}
+            title={formatShortcutLabel(t('searchTooltip'))}
           >
             <Search size={12} />
           </button>
@@ -339,7 +340,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
               e.stopPropagation();
               requestClosePane(tabId, pane.id);
             }}
-            title={t('closePaneTooltip')}
+            title={formatShortcutLabel(t('closePaneTooltip'))}
           >
             <X size={12} />
           </button>

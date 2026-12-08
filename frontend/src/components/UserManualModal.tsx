@@ -3,6 +3,7 @@ import { BookOpen, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { getManualSections } from '../manual/manualContent';
 import { useAppStore } from '../store/useAppStore';
+import { formatShortcutLabel } from '../utils/platform';
 
 export const UserManualModal: React.FC = () => {
   const { language, t } = useI18n();
@@ -54,7 +55,7 @@ export const UserManualModal: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <BookOpen size={16} />
             <span>{t('manualModalTitle')}</span>
-            <span className="mode-badge">v0.4.0</span>
+            <span className="mode-badge">v0.8.0</span>
           </div>
           <button className="icon-btn" onClick={() => setManualOpen(false)}>
             <X size={16} />
@@ -93,12 +94,12 @@ export const UserManualModal: React.FC = () => {
                 <h3>{block.heading}</h3>
                 {block.body.map((paragraph, idx) => (
                   <p key={idx} style={{ margin: '6px 0' }}>
-                    {paragraph}
+                    {formatShortcutLabel(paragraph)}
                   </p>
                 ))}
                 {block.tips?.map((tip, idx) => (
                   <div key={idx} className="manual-tip">
-                    <strong>Tip:</strong> {tip}
+                    <strong>Tip:</strong> {formatShortcutLabel(tip)}
                   </div>
                 ))}
               </section>

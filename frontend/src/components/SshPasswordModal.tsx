@@ -17,12 +17,16 @@ export const SshPasswordModal: React.FC = () => {
   const [addressError, setAddressError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [startupCommand, setStartupCommand] = useState('');
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!quickSshModal) return;
+    setSubmitError(null);
+    setSubmitting(false);
     if (quickSshModal.step === 'address') {
       setAddress('');
       setAddressError(null);
@@ -114,23 +118,45 @@ export const SshPasswordModal: React.FC = () => {
       ? `${target.username}@${target.host}`
       : `${target.username}@${target.host}:${target.port}`;
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const isBookmarkOrReconnect = Boolean(target.reconnectPaneId || target.bookmark);
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    submitSshPassword(password, startupCommand);
+    if (submitting) return;
+    setSubmitError(null);
+    setSubmitting(true);
+    try {
+      await submitSshPassword(password, startupCommand);
+    } catch (err: unknown) {
+      setSubmitError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <div className="modal-backdrop">
-      <form className="ssh-password-card" onSubmit={handlePasswordSubmit}>
+      <form
+        className="ssh-password-card"
+        onSubmit={(e) => void handlePasswordSubmit(e)}
+      >
+        {target.bookmark && (
+          <div style={{ fontWeight: 600, fontSize: 13 }}>
+            {t('bookmarkPasswordTitle', { name: target.bookmark.name })}
+          </div>
+        )}
         <input
           ref={passwordInputRef}
           type="password"
           className="ssh-password-input"
           placeholder={t('passwordPromptPlaceholder', { target: targetLabel })}
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            if (submitError) setSubmitError(null);
+          }}
         />
-        {!target.reconnectPaneId && (
+        {!isBookmarkOrReconnect && (
           <input
             type="text"
             placeholder={t('quickSshStartupCmdPlaceholder')}
@@ -139,14 +165,20 @@ export const SshPasswordModal: React.FC = () => {
             style={{ width: '100%', fontSize: 12 }}
           />
         )}
+        {submitError && (
+          <div className="modal-error-banner" role="alert">
+            {submitError}
+          </div>
+        )}
         <div
           className="ssh-password-footer"
           style={{ justifyContent: 'flex-end', gap: 8 }}
         >
-          {!target.reconnectPaneId && (
+          {!isBookmarkOrReconnect && (
             <button
               type="button"
               className="btn-secondary"
+              disabled={submitting}
               onClick={openQuickSshModal}
             >
               {t('back')}
@@ -155,12 +187,13 @@ export const SshPasswordModal: React.FC = () => {
           <button
             type="button"
             className="btn-secondary"
+            disabled={submitting}
             onClick={closeQuickSshModal}
           >
             {t('cancel')}
           </button>
-          <button type="submit" className="btn-primary">
-            {t('ok')}
+          <button type="submit" className="btn-primary" disabled={submitting}>
+            {submitting ? t('connecting') : t('ok')}
           </button>
         </div>
       </form>
