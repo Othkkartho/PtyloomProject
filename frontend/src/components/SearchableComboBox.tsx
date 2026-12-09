@@ -178,12 +178,15 @@ export const SearchableComboBox: React.FC<SearchableComboBoxProps> = ({
                   >
                     <span
                       className="row-label"
-                      style={{ flex: 1, textAlign: 'left' }}
+                      style={{ flex: 1, minWidth: 0, textAlign: 'left' }}
                     >
                       {opt.label}
                     </span>
                     {isSelected && (
-                      <Check size={13} style={{ color: 'var(--accent)' }} />
+                      <Check
+                        size={13}
+                        style={{ color: 'var(--accent)', flexShrink: 0 }}
+                      />
                     )}
                   </button>
                 );
