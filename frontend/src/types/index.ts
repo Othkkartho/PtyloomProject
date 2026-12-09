@@ -450,4 +450,9 @@ export interface SftpTabItem {
   errorMessage?: string;
 }
 
+export interface ImportedRawFile {
+  relative_path: string;
+  data_base64: string;
+}
+
 export type TabItem = TerminalTabItem | SftpTabItem;

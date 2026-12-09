@@ -357,6 +357,8 @@ pub fn run() {
             commands::get_app_version,
             commands::check_for_updates,
             commands::install_app_update,
+            commands::read_import_folder_files,
+            commands::read_putty_registry_sessions,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ptyloom desktop application");

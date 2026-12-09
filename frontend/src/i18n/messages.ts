@@ -313,7 +313,19 @@ export const EN_MESSAGES = {
   importModeLabel: 'Import Mode',
   importModeMerge: 'Merge with existing bookmarks',
   importModeReplace: 'Replace all existing bookmarks',
-  transferDropzoneHint: 'Click here or drag & drop a JSON file',
+  importSourceLabel: 'Import Source',
+  importSourceAuto: 'Auto-detect (Ptyloom JSON / Xshell / PuTTY)',
+  importSourcePtyloom: 'Ptyloom JSON (.json)',
+  importSourceXshell: 'Xshell (.xsh / Sessions folder)',
+  importSourcePutty: 'PuTTY (.reg / session files)',
+  importSelectFolderBtn: 'Select Folder...',
+  importPuttyRegistryBtn: 'Load from PuTTY (Windows)',
+  importDetectedSummary:
+    '{fileName} ({source}) — {folders} folder(s), {bookmarks} bookmark(s)',
+  noValidSessionsErr:
+    'No importable Xshell, PuTTY, or Ptyloom sessions found.',
+  transferDropzoneHint:
+    'Click here or drag & drop files (.json, .xsh, .reg) or folders',
   transferParsedSummary:
     '{fileName} — {folders} folder(s), {bookmarks} bookmark(s)',
   exportDoneMsg:
@@ -805,8 +817,19 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   importModeLabel: '가져오기 방식',
   importModeMerge: '기존 북마크와 병합 (Merge)',
   importModeReplace: '기존 북마크 모두 덮어쓰기 (Replace)',
+  importSourceLabel: '가져오기 원본',
+  importSourceAuto: '자동 감지 (Ptyloom JSON / Xshell / PuTTY)',
+  importSourcePtyloom: 'Ptyloom JSON (.json)',
+  importSourceXshell: 'Xshell (.xsh / Sessions 폴더)',
+  importSourcePutty: 'PuTTY (.reg / 세션 파일)',
+  importSelectFolderBtn: '폴더 선택...',
+  importPuttyRegistryBtn: 'PuTTY에서 불러오기 (Windows)',
+  importDetectedSummary:
+    '{fileName} ({source}) — 폴더 {folders}개, 북마크 {bookmarks}개',
+  noValidSessionsErr:
+    '가져올 수 있는 Xshell, PuTTY 또는 Ptyloom 세션을 찾지 못했습니다.',
   transferDropzoneHint:
-    '여기를 클릭하거나 JSON 파일을 드래그하여 놓으세요',
+    '여기를 클릭하거나 파일(.json, .xsh, .reg) 또는 폴더를 드래그하여 놓으세요',
   transferParsedSummary:
     '{fileName} — 폴더 {folders}개, 북마크 {bookmarks}개',
   exportDoneMsg:

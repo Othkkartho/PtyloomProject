@@ -105,7 +105,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
       {
         heading: 'Folder Tree & Envelope Encryption',
         body: [
-          'Right-click folders or empty space in Session Bookmarks to add nested folders (up to 3 depth levels) or sessions, drag to reorder, or export/import JSON backups via native file dialogs.',
+          'Right-click folders or empty space in Session Bookmarks to add nested folders (up to 3 depth levels) or sessions, drag to reorder, export/import JSON backups, or import existing Xshell (.xsh / Sessions folder) and PuTTY (.reg / Windows Registry) sessions.',
           'A single 256-bit master key resides in your OS keyring while saved passwords are encrypted with AES-256-GCM in SQLite.',
         ],
       },
@@ -265,7 +265,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
       {
         heading: '폴더 트리 & Envelope Encryption 보안',
         body: [
-          '저장 폴더는 최대 3 depth까지 생성 가능하며(3 depth 폴더 아래에는 세션만 추가 가능), 파일 탐색기 형태의 검색 가능한 트리 UI로 빠르게 지정할 수 있습니다.',
+          '저장 폴더는 최대 3 depth까지 생성 가능하며(3 depth 폴더 아래에는 세션만 추가 가능), 파일 탐색기 형태의 검색 가능한 트리 UI로 빠르게 지정할 수 있습니다. JSON 백업 내보내기/가져오기뿐만 아니라 Xshell(.xsh / Sessions 폴더) 및 PuTTY(.reg / Windows 레지스트리) 세션 가져오기도 지원합니다.',
           'OS 기본 키체인에는 256-bit 마스터 키 단 1개만 보관되고, 저장된 비밀번호는 AES-256-GCM으로 암호화되어 SQLite에 저장됩니다.',
         ],
       },

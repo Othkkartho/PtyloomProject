@@ -943,3 +943,192 @@ pub async fn local_fs_remove(path: String, is_dir: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportedRawFile {
+    pub relative_path: String,
+    pub data_base64: String,
+}
+
+const MAX_IMPORT_FILES: usize = 2000;
+const MAX_IMPORT_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+fn is_ignored_import_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(lower.as_str(), ".ds_store" | "desktop.ini" | "thumbs.db")
+}
+
+fn collect_import_folder_files(dir_path: &str) -> Result<Vec<ImportedRawFile>, String> {
+    let root = PathBuf::from(dir_path);
+    if !root.is_dir() {
+        return Err(format!("Selected path is not a directory: {dir_path}"));
+    }
+
+    let mut collected = Vec::new();
+    let mut stack = vec![(root, String::new())];
+
+    while let Some((current_dir, prefix)) = stack.pop() {
+        let entries = std::fs::read_dir(&current_dir).map_err(|e| e.to_string())?;
+        for entry_res in entries {
+            if collected.len() >= MAX_IMPORT_FILES {
+                break;
+            }
+            let entry = match entry_res {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+            let file_type = match entry.file_type() {
+                Ok(ft) => ft,
+                Err(_) => continue,
+            };
+            let name = entry.file_name().to_string_lossy().to_string();
+            if is_ignored_import_filename(&name) {
+                continue;
+            }
+            let rel_path = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+
+            if file_type.is_dir() {
+                stack.push((entry.path(), rel_path));
+                continue;
+            }
+            if !file_type.is_file() {
+                continue;
+            }
+            let meta = match entry.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if meta.len() > MAX_IMPORT_FILE_BYTES {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(entry.path()) {
+                collected.push(ImportedRawFile {
+                    relative_path: rel_path,
+                    data_base64: B64.encode(&bytes),
+                });
+            }
+        }
+    }
+
+    collected.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    Ok(collected)
+}
+
+#[tauri::command]
+pub async fn read_import_folder_files(dir_path: String) -> Result<Vec<ImportedRawFile>, String> {
+    tokio::task::spawn_blocking(move || collect_import_folder_files(&dir_path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn decode_reg_bytes(bytes: &[u8]) -> Result<String, String> {
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let body = &bytes[2..];
+        let mut units = Vec::with_capacity(body.len() / 2);
+        for chunk in body.chunks_exact(2) {
+            units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        }
+        return Ok(String::from_utf16_lossy(&units));
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let body = &bytes[2..];
+        let mut units = Vec::with_capacity(body.len() / 2);
+        for chunk in body.chunks_exact(2) {
+            units.push(u16::from_be_bytes([chunk[0], chunk[1]]));
+        }
+        return Ok(String::from_utf16_lossy(&units));
+    }
+    let trimmed = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    Ok(String::from_utf8_lossy(trimmed).into_owned())
+}
+
+#[tauri::command]
+pub async fn read_putty_registry_sessions() -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        tokio::task::spawn_blocking(|| {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+            let unique = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let tmp_path = std::env::temp_dir()
+                .join(format!("ptyloom-putty-export-{}-{unique}.reg", std::process::id()));
+
+            let output = std::process::Command::new("reg.exe")
+                .args([
+                    "export",
+                    r"HKCU\Software\SimonTatham\PuTTY\Sessions",
+                    tmp_path.to_string_lossy().as_ref(),
+                    "/y",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed to invoke reg.exe: {e}"))?;
+
+            let read_result = if output.status.success() {
+                std::fs::read(&tmp_path)
+                    .map_err(|e| format!("Failed to read exported registry file: {e}"))
+                    .and_then(|bytes| decode_reg_bytes(&bytes))
+            } else {
+                Err(
+                    "No PuTTY sessions found in Windows Registry (HKCU\\Software\\SimonTatham\\PuTTY\\Sessions)."
+                        .to_string(),
+                )
+            };
+
+            let _ = std::fs::remove_file(&tmp_path);
+            read_result
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("PuTTY Windows Registry import is only supported on Windows.".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_reg_bytes_handles_utf16_le_and_utf8() {
+        let mut utf16_le = vec![0xFFu8, 0xFE];
+        for unit in "Windows Registry Editor\r\n".encode_utf16() {
+            utf16_le.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert_eq!(decode_reg_bytes(&utf16_le).unwrap(), "Windows Registry Editor\r\n");
+
+        let utf8_bom = b"\xEF\xBB\xBFWindows Registry Editor\n";
+        assert_eq!(decode_reg_bytes(utf8_bom).unwrap(), "Windows Registry Editor\n");
+    }
+
+    #[test]
+    fn collect_import_folder_files_walks_nested_xsh_directories() {
+        let root = std::env::temp_dir().join(format!(
+            "ptyloom-import-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("Prod/Korea")).unwrap();
+        std::fs::write(root.join("Prod/Korea/web01.xsh"), b"[SSH]\nHost=10.0.0.1\n").unwrap();
+        std::fs::write(root.join("desktop.ini"), b"ignored").unwrap();
+
+        let files = collect_import_folder_files(root.to_string_lossy().as_ref()).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].relative_path, "Prod/Korea/web01.xsh");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

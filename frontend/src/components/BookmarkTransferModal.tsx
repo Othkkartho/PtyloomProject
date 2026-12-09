@@ -1,13 +1,86 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Upload, X } from 'lucide-react';
+import { Download, FolderOpen, MonitorDown, Upload, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import type { BookmarkExportBundle, ImportMode } from '../types';
+import { isMacPlatform } from '../utils/platform';
+import {
+  base64ToBytes,
+  parseExternalImportFiles,
+  type ImportInputFile,
+  type ImportSourceFormat,
+} from '../utils/sessionImporter';
+
+async function readFileAsInput(
+  file: File,
+  relativePathOverride?: string
+): Promise<ImportInputFile> {
+  const buf = await file.arrayBuffer();
+  const rel =
+    relativePathOverride ??
+    ((file as File & { webkitRelativePath?: string }).webkitRelativePath ||
+      file.name);
+  return {
+    relativePath: rel,
+    bytes: new Uint8Array(buf),
+  };
+}
+
+async function collectWebkitEntryFiles(
+  entry: FileSystemEntry,
+  prefix = ''
+): Promise<ImportInputFile[]> {
+  const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+  if (entry.isFile) {
+    const fileEntry = entry as FileSystemFileEntry;
+    const file = await new Promise<File>((resolve, reject) => {
+      fileEntry.file(resolve, reject);
+    });
+    return [await readFileAsInput(file, relPath)];
+  }
+  if (entry.isDirectory) {
+    const dirEntry = entry as FileSystemDirectoryEntry;
+    const reader = dirEntry.createReader();
+    const children: FileSystemEntry[] = [];
+    while (true) {
+      const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => {
+        reader.readEntries(resolve, reject);
+      });
+      if (batch.length === 0) break;
+      children.push(...batch);
+    }
+    const nested = await Promise.all(
+      children.map((child) => collectWebkitEntryFiles(child, relPath))
+    );
+    return nested.flat();
+  }
+  return [];
+}
+
+async function readDroppedInputs(
+  dataTransfer: DataTransfer
+): Promise<ImportInputFile[]> {
+  const items = Array.from(dataTransfer.items ?? []);
+  const entries = items
+    .map((item) => item.webkitGetAsEntry?.() ?? null)
+    .filter((entry): entry is FileSystemEntry => entry !== null);
+
+  if (entries.length > 0 && entries.some((entry) => entry.isDirectory)) {
+    const nested = await Promise.all(
+      entries.map((entry) => collectWebkitEntryFiles(entry))
+    );
+    return nested.flat();
+  }
+
+  const files = Array.from(dataTransfer.files ?? []);
+  return Promise.all(files.map((file) => readFileAsInput(file)));
+}
 
 export const BookmarkTransferModal: React.FC = () => {
   const { t } = useI18n();
   const {
     transport,
+    bookmarkTree,
     bookmarkTransferModal,
     openBookmarkTransfer,
     closeBookmarkTransfer,
@@ -17,11 +90,20 @@ export const BookmarkTransferModal: React.FC = () => {
 
   const [includeSecrets, setIncludeSecrets] = useState(false);
   const [importMode, setImportMode] = useState<ImportMode>('merge');
+  const [importSource, setImportSource] = useState<ImportSourceFormat>('auto');
+  const [rawImportInputs, setRawImportInputs] = useState<{
+    label: string;
+    files: ImportInputFile[];
+  } | null>(null);
   const [parsedBundle, setParsedBundle] = useState<BookmarkExportBundle | null>(
     null
   );
+  const [detectedSource, setDetectedSource] = useState<
+    'ptyloom' | 'xshell' | 'putty' | null
+  >(null);
   const [fileName, setFileName] = useState<string>('');
   const [dragging, setDragging] = useState(false);
+  const [loadingExternal, setLoadingExternal] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -69,30 +151,124 @@ export const BookmarkTransferModal: React.FC = () => {
     }
   };
 
-  const handleReadFile = async (file: File | undefined) => {
-    if (!file) return;
+  const applyImportInputs = (
+    label: string,
+    files: ImportInputFile[],
+    source: ImportSourceFormat,
+    mode: ImportMode
+  ) => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setRawImportInputs({ label, files });
+    try {
+      const result = parseExternalImportFiles(files, {
+        sourceFormat: source,
+        existingBookmarks: bookmarkTree.bookmarks,
+        mode,
+      });
+      setParsedBundle(result.bundle);
+      setDetectedSource(result.detectedSource);
+      setFileName(label);
+    } catch (err: unknown) {
+      setParsedBundle(null);
+      setDetectedSource(null);
+      setFileName('');
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === 'INVALID_PTYLOOM_JSON') {
+        setErrorMsg(t('invalidBookmarkJsonErr'));
+      } else if (msg === 'NO_VALID_SESSIONS') {
+        setErrorMsg(t('noValidSessionsErr'));
+      } else {
+        setErrorMsg(msg);
+      }
+    }
+  };
+
+  const handleReadFiles = async (files: FileList | File[] | null | undefined) => {
+    const list = files ? Array.from(files) : [];
+    if (list.length === 0) return;
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const text = await file.text();
-      const data = JSON.parse(text) as Partial<BookmarkExportBundle>;
-      if (!Array.isArray(data.folders) || !Array.isArray(data.bookmarks)) {
-        throw new Error(t('invalidBookmarkJsonErr'));
-      }
-      setParsedBundle({
-        version: typeof data.version === 'number' ? data.version : 1,
-        exported_at:
-          typeof data.exported_at === 'string'
-            ? data.exported_at
-            : new Date().toISOString(),
-        folders: data.folders,
-        bookmarks: data.bookmarks,
-      });
-      setFileName(file.name);
+      const inputs = await Promise.all(list.map((file) => readFileAsInput(file)));
+      const label =
+        list.length === 1 ? list[0].name : `${list[0].name} (+${list.length - 1})`;
+      applyImportInputs(label, inputs, importSource, importMode);
     } catch (err: unknown) {
       setParsedBundle(null);
+      setDetectedSource(null);
       setFileName('');
       setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDropTransfer = async (dataTransfer: DataTransfer) => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setLoadingExternal(true);
+    try {
+      const inputs = await readDroppedInputs(dataTransfer);
+      if (inputs.length === 0) return;
+      const label =
+        inputs.length === 1
+          ? inputs[0].relativePath
+          : `${inputs[0].relativePath.split('/')[0]} (${inputs.length} files)`;
+      applyImportInputs(label, inputs, importSource, importMode);
+    } catch (err: unknown) {
+      setParsedBundle(null);
+      setDetectedSource(null);
+      setFileName('');
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingExternal(false);
+    }
+  };
+
+  const handleSelectFolder = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setLoadingExternal(true);
+    try {
+      const dirPath = await transport.pickFolderPath();
+      if (!dirPath) return;
+      const rawFiles = await transport.readImportFolderFiles(dirPath);
+      const inputs: ImportInputFile[] = rawFiles.map((f) => ({
+        relativePath: f.relative_path,
+        bytes: base64ToBytes(f.data_base64),
+      }));
+      const baseFolder = dirPath.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || dirPath;
+      applyImportInputs(baseFolder, inputs, importSource, importMode);
+    } catch (err: unknown) {
+      setParsedBundle(null);
+      setDetectedSource(null);
+      setFileName('');
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingExternal(false);
+    }
+  };
+
+  const handleLoadPuttyRegistry = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setLoadingExternal(true);
+    try {
+      const regText = await transport.readPuttyRegistrySessions();
+      const bytes = new TextEncoder().encode(regText);
+      setImportSource('putty');
+      applyImportInputs(
+        'PuTTY Registry',
+        [{ relativePath: 'PuTTY-Registry.reg', bytes }],
+        'putty',
+        importMode
+      );
+    } catch (err: unknown) {
+      setParsedBundle(null);
+      setDetectedSource(null);
+      setFileName('');
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingExternal(false);
     }
   };
 
@@ -172,11 +348,71 @@ export const BookmarkTransferModal: React.FC = () => {
                 <label>{t('importModeLabel')}</label>
                 <select
                   value={importMode}
-                  onChange={(e) => setImportMode(e.target.value as ImportMode)}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as ImportMode;
+                    setImportMode(nextMode);
+                    if (rawImportInputs) {
+                      applyImportInputs(
+                        rawImportInputs.label,
+                        rawImportInputs.files,
+                        importSource,
+                        nextMode
+                      );
+                    }
+                  }}
                 >
                   <option value="merge">{t('importModeMerge')}</option>
                   <option value="replace">{t('importModeReplace')}</option>
                 </select>
+              </div>
+
+              <div className="form-field">
+                <label>{t('importSourceLabel')}</label>
+                <select
+                  value={importSource}
+                  onChange={(e) => {
+                    const nextSource = e.target.value as ImportSourceFormat;
+                    setImportSource(nextSource);
+                    if (rawImportInputs) {
+                      applyImportInputs(
+                        rawImportInputs.label,
+                        rawImportInputs.files,
+                        nextSource,
+                        importMode
+                      );
+                    }
+                  }}
+                >
+                  <option value="auto">{t('importSourceAuto')}</option>
+                  <option value="ptyloom">{t('importSourcePtyloom')}</option>
+                  <option value="xshell">{t('importSourceXshell')}</option>
+                  <option value="putty">{t('importSourcePutty')}</option>
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={loadingExternal}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  onClick={() => void handleSelectFolder()}
+                >
+                  <FolderOpen size={14} />
+                  {t('importSelectFolderBtn')}
+                </button>
+                {!isMacPlatform() && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={loadingExternal}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    onClick={() => void handleLoadPuttyRegistry()}
+                  >
+                    <MonitorDown size={14} />
+                    {t('importPuttyRegistryBtn')}
+                  </button>
+                )}
               </div>
 
               <div
@@ -190,25 +426,44 @@ export const BookmarkTransferModal: React.FC = () => {
                 onDrop={(e) => {
                   e.preventDefault();
                   setDragging(false);
-                  void handleReadFile(e.dataTransfer.files[0]);
+                  void handleDropTransfer(e.dataTransfer);
                 }}
               >
                 <Upload size={18} />
                 <div>
                   {parsedBundle
-                    ? t('transferParsedSummary', {
-                        fileName,
-                        folders: parsedBundle.folders.length,
-                        bookmarks: parsedBundle.bookmarks.length,
-                      })
+                    ? detectedSource
+                      ? t('importDetectedSummary', {
+                          fileName,
+                          source:
+                            detectedSource === 'xshell'
+                              ? 'Xshell'
+                              : detectedSource === 'putty'
+                                ? 'PuTTY'
+                                : 'Ptyloom',
+                          folders: parsedBundle.folders.length,
+                          bookmarks: parsedBundle.bookmarks.length,
+                        })
+                      : t('transferParsedSummary', {
+                          fileName,
+                          folders: parsedBundle.folders.length,
+                          bookmarks: parsedBundle.bookmarks.length,
+                        })
                     : t('transferDropzoneHint')}
                 </div>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".json,application/json"
+                  multiple
+                  accept={
+                    importSource === 'ptyloom'
+                      ? '.json,application/json'
+                      : importSource === 'xshell'
+                        ? '.xsh'
+                        : undefined
+                  }
                   hidden
-                  onChange={(e) => void handleReadFile(e.target.files?.[0])}
+                  onChange={(e) => void handleReadFiles(e.target.files)}
                 />
               </div>
             </div>

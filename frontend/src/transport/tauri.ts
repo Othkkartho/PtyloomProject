@@ -10,6 +10,7 @@ import type {
   FileFilterSpec,
   Folder,
   HostMenuEvent,
+  ImportedRawFile,
   ImportMode,
   LocalFsEntry,
   LocalFsInfo,
@@ -405,6 +406,14 @@ export class TauriTransport implements AppTransport {
 
   async pickFolderPath(): Promise<string | null> {
     return invoke<string | null>('pick_folder_path');
+  }
+
+  async readImportFolderFiles(dirPath: string): Promise<ImportedRawFile[]> {
+    return invoke<ImportedRawFile[]>('read_import_folder_files', { dirPath });
+  }
+
+  async readPuttyRegistrySessions(): Promise<string> {
+    return invoke<string>('read_putty_registry_sessions');
   }
 
   async getAppVersion(): Promise<string> {
