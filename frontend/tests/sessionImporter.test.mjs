@@ -1,0 +1,205 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildBookmarkBundleFromParsedSessions,
+  clampFolderSegments,
+  decodeTextBytes,
+  normalizeEncodingName,
+  parseExternalImportFiles,
+  parsePuttyRegExport,
+  parsePuttySessionFile,
+  parseXshellSession,
+} from '../src/utils/sessionImporter.ts';
+
+function toUtf8Bytes(text) {
+  return new TextEncoder().encode(text);
+}
+
+function toUtf16LeWithBom(text) {
+  const buf = new Uint8Array(2 + text.length * 2);
+  buf[0] = 0xff;
+  buf[1] = 0xfe;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    buf[2 + i * 2] = code & 0xff;
+    buf[2 + i * 2 + 1] = code >> 8;
+  }
+  return buf;
+}
+
+test('decodeTextBytes handles UTF-16LE BOM and UTF-8', () => {
+  const sample = 'Windows Registry Editor Version 5.00\r\n"HostName"="10.0.0.5"';
+  assert.equal(decodeTextBytes(toUtf16LeWithBom(sample)), sample);
+  assert.equal(decodeTextBytes(toUtf8Bytes('Host=example.com')), 'Host=example.com');
+});
+
+test('normalizeEncodingName maps client encodings to Ptyloom options', () => {
+  assert.equal(normalizeEncodingName('CP949'), 'euc-kr');
+  assert.equal(normalizeEncodingName('UTF-8'), 'utf-8');
+  assert.equal(normalizeEncodingName('Shift-JIS'), 'shift_jis');
+  assert.equal(normalizeEncodingName('unknown-enc'), 'utf-8');
+});
+
+test('parseXshellSession parses SSH, Telnet, Serial, folders, and tunneling', () => {
+  const sshXsh = `
+[SessionInfo]
+Description=Production web server
+[CONNECTION]
+Protocol=SSH
+Host=192.168.10.50
+Port=2222
+KeepAliveInterval=30
+[CONNECTION:AUTHENTICATION]
+UserName=deploy
+Method=Public Key
+UserKey=C:\\keys\\prod_ed25519
+[CONNECTION:SSH:TUNNELING]
+Tunnel0=0,127.0.0.1,8080,10.0.0.10,80
+[TERMINAL]
+Encoding=EUC-KR
+`;
+  const parsed = parseXshellSession(sshXsh, 'Prod/APAC/Korea/Seoul/web01.xsh');
+  assert.ok(parsed);
+  assert.deepEqual(parsed.folderSegments, ['Prod', 'APAC', 'Korea', 'Seoul']);
+  assert.equal(parsed.name, 'web01');
+  assert.equal(parsed.protocol, 'ssh');
+  assert.equal(parsed.host, '192.168.10.50');
+  assert.equal(parsed.port, 2222);
+  assert.equal(parsed.username, 'deploy');
+  assert.equal(parsed.auth_type, 'private_key');
+  assert.equal(parsed.key_path, 'C:\\keys\\prod_ed25519');
+  assert.equal(parsed.encoding, 'euc-kr');
+  assert.equal(parsed.keepalive_interval_secs, 30);
+  assert.equal(parsed.notes, 'Production web server');
+  assert.equal(parsed.port_forwards.length, 1);
+  assert.equal(parsed.port_forwards[0].kind, 'local');
+  assert.equal(parsed.port_forwards[0].bind_port, 8080);
+
+  const serialXsh = `
+[CONNECTION]
+Protocol=SERIAL
+[CONNECTION:SERIAL]
+Port=COM4
+BaudRate=9600
+`;
+  const serialParsed = parseXshellSession(serialXsh, 'switch.xsh');
+  assert.ok(serialParsed);
+  assert.equal(serialParsed.protocol, 'serial');
+  assert.equal(serialParsed.serial_port, 'COM4');
+  assert.equal(serialParsed.baud_rate, 9600);
+});
+
+test('parsePuttyRegExport handles UTF-16 reg text, URL-encoded names, user@host, and port forwards', () => {
+  const regText = `Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Default%20Settings]
+"HostName"=""
+"PortNumber"=dword:00000016
+
+[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Dev%20Bastion]
+"Protocol"="ssh"
+"HostName"="ops@bastion.internal"
+"PortNumber"=dword:000008ae
+"PublicKeyFile"="C:\\\\Users\\\\dev\\\\.ssh\\\\id_ed25519.ppk"
+"LineCodePage"="UTF-8"
+"PingIntervalSecs"=dword:0000001e
+"PortForwardings"="L8443=10.1.0.5:443,D1080="
+
+[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Serial%20Console]
+"Protocol"="serial"
+"SerialLine"="COM5"
+"SerialSpeed"=dword:0001c200
+`;
+  const sessions = parsePuttyRegExport(regText);
+  assert.equal(sessions.length, 2);
+
+  assert.equal(sessions[0].name, 'Dev Bastion');
+  assert.equal(sessions[0].username, 'ops');
+  assert.equal(sessions[0].host, 'bastion.internal');
+  assert.equal(sessions[0].port, 2222);
+  assert.equal(sessions[0].auth_type, 'private_key');
+  assert.equal(sessions[0].key_path, 'C:\\Users\\dev\\.ssh\\id_ed25519.ppk');
+  assert.equal(sessions[0].keepalive_interval_secs, 30);
+  assert.equal(sessions[0].port_forwards.length, 2);
+  assert.equal(sessions[0].port_forwards[0].kind, 'local');
+  assert.equal(sessions[0].port_forwards[1].kind, 'dynamic');
+
+  assert.equal(sessions[1].name, 'Serial Console');
+  assert.equal(sessions[1].protocol, 'serial');
+  assert.equal(sessions[1].serial_port, 'COM5');
+  assert.equal(sessions[1].baud_rate, 115200);
+});
+
+test('parsePuttySessionFile parses extensionless Linux/macOS PuTTY session files', () => {
+  const sessionText = `Protocol=ssh
+HostName=10.20.30.40
+PortNumber=22
+UserName=ubuntu
+LineCodePage=CP949
+`;
+  const parsed = parsePuttySessionFile(sessionText, 'Linux/staging%20api');
+  assert.ok(parsed);
+  assert.deepEqual(parsed.folderSegments, ['Linux']);
+  assert.equal(parsed.name, 'staging api');
+  assert.equal(parsed.host, '10.20.30.40');
+  assert.equal(parsed.username, 'ubuntu');
+  assert.equal(parsed.encoding, 'euc-kr');
+});
+
+test('buildBookmarkBundleFromParsedSessions clamps folder depth to 3 and disambiguates duplicate names', () => {
+  assert.deepEqual(clampFolderSegments(['L1', 'L2', 'L3', 'L4', 'L5']), ['L1', 'L2', 'L3 / L4 / L5']);
+
+  const bundle = buildBookmarkBundleFromParsedSessions(
+    [
+      {
+        folderSegments: ['L1', 'L2', 'L3', 'L4'],
+        name: 'web01',
+        protocol: 'ssh',
+        host: '10.0.0.1',
+        port: 22,
+        port_forwards: [],
+        notes: '',
+      },
+      {
+        folderSegments: [],
+        name: 'web01',
+        protocol: 'ssh',
+        host: '10.0.0.2',
+        port: 22,
+        port_forwards: [],
+        notes: '',
+      },
+    ],
+    {
+      mode: 'merge',
+      existingBookmarks: [
+        {
+          id: 'existing-1',
+          folder_id: null,
+          name: 'web01',
+          protocol: 'ssh',
+          port_forwards: [],
+          notes: '',
+        },
+      ],
+    },
+  );
+
+  assert.equal(bundle.folders.length, 3);
+  assert.equal(bundle.folders[2].name, 'L3 / L4');
+  assert.deepEqual(
+    bundle.bookmarks.map((b) => b.name),
+    ['web01 (2)', 'web01 (3)'],
+  );
+});
+
+test('parseExternalImportFiles auto-detects Ptyloom JSON, Xshell .xsh, and UTF-16LE PuTTY .reg', () => {
+  const regText = `Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\MyBox]\r\n"HostName"="1.2.3.4"\r\n"Protocol"="ssh"\r\n`;
+  const res = parseExternalImportFiles(
+    [{ relativePath: 'putty.reg', bytes: toUtf16LeWithBom(regText) }],
+    { sourceFormat: 'auto', existingBookmarks: [], mode: 'merge' },
+  );
+  assert.equal(res.detectedSource, 'putty');
+  assert.equal(res.bundle.bookmarks.length, 1);
+  assert.equal(res.bundle.bookmarks[0].name, 'MyBox');
+});

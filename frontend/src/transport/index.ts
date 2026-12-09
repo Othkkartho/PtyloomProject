@@ -8,6 +8,7 @@ import type {
   FileFilterSpec,
   Folder,
   HostMenuEvent,
+  ImportedRawFile,
   ImportMode,
   LocalFsEntry,
   LocalFsInfo,
@@ -134,6 +135,8 @@ export interface AppTransport {
     filters: FileFilterSpec[]
   ): Promise<string | null>;
   pickFolderPath(): Promise<string | null>;
+  readImportFolderFiles(dirPath: string): Promise<ImportedRawFile[]>;
+  readPuttyRegistrySessions(): Promise<string>;
   getAppVersion(): Promise<string>;
   checkForUpdates(): Promise<UpdateCheckResult>;
   installAppUpdate(downloadUrl: string, assetName: string): Promise<void>;
