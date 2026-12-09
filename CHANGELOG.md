@@ -8,6 +8,15 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.8.2] - 2026-12-09
+
+### Added
+- **Xshell & PuTTY Session Import (`BookmarkTransferModal`, `sessionImporter`)**: Added support for importing Xshell (`.xsh` files or a `Sessions` folder preserving nested subfolders clamped to depth 3) and PuTTY (`.reg` exports, Unix/macOS session files, or direct Windows Registry import from `HKCU\Software\SimonTatham\PuTTY\Sessions`) into Session Bookmarks with automatic format detection, encoding normalization (`UTF-16LE` / `UTF-8` / `CP949`), and merge/replace duplicate-name disambiguation.
+
+### Fixed
+- **Initial Linux SSH Line Wrap & PTY Size Sync**: Loaded xterm's `WebglAddon` before running the initial `FitAddon.fit()` so initial `cols`/`rows` reflect WebGL cell metrics, added container dimension guards (`canFitContainer`) and resize deduplication (`shouldSendTerminalResize`), forced a post-handshake PTY size sync (plus rAF / delayed / font-ready settlement syncs) when `createSession` resolves, and routed font/appearance setting updates through `fitAndResizeTerminal` so freshly connected SSH shells wrap lines cleanly without overwriting line starts.
+- **Settings Combobox Clipping (`SearchableComboBox`, `app.css`)**: Constrained `.obsidian-setting-control` text/number/password/select minimum widths to direct children (`>`) so nested search inputs inside `.searchable-combobox-popover` no longer push dropdown rows past narrow containers, aligned popovers cleanly (`right: 0; left: auto; min-width: 100%;`), and ensured labels and active checkmarks align and shrink properly.
+
 ## [0.8.1] - 2026-12-08
 
 ### Fixed
