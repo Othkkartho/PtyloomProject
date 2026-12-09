@@ -8,6 +8,13 @@ import type { AppTransport } from '../transport';
 import type { AppSettings, SessionConfig, SessionId } from '../types';
 import { isAppShortcutEvent, isMacPlatform } from './platform';
 
+import {
+  canFitContainer,
+  normalizeTerminalDimensions,
+  shouldSendTerminalResize,
+  type TerminalDimensions,
+} from './terminalResize';
+
 const LOW_WATERMARK_ACK = 64 * 1024;
 
 interface RegistryEntry {
@@ -16,6 +23,8 @@ interface RegistryEntry {
   searchAddon: SearchAddon;
   hostEl: HTMLDivElement;
   sessionId: SessionId | null;
+  lastSentSize: TerminalDimensions | null;
+  pendingSyncTimers: Array<() => void>;
   transport: AppTransport;
   disposed: boolean;
   disposeDataSub: () => void;
@@ -190,8 +199,6 @@ export function ensureAndAttachTerminal(
     }
     return true;
   });
-  fitAddon.fit();
-
   try {
     const webglAddon = new WebglAddon();
     webglAddon.onContextLoss(() => {
@@ -200,6 +207,10 @@ export function ensureAndAttachTerminal(
     term.loadAddon(webglAddon);
   } catch {
     // Fallback to default canvas/DOM renderer when WebGL context limit is hit
+  }
+
+  if (canFitContainer(hostEl)) {
+    fitAddon.fit();
   }
 
   const encoder = new TextEncoder();
@@ -211,6 +222,8 @@ export function ensureAndAttachTerminal(
     searchAddon,
     hostEl,
     sessionId: null,
+    lastSentSize: null,
+    pendingSyncTimers: [],
     transport,
     disposed: false,
     disposeDataSub: () => {},
@@ -325,6 +338,24 @@ export function ensureAndAttachTerminal(
         transport.ack(sid, ackPendingBytes);
         ackPendingBytes = 0;
       }
+      // Sync remote PTY dimensions immediately after session handshake completes,
+      // then re-sync after layout/font settlement so initial SSH shells wrap cleanly.
+      fitAndResizeTerminal(paneId, true);
+      const rafId = requestAnimationFrame(() => fitAndResizeTerminal(paneId));
+      const timerId = window.setTimeout(() => fitAndResizeTerminal(paneId), 150);
+      let cancelled = false;
+      entry.pendingSyncTimers.push(
+        () => cancelAnimationFrame(rafId),
+        () => window.clearTimeout(timerId),
+        () => {
+          cancelled = true;
+        },
+      );
+      if (document.fonts?.ready) {
+        void document.fonts.ready.then(() => {
+          if (!cancelled) fitAndResizeTerminal(paneId);
+        });
+      }
       callbacks.onSessionReady(sid);
     })
     .catch((err: unknown) => {
@@ -343,16 +374,15 @@ export function detachTerminal(paneId: string): void {
   }
 }
 
-export function fitAndResizeTerminal(paneId: string): void {
+export function fitAndResizeTerminal(paneId: string, force = false): void {
   const entry = registry.get(paneId);
   if (!entry || entry.disposed) return;
-  if (!entry.hostEl.isConnected) return;
+  if (!canFitContainer(entry.hostEl)) return;
   entry.fitAddon.fit();
-  if (entry.sessionId !== null) {
-    void entry.transport.resize(entry.sessionId, {
-      cols: Math.max(2, entry.term.cols),
-      rows: Math.max(2, entry.term.rows),
-    });
+  const dims = normalizeTerminalDimensions(entry.term.cols, entry.term.rows);
+  if (shouldSendTerminalResize(entry.sessionId, dims, entry.lastSentSize, force)) {
+    entry.lastSentSize = dims;
+    void entry.transport.resize(entry.sessionId!, dims);
   }
 }
 
@@ -403,7 +433,7 @@ export function applySettingsToAllTerminals(settings: AppSettings): void {
     rightClickPaste: settings.right_click_paste ?? true,
   };
   const theme = getThemePreset(settings.theme, settings.custom_themes);
-  registry.forEach((entry) => {
+  registry.forEach((entry, paneId) => {
     if (entry.disposed) return;
     entry.term.options.theme = theme.xterm;
     entry.term.options.fontFamily = settings.font_family;
@@ -411,9 +441,7 @@ export function applySettingsToAllTerminals(settings: AppSettings): void {
     entry.term.options.cursorStyle = settings.cursor_style;
     entry.term.options.cursorBlink = settings.cursor_blink;
     entry.term.options.scrollback = settings.scrollback;
-    if (entry.hostEl.isConnected) {
-      entry.fitAddon.fit();
-    }
+    fitAndResizeTerminal(paneId);
   });
 }
 
@@ -421,6 +449,8 @@ export function disposeTerminal(paneId: string): void {
   const entry = registry.get(paneId);
   if (!entry) return;
   entry.disposed = true;
+  entry.pendingSyncTimers.forEach((cancel) => cancel());
+  entry.pendingSyncTimers = [];
   entry.disposeDataSub();
   entry.disposeTitleSub();
   entry.disposeOsc7Sub();
