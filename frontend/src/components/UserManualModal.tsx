@@ -55,7 +55,7 @@ export const UserManualModal: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <BookOpen size={16} />
             <span>{t('manualModalTitle')}</span>
-            <span className="mode-badge">v0.8.2</span>
+            <span className="mode-badge">v0.8.3</span>
           </div>
           <button className="icon-btn" onClick={() => setManualOpen(false)}>
             <X size={16} />
