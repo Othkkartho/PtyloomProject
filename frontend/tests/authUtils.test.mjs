@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bookmarkNeedsPasswordPrompt } from '../src/utils/authUtils.ts';
+import {
+  bookmarkNeedsPasswordPrompt,
+  shouldAutoSaveBookmarkPassword,
+} from '../src/utils/authUtils.ts';
 
 test('prompts password only for SSH password bookmarks without saved credential', () => {
   assert.equal(
@@ -49,6 +52,33 @@ test('prompts password only for SSH password bookmarks without saved credential'
       auth_type: null,
       credential_id: null,
     }),
+    false
+  );
+});
+
+test('shouldAutoSaveBookmarkPassword saves only after successful password-auth connection without saved credential', () => {
+  const missingPwBm = {
+    protocol: 'ssh',
+    auth_type: 'password',
+    credential_id: null,
+  };
+  assert.equal(shouldAutoSaveBookmarkPassword(missingPwBm, 'secret123', true), true);
+  assert.equal(shouldAutoSaveBookmarkPassword(missingPwBm, 'secret123', false), false);
+  assert.equal(shouldAutoSaveBookmarkPassword(missingPwBm, '', true), false);
+  assert.equal(
+    shouldAutoSaveBookmarkPassword(
+      { protocol: 'ssh', auth_type: 'password', credential_id: 'cred-1' },
+      'secret123',
+      true
+    ),
+    false
+  );
+  assert.equal(
+    shouldAutoSaveBookmarkPassword(
+      { protocol: 'ssh', auth_type: 'none', credential_id: null },
+      'secret123',
+      true
+    ),
     false
   );
 });

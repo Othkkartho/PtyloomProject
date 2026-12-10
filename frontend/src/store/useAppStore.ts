@@ -6,10 +6,14 @@ import {
   focusTerminal,
 } from '../utils/terminalRegistry';
 import { reorderTabsList } from '../utils/tabOrder';
-import { bookmarkNeedsPasswordPrompt } from '../utils/authUtils';
+import {
+  bookmarkNeedsPasswordPrompt,
+  shouldAutoSaveBookmarkPassword,
+} from '../utils/authUtils';
 import {
   canSplitPaneAt,
   collectPanes,
+  findAdjacentPane,
   findPane,
   firstPane,
   insertSplitAtPane,
@@ -17,6 +21,7 @@ import {
   resolveTabTitle,
   swapPanesInTree,
   updateSplitRatioInTree,
+  type PaneNavigationDirection,
 } from '../utils/splitTree';
 export { canSplitPaneAt, collectPanes };
 import type {
@@ -51,6 +56,7 @@ import type {
   TabItem,
   TerminalTabItem,
   TreeReorderRequest,
+  UpdateCheckResult,
   WorkspaceState,
 } from '../types';
 
@@ -551,7 +557,7 @@ interface AppState {
     title: string,
     config: SessionConfig,
     bookmarkId?: string | null
-  ) => void;
+  ) => string;
   openLocalTab: () => void;
   setActiveTab: (tabId: string) => void;
   cycleTab: (direction: 1 | -1) => void;
@@ -561,6 +567,7 @@ interface AppState {
     position: 'before' | 'after'
   ) => void;
   setActivePane: (paneId: string) => void;
+  navigateSplitPane: (direction: PaneNavigationDirection) => boolean;
   closeTab: (tabId: string) => void;
   closePane: (tabId: string, paneId: string) => void;
   requestCloseTab: (tabId: string) => void;
@@ -663,7 +670,25 @@ interface AppState {
   reconnectSftpTab: (tabId: string) => Promise<void>;
   updateSettings: (settings: AppSettings) => Promise<void>;
   getActivePane: () => PaneNode | null;
+
+  // Startup auto-update notification & confirmation modal
+  availableUpdate: UpdateCheckResult | null;
+  updateNotificationDismissed: boolean;
+  updateConfirmOpen: boolean;
+  updateInstalling: boolean;
+  updateInstallError: string | null;
+  checkForUpdatesInBackground: () => Promise<void>;
+  setAvailableUpdate: (res: UpdateCheckResult | null) => void;
+  dismissUpdateNotification: () => void;
+  openUpdateConfirm: () => void;
+  closeUpdateConfirm: () => void;
+  confirmAndInstallUpdate: () => Promise<void>;
 }
+
+const pendingBookmarkPasswordSaves = new Map<
+  string,
+  { bookmarkId: string; password: string }
+>();
 
 let workspaceSaveTimer: number | undefined;
 
@@ -832,6 +857,12 @@ export const useAppStore = create<AppState>((set, get) => {
     searchPaneId: null,
     draggingItem: null,
 
+    availableUpdate: null,
+    updateNotificationDismissed: false,
+    updateConfirmOpen: false,
+    updateInstalling: false,
+    updateInstallError: null,
+
     initialize: async () => {
       const { transport } = get();
       try {
@@ -866,6 +897,7 @@ export const useAppStore = create<AppState>((set, get) => {
           masterPasswordEnabled: mpStatus.enabled && mpStatus.configured,
           workspaceHydrated: true,
         });
+        void get().checkForUpdatesInBackground();
       } catch (err) {
         console.warn('Initial load deferred:', err);
         const fallbackPane = makePane('Local Shell', createLocalPtyConfig());
@@ -905,6 +937,7 @@ export const useAppStore = create<AppState>((set, get) => {
         workspaceHydrated: true,
       });
       applySettingsToAllTerminals(normalized);
+      void get().checkForUpdatesInBackground();
       return true;
     },
 
@@ -964,6 +997,7 @@ export const useAppStore = create<AppState>((set, get) => {
         activePaneId: pane.id,
       }));
       scheduleSaveWorkspaceState();
+      return pane.id;
     },
 
     openLocalTab: () => {
@@ -1020,11 +1054,30 @@ export const useAppStore = create<AppState>((set, get) => {
       scheduleSaveWorkspaceState();
     },
 
+    navigateSplitPane: (direction) => {
+      const { tabs, activeTabId, activePaneId } = get();
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab || !isTerminalTab(tab)) return false;
+      const originId =
+        activePaneId && findPane(tab.root, activePaneId)
+          ? activePaneId
+          : firstPane(tab.root).id;
+      const nextId = findAdjacentPane(tab.root, originId, direction);
+      if (!nextId || nextId === originId) return false;
+      set({ activePaneId: nextId });
+      focusTerminal(nextId);
+      scheduleSaveWorkspaceState();
+      return true;
+    },
+
     closeTab: (tabId) => {
       const { tabs, activeTabId } = get();
       const target = tabs.find((t) => t.id === tabId);
       if (target && isTerminalTab(target)) {
-        collectPanes(target.root).forEach((p) => disposeTerminal(p.id));
+        collectPanes(target.root).forEach((p) => {
+          pendingBookmarkPasswordSaves.delete(p.id);
+          disposeTerminal(p.id);
+        });
       } else if (target && isSftpTab(target) && target.sessionId !== null) {
         void get().transport.close(target.sessionId);
       }
@@ -1050,6 +1103,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     closePane: (tabId, paneId) => {
+      pendingBookmarkPasswordSaves.delete(paneId);
       const { tabs } = get();
       const tab = tabs.find((t) => t.id === tabId);
       if (!tab || !isTerminalTab(tab)) return;
@@ -1224,6 +1278,25 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setPaneSession: (paneId, sessionId, status, errorMessage) => {
+      const pendingSave = pendingBookmarkPasswordSaves.get(paneId);
+      if (status === 'connected' && pendingSave) {
+        pendingBookmarkPasswordSaves.delete(paneId);
+        const latestBm = get().bookmarkTree.bookmarks.find(
+          (b) => b.id === pendingSave.bookmarkId
+        );
+        if (
+          latestBm &&
+          shouldAutoSaveBookmarkPassword(latestBm, pendingSave.password, true)
+        ) {
+          void get().saveBookmark(
+            { ...latestBm, auth_type: 'password' },
+            pendingSave.password
+          );
+        }
+      } else if (status === 'error' || status === 'closed') {
+        pendingBookmarkPasswordSaves.delete(paneId);
+      }
+
       set((s) => ({
         tabs: s.tabs.map((t) =>
           isTerminalTab(t)
@@ -1940,12 +2013,24 @@ export const useAppStore = create<AppState>((set, get) => {
           const user = bm.username?.trim();
           const hostLabel = user ? `${user}@${host}:${port}` : `${host}:${port}`;
           const sid = await get().transport.createSftpSession(bm.id, password);
+          let savedSecret = false;
+          if (shouldAutoSaveBookmarkPassword(bm, password, true)) {
+            try {
+              await get().saveBookmark(
+                { ...bm, auth_type: 'password' },
+                password
+              );
+              savedSecret = true;
+            } catch (err) {
+              console.warn('Auto-save bookmark password failed:', err);
+            }
+          }
           await get().transport.openDualSftpWindow({
             bookmarkId: bm.id,
             bookmarkName: bm.name,
             hostLabel,
             sessionId: sid,
-            needsPasswordPrompt: true,
+            needsPasswordPrompt: !savedSecret,
           });
           set({ quickSshModal: null });
           return;
@@ -1995,12 +2080,24 @@ export const useAppStore = create<AppState>((set, get) => {
               activeTabId: targetTabId,
               activePaneId: newPane.id,
             });
+            if (shouldAutoSaveBookmarkPassword(bm, password, true)) {
+              pendingBookmarkPasswordSaves.set(newPane.id, {
+                bookmarkId: bm.id,
+                password,
+              });
+            }
             scheduleSaveWorkspaceState();
             return;
           }
         }
 
-        get().openSessionTab(bm.name, cfg, bm.id);
+        const createdPaneId = get().openSessionTab(bm.name, cfg, bm.id);
+        if (shouldAutoSaveBookmarkPassword(bm, password, true)) {
+          pendingBookmarkPasswordSaves.set(createdPaneId, {
+            bookmarkId: bm.id,
+            password,
+          });
+        }
         return;
       }
 
@@ -2292,6 +2389,62 @@ export const useAppStore = create<AppState>((set, get) => {
         if (found) return found;
       }
       return firstPane(tab.root);
+    },
+
+    checkForUpdatesInBackground: async () => {
+      try {
+        const res = await get().transport.checkForUpdates();
+        if (res.has_update && res.download_url && res.asset_name) {
+          set({ availableUpdate: res, updateNotificationDismissed: false });
+        } else {
+          set({ availableUpdate: null });
+        }
+      } catch {
+        // Ignore network/offline update check failures at startup
+      }
+    },
+
+    setAvailableUpdate: (res) => {
+      if (res && res.has_update && res.download_url && res.asset_name) {
+        set({ availableUpdate: res, updateNotificationDismissed: false });
+      } else {
+        set({ availableUpdate: res });
+      }
+    },
+
+    dismissUpdateNotification: () =>
+      set({ updateNotificationDismissed: true }),
+
+    openUpdateConfirm: () =>
+      set({ updateConfirmOpen: true, updateInstallError: null }),
+
+    closeUpdateConfirm: () => {
+      if (get().updateInstalling) return;
+      set({ updateConfirmOpen: false, updateInstallError: null });
+    },
+
+    confirmAndInstallUpdate: async () => {
+      const upd = get().availableUpdate;
+      if (
+        !upd?.has_update ||
+        !upd.download_url ||
+        !upd.asset_name ||
+        get().updateInstalling
+      ) {
+        return;
+      }
+      set({ updateInstalling: true, updateInstallError: null });
+      try {
+        await get().transport.installAppUpdate(
+          upd.download_url,
+          upd.asset_name
+        );
+      } catch (err: unknown) {
+        set({
+          updateInstalling: false,
+          updateInstallError: err instanceof Error ? err.message : String(err),
+        });
+      }
     },
   };
 });
