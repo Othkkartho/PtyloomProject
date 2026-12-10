@@ -20,6 +20,12 @@ import {
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import { resizeAdjacentColumns } from '../utils/columnResize';
+import {
+  generateUniqueFileName,
+  hasDuplicateEntryName,
+  type SftpConflictAction,
+} from '../utils/sftpConflict';
+import { SftpConflictModal } from './SftpConflictModal';
 import type {
   LocalUploadFile,
   RemoteOsKind,
@@ -181,6 +187,14 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
   const [chmodOctal, setChmodOctal] = useState('0644');
   const [chmodErr, setChmodErr] = useState<string | null>(null);
 
+  const sessionConflictPolicyRef = useRef<SftpConflictAction | null>(null);
+  const [pendingConflict, setPendingConflict] = useState<{
+    fileName: string;
+    remoteDir: string;
+    renamedCandidate: string;
+    resolve: (decision: { action: SftpConflictAction; remember: boolean }) => void;
+  } | null>(null);
+
   const sshSessionId =
     effectiveMode === 'dock'
       ? activePane?.protocol === 'ssh' && activePane.sessionId !== null
@@ -189,6 +203,65 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
       : standaloneSessionId ?? null;
 
   currentPathRef.current = path;
+
+  useEffect(() => {
+    sessionConflictPolicyRef.current = null;
+  }, [sshSessionId]);
+
+  const resolveUploadConflict = useCallback(
+    async (
+      sid: SessionId,
+      targetDir: string,
+      originalName: string
+    ): Promise<{ action: SftpConflictAction; resolvedName: string }> => {
+      let existingNames = new Set<string>();
+      try {
+        const list = await transport.sftpListDir(sid, targetDir);
+        existingNames = new Set(list.map((entry) => entry.name));
+      } catch {
+        // Proceed when remote listing is unavailable
+      }
+      if (!hasDuplicateEntryName(originalName, existingNames)) {
+        return { action: 'overwrite', resolvedName: originalName };
+      }
+
+      const remembered = sessionConflictPolicyRef.current;
+      let chosenAction: SftpConflictAction;
+      if (remembered) {
+        chosenAction = remembered;
+      } else {
+        const renamedCandidate = generateUniqueFileName(
+          originalName,
+          existingNames
+        );
+        const decision = await new Promise<{
+          action: SftpConflictAction;
+          remember: boolean;
+        }>((resolve) => {
+          setPendingConflict({
+            fileName: originalName,
+            remoteDir: targetDir,
+            renamedCandidate,
+            resolve,
+          });
+        });
+        setPendingConflict(null);
+        chosenAction = decision.action;
+        if (decision.remember) {
+          sessionConflictPolicyRef.current = decision.action;
+        }
+      }
+
+      if (chosenAction === 'rename') {
+        return {
+          action: 'rename',
+          resolvedName: generateUniqueFileName(originalName, existingNames),
+        };
+      }
+      return { action: chosenAction, resolvedName: originalName };
+    },
+    [transport]
+  );
 
   useEffect(() => {
     const el = rootRef.current;
@@ -292,7 +365,9 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
 
   const updateTransfer = (
     id: string,
-    patch: Partial<Pick<SftpTransferItem, 'status' | 'size' | 'error'>>
+    patch: Partial<
+      Pick<SftpTransferItem, 'fileName' | 'remotePath' | 'status' | 'size' | 'error'>
+    >
   ) => {
     setTransfers((prev) =>
       prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
@@ -321,10 +396,30 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
 
       for (const job of queued) {
         try {
+          const { action, resolvedName } = await resolveUploadConflict(
+            sshSessionId,
+            targetDir,
+            job.file.name
+          );
+          if (action === 'skip') {
+            updateTransfer(job.id, { status: 'skipped' });
+            continue;
+          }
+          const finalRemotePath =
+            action === 'rename'
+              ? joinRemote(targetDir, resolvedName)
+              : job.remotePath;
+          if (action === 'rename') {
+            updateTransfer(job.id, {
+              fileName: resolvedName,
+              remotePath: finalRemotePath,
+            });
+          }
+
           const uploadedBytes = await transport.sftpUploadFromPath(
             sshSessionId,
             job.file.path,
-            job.remotePath
+            finalRemotePath
           );
           updateTransfer(job.id, {
             status: 'success',
@@ -342,7 +437,7 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
         void refresh(targetDir);
       }
     },
-    [sshSessionId, transport, refresh]
+    [sshSessionId, transport, refresh, resolveUploadConflict]
   );
 
   const handlePickAndUpload = async () => {
@@ -379,9 +474,29 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
     for (const job of queued) {
       let transferId: string | null = null;
       try {
+        const { action, resolvedName } = await resolveUploadConflict(
+          sshSessionId,
+          targetDir,
+          job.file.name
+        );
+        if (action === 'skip') {
+          updateTransfer(job.id, { status: 'skipped' });
+          continue;
+        }
+        const finalRemotePath =
+          action === 'rename'
+            ? joinRemote(targetDir, resolvedName)
+            : job.remotePath;
+        if (action === 'rename') {
+          updateTransfer(job.id, {
+            fileName: resolvedName,
+            remotePath: finalRemotePath,
+          });
+        }
+
         transferId = await transport.sftpUploadChunkBegin(
           sshSessionId,
-          job.remotePath
+          finalRemotePath
         );
         for (
           let offset = 0;
@@ -1124,7 +1239,9 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
                             ? t('sftpHistoryPending')
                             : item.status === 'success'
                               ? t('sftpHistorySuccess')
-                              : t('sftpHistoryFailed')}
+                              : item.status === 'skipped'
+                                ? t('sftpStatusSkipped')
+                                : t('sftpHistoryFailed')}
                         </span>
                       </td>
                       <td style={{ whiteSpace: 'nowrap' }}>
@@ -1438,6 +1555,17 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {pendingConflict && (
+        <SftpConflictModal
+          fileName={pendingConflict.fileName}
+          remoteDir={pendingConflict.remoteDir}
+          renamedCandidate={pendingConflict.renamedCandidate}
+          onResolve={(action, remember) =>
+            pendingConflict.resolve({ action, remember })
+          }
+        />
       )}
     </div>
   );

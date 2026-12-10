@@ -1,22 +1,31 @@
-# 03. 데이터 저장소 및 Envelope Encryption 보안 설계
+# 03. 데이터 저장소, 보안 및 외부 세션 Import 설계 (`v0.8.3`)
 
-## 1. 보안 설계 원칙
+## 1. Envelope Encryption 보안 아키텍처
 
-데스크톱 터미널 매니저는 수십~수백 개의 SSH 비밀번호와 개인키 패스프레이즈를 저장합니다. 각 항목마다 OS 키체인(`keyring`)을 직접 호출하면 OS에 따라 반복적인 권한 승인 팝업이 뜨거나 키체인 크기 제한에 걸릴 수 있습니다.
+데스크톱 터미널 매니저는 다수의 SSH 비밀번호와 개인키 패스프레이즈를 안전하게 보관해야 합니다. 항목마다 OS 키체인을 직접 호출하면 OS별 반복 권한 프롬프트가 발생하므로, Ptyloom은 **Envelope Encryption(봉투 암호화)** 구조를 사용합니다.
 
-Ptyloom은 이를 해결하기 위해 **Envelope Encryption(봉투 암호화)** 아키텍처를 채택합니다.
-
-1. **Master Key (KEK)**: OS 기본 키체인(Windows Credential Manager / macOS Keychain / Linux Secret Service)에 **256-bit 마스터 키 단 1개**만 저장합니다.
-2. **Data Encryption**: 모든 비밀번호·패스프레이즈는 고유한 96-bit 랜덤 Nonce와 함께 `AES-256-GCM`으로 암호화한 뒤 SQLite `secrets` 테이블에 저장합니다.
-3. **Memory Hygiene**: 복호화된 평문 버퍼와 마스터 키는 `zeroize::Zeroize`를 통해 스코프 종료 시 메모리에서 즉시 덮어씁니다.
-4. **Headless / Sandbox Fallback**: CI 테스트나 OS 데몬 키체인이 없는 샌드박스 환경에서 실행할 경우, 로컬 키 파일(`.ptyloom-master.key`, Unix `0600` 권한)로 안전하게 폴백합니다.
+1. **Master Key (KEK)**: OS 기본 키체인(Windows Credential Manager / macOS Keychain / Linux Secret Service)에 **256-bit 마스터 키 단 1개**만 보관합니다.
+2. **Data Encryption**: 모든 비밀번호·패스프레이즈는 고유 96-bit 랜덤 Nonce와 함께 `AES-256-GCM`으로 암호화하여 SQLite `secrets` 테이블에 저장합니다.
+3. **Memory Hygiene**: 복호화된 평문 버퍼 및 키 데이터는 `zeroize::Zeroize`를 통해 스코프 종료 시 메모리에서 즉시 덮어씁니다.
+4. **Master Password 실행 잠금**: 사용자가 마스터 패스워드를 설정하면 앱 시작 시 잠금 해제(`unlockWithMasterPassword`) 전까지 모든 세션·북마크·자동 업데이트 확인이 차단됩니다.
 
 ---
 
-## 2. SQLite 스키마 (`ptyloom-storage`)
+## 2. SSH 인증 방식 & 비밀번호 자동 저장 정책 (`v0.8.3`)
+
+| 인증 방식 (`auth_type`) | 동작 방식 |
+|---|---|
+| `none` (인증 방식 없음) | 비밀번호·키 없이 SSH `userauth_none`으로 연결 |
+| `password` (비밀번호 저장됨) | SQLite `secrets`에서 복호화해 즉시 인증 |
+| `password` (비밀번호 미입력) | 북마크 실행 또는 SFTP 연결 시 비밀번호 입력 모달 표시 → **연결 성공 시 `shouldAutoSaveBookmarkPassword` 규칙에 따라 북마크에 암호화 자동 저장** (간편 SSH는 저장하지 않음) |
+| `private_key` | 지정된 개인키 파일 및 선택적 Passphrase로 인증 |
+
+---
+
+## 3. SQLite 스키마 (`ptyloom-storage`)
 
 ```sql
--- 1. 계층형 폴더 트리
+-- 1. 계층형 폴더 트리 (최대 깊이 MAX_FOLDER_DEPTH = 3)
 CREATE TABLE IF NOT EXISTS folders (
     id TEXT PRIMARY KEY,
     parent_id TEXT NULL,
@@ -24,7 +33,7 @@ CREATE TABLE IF NOT EXISTS folders (
     sort_order INTEGER NOT NULL DEFAULT 0
 );
 
--- 2. 멀티 프로토콜 세션 북마크
+-- 2. 멀티 프로토콜 세션 북마크 (유니크 이름 제약: TRIM(name))
 CREATE TABLE IF NOT EXISTS bookmarks (
     id TEXT PRIMARY KEY,
     folder_id TEXT NULL,
@@ -37,12 +46,15 @@ CREATE TABLE IF NOT EXISTS bookmarks (
     cwd TEXT NULL,
     serial_port TEXT NULL,
     baud_rate INTEGER NULL,
-    auth_type TEXT NULL,
+    auth_type TEXT NULL,             -- none | password | private_key
     key_path TEXT NULL,
     credential_id TEXT NULL,
+    encoding TEXT NOT NULL DEFAULT 'utf-8',
     sort_order INTEGER NOT NULL DEFAULT 0,
     port_forwards_json TEXT NOT NULL DEFAULT '[]',
     notes TEXT NOT NULL DEFAULT '',
+    startup_command TEXT NULL,
+    keepalive_interval_secs INTEGER NULL,
     updated_at INTEGER NOT NULL
 );
 
@@ -61,7 +73,7 @@ CREATE TABLE IF NOT EXISTS known_hosts (
     first_seen_at INTEGER NOT NULL
 );
 
--- 5. 사용자 커스터마이징 설정
+-- 5. 사용자 설정 & 워크스페이스 상태
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
@@ -70,10 +82,12 @@ CREATE TABLE IF NOT EXISTS settings (
 
 ---
 
-## 3. SSH 서버 호스트 키 검증 (TOFU)
+## 4. Xshell & PuTTY 외부 세션 가져오기 설계 (`v0.8.2+`)
 
-`StorageRepository::verify_or_store_host_key(host_port, algorithm, fingerprint)`는 다음 3가지 상태를 반환합니다.
+![세션 북마크 가져오기 모달](images/05-bookmark-import-modal.png)
 
-- `Trusted`: 기존에 등록된 `known_hosts` 지문과 일치함.
-- `NewlyAdded`: 최초 접속으로 지문을 저장하고 신뢰함(TOFU).
-- `Mismatch { expected, actual }`: 기존 지문과 불일치 — 중간자 공격(MITM) 위험 경고 후 연결을 차단할 수 있습니다.
+- **원본 지원**: Ptyloom JSON 백업(`.json`), **Xshell**(`.xsh` 단일/복수 파일 또는 `Sessions` 폴더 전체), **PuTTY**(`.reg` 레지스트리 내보내기, Unix/macOS 확장자 없는 세션 파일, Windows 레지스트리 직접 조회).
+- **UTF-16LE / CP949 디코딩 (`decodeTextBytes`, `decode_reg_bytes`)**: Windows `reg.exe export`의 UTF-16LE BOM 결과와 레거시 Xshell `.xsh`의 CP949/EUC-KR 파일을 손실 없이 디코딩합니다.
+- **SQLite 제약 준수 (`buildBookmarkBundleFromParsedSessions`)**:
+  - Xshell 4단계 이상 중첩 폴더는 SQLite 3단계 깊이 제한에 맞춰 3단계 폴더명에 `' / '`로 평탄화(`clampFolderSegments`)합니다.
+  - `Merge` 가져오기 시 기존 북마크와 이름이 겹치면 `(2)`, `(3)`을 붙여 `UNIQUE(TRIM(name))` 충돌을 방지합니다.

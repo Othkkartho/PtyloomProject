@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   canSplitPaneAt,
   collectPanes,
+  computeSplitPaneRects,
   countPanes,
+  findAdjacentPane,
   insertSplitAtPane,
   removePaneFromTree,
   resolveTabTitle,
@@ -77,4 +79,34 @@ test('preserves tab title when another pane still matches, and updates on single
   // Swapping panes updates title if previous owner left
   const swapped = swapPanesInTree(p1, 'p1', 'p1');
   assert.equal(resolveTabTitle('test1', swapped), 'test1');
+});
+
+test('findAdjacentPane navigates across 1x2, 2x2, and L-shaped splits', () => {
+  // 2x2 grid:
+  // topLeft (p1)    | topRight (p2)
+  // bottomLeft (p3) | bottomRight (p4)
+  const p1 = mkPane('p1', 's1');
+  const p2 = mkPane('p2', 's2');
+  const p3 = mkPane('p3', 's3');
+  const p4 = mkPane('p4', 's4');
+  let grid = insertSplitAtPane(p1, 'p1', 'horizontal', p2, false, nextId);
+  grid = insertSplitAtPane(grid, 'p1', 'vertical', p3, false, nextId);
+  grid = insertSplitAtPane(grid, 'p2', 'vertical', p4, false, nextId);
+
+  assert.equal(computeSplitPaneRects(grid).length, 4);
+  assert.equal(findAdjacentPane(grid, 'p1', 'right'), 'p2');
+  assert.equal(findAdjacentPane(grid, 'p1', 'down'), 'p3');
+  assert.equal(findAdjacentPane(grid, 'p1', 'left'), null);
+  assert.equal(findAdjacentPane(grid, 'p1', 'up'), null);
+  assert.equal(findAdjacentPane(grid, 'p4', 'left'), 'p3');
+  assert.equal(findAdjacentPane(grid, 'p4', 'up'), 'p2');
+
+  // L-shaped 3-pane layout: left tall p1 + right top p2 / right bottom p3
+  let lShape = insertSplitAtPane(p1, 'p1', 'horizontal', p2, false, nextId);
+  lShape = insertSplitAtPane(lShape, 'p2', 'vertical', p3, false, nextId);
+  assert.equal(findAdjacentPane(lShape, 'p2', 'left'), 'p1');
+  assert.equal(findAdjacentPane(lShape, 'p3', 'left'), 'p1');
+  assert.equal(findAdjacentPane(lShape, 'p1', 'right'), 'p2');
+  assert.equal(findAdjacentPane(lShape, 'p2', 'down'), 'p3');
+  assert.equal(findAdjacentPane(lShape, 'p3', 'up'), 'p2');
 });

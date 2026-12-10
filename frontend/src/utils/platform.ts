@@ -39,7 +39,16 @@ export function isAppShortcutEvent(
   const upper = e.key.toUpperCase();
   if (e.altKey && !e.shiftKey && upper === 'B') return true;
   if (!e.altKey && !e.shiftKey) {
-    if (e.key === ',' || upper === 'W' || upper === 'B' || upper === 'J') {
+    if (
+      e.key === ',' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'ArrowDown' ||
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight' ||
+      upper === 'W' ||
+      upper === 'B' ||
+      upper === 'J'
+    ) {
       return true;
     }
   }

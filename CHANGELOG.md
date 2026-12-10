@@ -8,6 +8,17 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.8.3] - 2026-12-10
+
+### Added
+- **Startup Auto-Update Check & One-Click Prompt (`UpdateNotification`, `useAppStore`)**: Automatically checks GitHub Releases on app launch (after unlock), displays a clickable floating bottom-right notification badge when a newer version is available, and opens a confirmation modal (`Do you want to update?` / `업데이트 하시겠습니까?`) to install immediately without entering Settings.
+- **Directional Split Pane Navigation (`Ctrl+Arrow` / `Cmd+Arrow`)**: Navigate focus seamlessly across recursively split terminal panes using `Ctrl+Up/Down/Left/Right` on Windows/Linux and `Cmd+Up/Down/Left/Right` on macOS via geometric layout partitioning (`computeSplitPaneRects`, `findAdjacentPane`).
+- **SFTP Duplicate Upload Conflict Dialog (`SftpConflictModal`, `sftpConflict`)**: Prompts before overwriting an existing remote filename with options to **Overwrite**, **Save with numbered suffix (`-1`, `-2`, ...)**, or **Skip**, plus a session-scoped checkbox to apply the chosen policy automatically while that SFTP session remains open.
+- **Auto-Save Bookmark Password on Connect**: When an SSH bookmark with Password authentication has no stored credential, entering the password at connect time (terminal or standalone SFTP) now automatically saves the encrypted password into that bookmark once the connection succeeds.
+
+### Documentation
+- Rewrote `README.md`, `README.ko.md`, and `docs/01`–`04` to reflect the complete v0.8.3 architecture and feature set with captured live UI screenshots in `docs/images/`.
+
 ## [0.8.2] - 2026-12-09
 
 ### Added

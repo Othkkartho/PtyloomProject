@@ -305,7 +305,7 @@ export interface SftpTransferItem {
   remotePath: string;
   localPath?: string;
   size: number;
-  status: 'pending' | 'success' | 'failed';
+  status: 'pending' | 'success' | 'failed' | 'skipped';
   error?: string;
   timestamp: number;
 }

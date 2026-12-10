@@ -9,6 +9,7 @@ import type {
   SftpTabItem,
 } from '../types';
 import { isPrimaryModifier } from '../utils/platform';
+import { shouldAutoSaveBookmarkPassword } from '../utils/authUtils';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { SftpTabView } from './SftpTabView';
 
@@ -220,8 +221,28 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
         meta.bookmark_id,
         passwordInput
       );
+      let nextNeedsPrompt = meta.needs_password_prompt;
+      if (meta.needs_password_prompt && passwordInput.length > 0) {
+        try {
+          const tree = await transport.listBookmarkTree();
+          const bm = tree.bookmarks.find((b) => b.id === meta.bookmark_id);
+          if (bm && shouldAutoSaveBookmarkPassword(bm, passwordInput, true)) {
+            await transport.upsertBookmark(
+              { ...bm, auth_type: 'password' },
+              passwordInput
+            );
+            nextNeedsPrompt = false;
+          }
+        } catch (saveErr) {
+          console.warn('Auto-saving bookmark password from SFTP window failed:', saveErr);
+        }
+      }
       await transport.setDualSftpWindowSession(windowId, sid);
-      setMeta((prev) => (prev ? { ...prev, session_id: sid } : prev));
+      setMeta((prev) =>
+        prev
+          ? { ...prev, session_id: sid, needs_password_prompt: nextNeedsPrompt }
+          : prev
+      );
       setTab((prev) =>
         prev
           ? {
