@@ -146,6 +146,15 @@ export const EN_MESSAGES = {
   sftpHistoryPending: 'Pending',
   sftpHistorySuccess: 'Success',
   sftpHistoryFailed: 'Failed',
+  sftpStatusSkipped: 'Skipped',
+  sftpConflictTitle: 'File Already Exists',
+  sftpConflictMessage:
+    '"{fileName}" already exists in "{remoteDir}". How would you like to proceed?',
+  sftpConflictOverwrite: 'Overwrite Existing File',
+  sftpConflictRename: 'Save as "{newName}"',
+  sftpConflictSkip: 'Skip Upload',
+  sftpConflictRememberSession:
+    'Apply this choice for all conflicts during this SFTP session',
   sftpHistoryClearAll: 'Clear All',
   sftpHistoryEmpty: 'No transfer history in this session.',
   sftpHistoryColDirection: 'Type',
@@ -496,6 +505,12 @@ export const EN_MESSAGES = {
     'Ptyloom will automatically close to replace application files and relaunch when the update finishes.',
   updateNoAssetErr:
     'No matching release archive was found for your OS/architecture.',
+  updateAvailableToast: 'Update available: v{version}',
+  updateConfirmTitle: 'Do you want to update?',
+  updateConfirmBody:
+    'Ptyloom v{latest} is ready to install (currently v{current}).',
+  updateConfirmBtn: 'Update Now',
+  updateDismissTooltip: 'Dismiss update notification',
 
   // User Manual
   manualModalTitle: 'Ptyloom User Manual',
@@ -650,6 +665,15 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   sftpHistoryPending: '대기',
   sftpHistorySuccess: '성공',
   sftpHistoryFailed: '실패',
+  sftpStatusSkipped: '건너뜀',
+  sftpConflictTitle: '동일한 파일 이름 확인',
+  sftpConflictMessage:
+    '"{remoteDir}" 위치에 "{fileName}" 파일이 이미 존재합니다. 어떻게 처리할까요?',
+  sftpConflictOverwrite: '덮어쓰기',
+  sftpConflictRename: '다른 이름으로 저장 ({newName})',
+  sftpConflictSkip: '건너뛰기',
+  sftpConflictRememberSession:
+    '현재 SFTP 세션 동안 이 선택을 유지 (다시 묻지 않음)',
   sftpHistoryClearAll: '모두 삭제',
   sftpHistoryEmpty: '현재 SFTP 세션의 전송 히스토리가 없습니다.',
   sftpHistoryColDirection: '유형',
@@ -997,6 +1021,12 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
     '업데이트 적용을 위해 파일 교체 시 실행 중인 Ptyloom이 자동으로 종료되며, 완료 후 다시 실행됩니다.',
   updateNoAssetErr:
     '현재 OS 및 아키텍처에 맞는 릴리즈 파일을 찾을 수 없습니다.',
+  updateAvailableToast: '업데이트가 가능합니다 (v{version})',
+  updateConfirmTitle: '업데이트 하시겠습니까?',
+  updateConfirmBody:
+    '새 버전 v{latest}를 다운로드하여 설치합니다 (현재 v{current}).',
+  updateConfirmBtn: '확인 (업데이트)',
+  updateDismissTooltip: '업데이트 알림 닫기',
 
   // User Manual
   manualModalTitle: 'Ptyloom 사용자 매뉴얼',

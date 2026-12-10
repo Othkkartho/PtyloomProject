@@ -239,6 +239,8 @@ export const SettingsModal: React.FC = () => {
     setMasterPassword,
     disableMasterPassword,
     resetSavedSessions,
+    availableUpdate,
+    setAvailableUpdate,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
@@ -300,7 +302,7 @@ export const SettingsModal: React.FC = () => {
       setMpConfirm('');
       setMpError(null);
       setMpStatusMessage(null);
-      setUpdateResult(null);
+      setUpdateResult(availableUpdate);
       setUpdateError(null);
       setUpdateChecking(false);
       setUpdateInstalling(false);
@@ -308,9 +310,9 @@ export const SettingsModal: React.FC = () => {
       void transport
         .getAppVersion()
         .then(setAppVersion)
-        .catch(() => setAppVersion('0.7.1'));
+        .catch(() => setAppVersion('0.8.3'));
     }
-  }, [settingsOpen, settings, loadSystemFonts, transport]);
+  }, [settingsOpen, settings, loadSystemFonts, transport, availableUpdate]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -426,6 +428,7 @@ export const SettingsModal: React.FC = () => {
     try {
       const res = await transport.checkForUpdates();
       setUpdateResult(res);
+      setAvailableUpdate(res);
     } catch (err: unknown) {
       setUpdateError(err instanceof Error ? err.message : String(err));
     } finally {
