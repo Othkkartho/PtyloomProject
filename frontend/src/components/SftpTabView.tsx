@@ -25,11 +25,18 @@ import { useAppStore } from '../store/useAppStore';
 import type {
   LocalFsEntry,
   RemoteOsKind,
+  SessionId,
   SftpEntry,
   SftpSizeUnit,
   SftpTabItem,
 } from '../types';
 import { resizeAdjacentColumns } from '../utils/columnResize';
+import {
+  generateUniqueFileName,
+  hasDuplicateEntryName,
+  type SftpConflictAction,
+} from '../utils/sftpConflict';
+import { SftpConflictModal } from './SftpConflictModal';
 import {
   getLocalParentPath,
   getLocalPathAncestors,
@@ -66,7 +73,7 @@ interface DualTransferJob {
   remotePath: string;
   isDir: boolean;
   size: number;
-  status: 'queued' | 'active' | 'success' | 'failed';
+  status: 'queued' | 'active' | 'success' | 'failed' | 'skipped';
   error?: string;
   timestamp: number;
   rawFile?: File;
@@ -214,6 +221,13 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   const [jobs, setJobs] = useState<DualTransferJob[]>([]);
   const [queueTab, setQueueTab] = useState<QueueSubTab>('queued');
   const activeWorkerRef = useRef(false);
+  const sessionConflictPolicyRef = useRef<SftpConflictAction | null>(null);
+  const [pendingConflict, setPendingConflict] = useState<{
+    fileName: string;
+    remoteDir: string;
+    renamedCandidate: string;
+    resolve: (decision: { action: SftpConflictAction; remember: boolean }) => void;
+  } | null>(null);
 
   // Context menu & Modals
   const [contextMenu, setContextMenu] = useState<DualContextMenu | null>(null);
@@ -243,6 +257,10 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   remotePathRef.current = remotePath;
   const sessionIdRef = useRef(tab.sessionId);
   sessionIdRef.current = tab.sessionId;
+
+  useEffect(() => {
+    sessionConflictPolicyRef.current = null;
+  }, [tab.sessionId]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -573,16 +591,95 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
       prev.map((j) => (j.id === nextJob.id ? { ...j, status: 'active' } : j))
     );
 
+    const resolveUploadConflict = async (
+      targetDir: string,
+      originalName: string
+    ): Promise<{ action: SftpConflictAction; resolvedName: string }> => {
+      let existingNames = new Set<string>();
+      try {
+        const list = await transport.sftpListDir(sid, targetDir);
+        existingNames = new Set(list.map((entry) => entry.name));
+      } catch {
+        // Proceed when remote listing is unavailable
+      }
+      if (!hasDuplicateEntryName(originalName, existingNames)) {
+        return { action: 'overwrite', resolvedName: originalName };
+      }
+
+      const remembered = sessionConflictPolicyRef.current;
+      let chosenAction: SftpConflictAction;
+      if (remembered) {
+        chosenAction = remembered;
+      } else {
+        const renamedCandidate = generateUniqueFileName(
+          originalName,
+          existingNames
+        );
+        const decision = await new Promise<{
+          action: SftpConflictAction;
+          remember: boolean;
+        }>((resolve) => {
+          setPendingConflict({
+            fileName: originalName,
+            remoteDir: targetDir,
+            renamedCandidate,
+            resolve,
+          });
+        });
+        setPendingConflict(null);
+        chosenAction = decision.action;
+        if (decision.remember) {
+          sessionConflictPolicyRef.current = decision.action;
+        }
+      }
+
+      if (chosenAction === 'rename') {
+        return {
+          action: 'rename',
+          resolvedName: generateUniqueFileName(originalName, existingNames),
+        };
+      }
+      return { action: chosenAction, resolvedName: originalName };
+    };
+
     const run = async () => {
       try {
         let transferredBytes = nextJob.size;
         if (nextJob.direction === 'upload') {
+          const targetDir =
+            getRemoteParentPath(nextJob.remotePath) ?? remotePathRef.current;
+          const { action, resolvedName } = await resolveUploadConflict(
+            targetDir,
+            nextJob.fileName
+          );
+          if (action === 'skip') {
+            setJobs((prev) =>
+              prev.map((j) =>
+                j.id === nextJob.id ? { ...j, status: 'skipped' } : j
+              )
+            );
+            return;
+          }
+          const finalRemotePath =
+            action === 'rename'
+              ? joinRemotePath(targetDir, resolvedName)
+              : nextJob.remotePath;
+          if (action === 'rename') {
+            setJobs((prev) =>
+              prev.map((j) =>
+                j.id === nextJob.id
+                  ? { ...j, fileName: resolvedName, remotePath: finalRemotePath }
+                  : j
+              )
+            );
+          }
+
           if (nextJob.rawFile) {
             let transferId: string | null = null;
             try {
               transferId = await transport.sftpUploadChunkBegin(
                 sid,
-                nextJob.remotePath
+                finalRemotePath
               );
               for (
                 let offset = 0;
@@ -611,10 +708,10 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             transferredBytes = await transport.sftpUploadFromPath(
               sid,
               nextJob.localPath,
-              nextJob.remotePath
+              finalRemotePath
             );
           }
-          const parentRemote = getRemoteParentPath(nextJob.remotePath);
+          const parentRemote = getRemoteParentPath(finalRemotePath);
           if (parentRemote && parentRemote === remotePathRef.current) {
             void loadRemoteDir(parentRemote, sid);
           }
@@ -808,7 +905,8 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     [jobs]
   );
   const successJobs = useMemo(
-    () => jobs.filter((j) => j.status === 'success'),
+    () =>
+      jobs.filter((j) => j.status === 'success' || j.status === 'skipped'),
     [jobs]
   );
 
@@ -1979,7 +2077,9 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                             ? t('sftpStatusActive')
                             : job.status === 'success'
                               ? t('sftpHistorySuccess')
-                              : t('sftpHistoryFailed')}
+                              : job.status === 'skipped'
+                                ? t('sftpStatusSkipped')
+                                : t('sftpHistoryFailed')}
                       </span>
                       {job.error && (
                         <span
@@ -2036,7 +2136,12 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           </div>
 
           <div className="sftp-dual-queue-meta">
-            {jobs.some((j) => j.status === 'failed' || j.status === 'success') && (
+            {jobs.some(
+              (j) =>
+                j.status === 'failed' ||
+                j.status === 'success' ||
+                j.status === 'skipped'
+            ) && (
               <button
                 type="button"
                 className="icon-btn"
@@ -2544,6 +2649,17 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             </form>
           </div>
         </div>
+      )}
+
+      {pendingConflict && (
+        <SftpConflictModal
+          fileName={pendingConflict.fileName}
+          remoteDir={pendingConflict.remoteDir}
+          renamedCandidate={pendingConflict.renamedCandidate}
+          onResolve={(action, remember) =>
+            pendingConflict.resolve({ action, remember })
+          }
+        />
       )}
     </div>
   );
