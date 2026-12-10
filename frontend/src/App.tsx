@@ -11,6 +11,7 @@ import { SftpTabView } from './components/SftpTabView';
 import { SplitLayout } from './components/SplitLayout';
 import { SshPasswordModal } from './components/SshPasswordModal';
 import { TopBar } from './components/TopBar';
+import { UpdateNotification } from './components/UpdateNotification';
 import { UserManualModal } from './components/UserManualModal';
 import { useI18n } from './i18n';
 import {
@@ -40,6 +41,7 @@ export const App: React.FC = () => {
     openManual,
     toggleSearchPane,
     getActivePane,
+    navigateSplitPane,
     requestCloseActiveSession,
     requestAppExit,
   } = useAppStore();
@@ -164,6 +166,35 @@ export const App: React.FC = () => {
         return;
       }
       if (!e.shiftKey && !e.altKey) {
+        if (
+          e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight'
+        ) {
+          const activeEl = document.activeElement as HTMLElement | null;
+          const isFormInput =
+            activeEl &&
+            (activeEl.tagName === 'INPUT' ||
+              activeEl.tagName === 'SELECT' ||
+              (activeEl.tagName === 'TEXTAREA' &&
+                !activeEl.classList.contains('xterm-helper-textarea')));
+          if (!isFormInput) {
+            const dir =
+              e.key === 'ArrowUp'
+                ? 'up'
+                : e.key === 'ArrowDown'
+                  ? 'down'
+                  : e.key === 'ArrowLeft'
+                    ? 'left'
+                    : 'right';
+            if (navigateSplitPane(dir)) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }
+          return;
+        }
         if (key === 'W') {
           e.preventDefault();
           e.stopPropagation();
@@ -232,6 +263,7 @@ export const App: React.FC = () => {
     toggleZoneOpen,
     toggleView,
     getActivePane,
+    navigateSplitPane,
     toggleSearchPane,
   ]);
 
@@ -301,6 +333,7 @@ export const App: React.FC = () => {
       <ConfirmCloseModal />
       <ConfirmDeleteModal />
       <BookmarkTransferModal />
+      <UpdateNotification />
     </div>
   );
 };

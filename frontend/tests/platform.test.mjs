@@ -73,6 +73,28 @@ test('recognizes app shortcuts accurately on Windows and macOS', () => {
     ),
     true
   );
+  // Ctrl+Arrow on Windows, Cmd+Arrow on macOS navigate split panes; Ctrl+Arrow on macOS passes through
+  assert.equal(
+    isAppShortcutEvent(
+      { key: 'ArrowRight', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false },
+      false
+    ),
+    true
+  );
+  assert.equal(
+    isAppShortcutEvent(
+      { key: 'ArrowDown', ctrlKey: false, metaKey: true, shiftKey: false, altKey: false },
+      true
+    ),
+    true
+  );
+  assert.equal(
+    isAppShortcutEvent(
+      { key: 'ArrowLeft', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false },
+      true
+    ),
+    false
+  );
   // Ctrl+C is never swallowed
   assert.equal(
     isAppShortcutEvent(
