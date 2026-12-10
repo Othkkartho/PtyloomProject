@@ -1,11 +1,11 @@
-# 02. 초저지연 스트리밍 및 백프레셔 데이터 흐름 설계
+# 02. 초저지연 스트리밍, PTY 동기화 및 SFTP 전송 흐름 (`v0.8.3`)
 
-## 1. 터미널 I/O의 핵심 난제
+## 1. 터미널 I/O의 핵심 과제
 
-터미널 에뮬레이터는 서로 상충하는 두 가지 성능을 동시에 만족해야 합니다.
+터미널 에뮬레이터는 서로 상충하는 두 가지 요구를 동시에 만족해야 합니다.
 
-1. **초저지연 대화형 입력(Interactive Echo)**: 사용자가 키를 누른 후 1~2ms 이내에 화면에 반영되어야 합니다.
-2. **대량 출력 폭주 제어(Throughput Flood Control)**: `cat huge.log`, `find /`, 대규모 컴파일 로그처럼 초당 수십 MB가 쏟아질 때도 WebView 메인 스레드가 멈추지 않고 `Ctrl+C` 인터럽트가 즉시 동작해야 합니다.
+1. **초저지연 대화형 입력(Interactive Echo)**: 키 입력 후 1~2ms 이내에 화면에 반영되어야 하며, `Ctrl+Arrow` 같은 앱 단축키는 `xterm.js`에 전달되지 않고 창 포커스 전환으로 즉시 가로채야 합니다.
+2. **대량 출력 폭주 제어 및 정확한 초기 줄바꿈**: 대규모 로그 출력 중에도 UI가 멈추지 않고(`FlowController`), 최초 SSH 연결 직후부터 원격 셸이 터미널 열 너비(`cols`/`rows`)를 정확히 인식해 줄바꿈(`TIOCSWINSZ`)을 수행해야 합니다.
 
 ---
 
@@ -19,42 +19,46 @@ sequenceDiagram
     participant Wire as Tauri Binary Channel
     participant Term as xterm.js (WebGL)
 
+    Note over Term: 1. WebglAddon 로드 후 fitAddon.fit() 실행
+    Term->>Target: createSession(effectiveConfig with WebGL cols/rows)
+    Target-->>Term: sessionId 반환
+    Term->>Target: fitAndResizeTerminal(paneId, force=true) + rAF/150ms/fonts.ready sync
     Target->>Pump: Raw bytes (4KB ~ 16KB)
     Pump->>Coal: Bounded mpsc::Sender<Bytes> (cap: 128)
-    Note over Coal: 1. Idle 첫 패킷: 즉시 Flush (< 1ms)<br/>2. 연속 폭주: 최대 64KB 또는 4ms 병합<br/>3. in_flight >= 512KB: 대기 (Backpressure)
-    Coal->>Wire: Raw Binary (No JSON, No Base64)
+    Note over Coal: Idle: 즉시 Flush (< 1ms) / Burst: 64KB or 4ms 병합 / >= 512KB 대기
+    Coal->>Wire: Raw Binary (InvokeResponseBody::Raw, No JSON/Base64)
     Wire->>Term: Uint8Array -> term.write(chunk, cb)
-    Note over Term: xterm.js 내부 스트림 디코더가 UTF-8 경계 복원
-    Term-->>Wire: cb 누적 >= 128KB 시 ACK(bytes)
+    Term-->>Wire: 누적 64KB 도달 시 ack(bytes)
     Wire-->>Coal: FlowController.ack() -> notify_waiters()
 ```
 
 ---
 
-## 3. 5가지 핵심 최적화 기법
+## 3. 핵심 최적화 및 동기화 기법
 
-### 3.1 블로킹 PTY I/O와 Tokio 런타임 격리
-`portable-pty`의 `Read`/`Write`는 OS 파이프에 대한 동기 블로킹 호출입니다. 이를 `tokio` 비동기 워커나 `spawn_blocking` 풀에 묶어두면 다른 비동기 세션이나 Tokio 런타임 종료(`drop`) 시 블로킹 스레드 대기로 멈춤이 발생할 수 있습니다.
-- **해결**: `PtyBackend::spawn()`은 Reader와 Writer 각각을 전용 OS 스레드(`std::thread::Builder`)에 격리하고, 경량 `bytes::Bytes` 채널(`mpsc`)로 비동기 파이프라인과 연결하며, `ChildKiller`를 보유해 세션 종료/`Drop` 시 자식 쉘 프로세스를 즉시 정리합니다.
-- Unix 계열에서는 `pair.slave` 핸들을 `spawn_command` 직후 즉시 `drop(pair.slave)` 하여 자식 프로세스 종료 시 Reader가 즉시 EOF를 받도록 보장합니다.
+### 3.1 WebGL 기반 초기 PTY 크기 동기화 (`terminalRegistry.ts`, `terminalResize.ts`)
+- 과거 `FitAddon.fit()` 이후 `WebglAddon`을 로드하면 셀 픽셀 너비가 미세하게 변하면서 초기 `cols`/`rows`와 실제 렌더링 열 수가 어긋나거나, SSH 비동기 핸드셰이크 완료 전 발생한 `ResizeObserver` 이벤트가 유실되어 긴 줄 입력 시 다음 줄로 내려가지 않고 줄 앞에 덮어써지는 현상이 있었습니다.
+- **해결**:
+  1. `term.open(hostEl)` 직후 `WebglAddon`을 먼저 로드한 뒤 `canFitContainer(hostEl)` 가드를 거쳐 `fitAddon.fit()`을 수행합니다.
+  2. `createSession` 프로미스가 `sessionId`를 반환하는 즉시 `fitAndResizeTerminal(paneId, true)`로 `TIOCSWINSZ` / `window_change`를 강제 전송하고, `requestAnimationFrame` · `150ms` 타이머 · `document.fonts.ready` 시점에 후속 동기화를 수행합니다(`shouldSendTerminalResize`로 동일 크기 중복 RPC 억제).
+  3. 설정(폰트/크기) 변경 시에도 `applySettingsToAllTerminals`가 `fitAndResizeTerminal(paneId)`를 호출해 백엔드 PTY 크기를 함께 갱신합니다.
 
-### 3.2 적응형 출력 병합 (Adaptive Output Coalescing)
-고정 주기(예: 16ms) 배치 전송은 타이핑할 때마다 최대 16ms의 체감 지연을 유발합니다.
-- **Idle 상태 (직전 전송 후 4ms 이상 경과)**: 첫 번째 청크가 도착하면 큐에 이미 들어온 청크만 논블로킹(`try_recv`)으로 흡수한 뒤 **즉시 전송**합니다.
-- **Burst 상태 (4ms 이내 후속 청크 연속 도착)**: `MAX_BATCH_BYTES (64KB)` 또는 `COALESCE_WINDOW (4ms)` 한도까지 `BytesMut`에 병합해 IPC 프레임 오버헤드와 `xterm.js` 파싱 호출 빈도를 대폭 감소시킵니다.
+### 3.2 블로킹 PTY I/O 격리 & 적응형 출력 병합
+- `PtyBackend::spawn()`은 Reader/Writer를 전용 OS 스레드에 격리하고, `Adaptive Coalescer`는 Idle 첫 패킷을 즉시 flush하며 폭주 구간에서는 최대 `64KB` 또는 `4ms` 윈도우로 병합합니다.
+- `FlowController`가 `in_flight` 미확인 바이트를 추적하여 `HIGH_WATERMARK (512KB)`에서 백프레셔를 걸고, 프론트엔드 `term.write` 콜백이 `LOW_WATERMARK (64KB)` 단위로 `ack()`를 돌려 파이프라인을 재개합니다.
+- 입력/제어 루프(`tokio::select! { biased; ... }`)에서 `Write`/`Resize`/`Close`를 항상 출력 수신보다 우선 처리해 대량 출력 중에도 `Ctrl+C`와 리사이즈가 즉시 전달됩니다.
 
-### 3.3 Watermark 기반 백프레셔 (Flow Control)
-생산자(Rust 백엔드)가 소비자(`xterm.js`)보다 빠를 때 메모리 폭증과 UI 프리징을 막기 위한 흐름 제어입니다.
-- `FlowController`가 미확인 전송 바이트 수(`in_flight`)를 원자적으로 추적합니다.
-- `in_flight >= HIGH_WATERMARK (512KB)`에 도달하면 출력 펌프가 `Notify::notified().await`로 대기하며, 이로 인해 Bounded `mpsc`가 채워져 OS PTY 파이프 및 SSH TCP 윈도우까지 자연스럽게 백프레셔가 전파됩니다.
-- 프론트엔드는 `term.write(chunk, callback)`의 `callback`이 실행된 누적 바이트가 `LOW_WATERMARK (128KB)`에 도달할 때마다 `ack(bytes)`를 전송해 파이프라인을 재개합니다.
+---
 
-### 3.4 입력/제어 채널 완전 분리 (`Ctrl+C` 우선순위 보장)
-출력 채널이 백프레셔로 멈춘 상황에서도 사용자의 `Ctrl+C`(`0x03`)나 화면 리사이즈는 즉시 전달되어야 합니다.
-- `PtyBackend`: 별도의 `input_tx`와 Writer 스레드로 분리.
-- `SshBackend`: `tokio::select! { biased; ... }` 구문에서 `ctrl_rx`(Write/Resize/Close) 브랜치를 `channel.wait()` 브랜치보다 항상 먼저 검사합니다.
+## 4. 비동기 청크 SFTP 업로드 & 중복 파일 확인 흐름 (`v0.8.3`)
 
-### 3.5 Zero-JSON / Zero-Base64 바이너리 전송 & UTF-8 안전성
-- **Tauri v2**: `tauri::ipc::Channel<InvokeResponseBody>`에 `InvokeResponseBody::Raw(Vec<u8>)`를 전달하여 JSON/Base64 직렬화를 완전히 생략합니다.
-- **UTF-8 멀티바이트 경계 보호**: Rust에서 `String::from_utf8_lossy`로 변환하면 청크 경계에서 3바이트 한글이나 4바이트 이모지가 손상됩니다. 반드시 Raw `Uint8Array` 그대로 `xterm.write(chunk)`에 넘겨 `xterm.js` 내장 스트림 UTF-8 디코더가 처리하게 합니다.
-- **Broadcast Zero-Copy Fan-out**: `SessionManager::broadcast()`는 입력 `Bytes`를 복제하지 않고 `Bytes::clone()`(참조 카운트 증가)만으로 대상 세션들에 동시 전달합니다.
+![SFTP 중복 파일 확인 흐름](images/04-sftp-upload-conflict.png)
+
+- **비차단 스트리밍 업로드**: 드래그 앤 드롭(`File` 객체) 업로드는 `256KB` 청크 단위로 `sftpUploadChunkBegin` → `sftpUploadChunkWrite` → `sftpUploadChunkFinish` 파이프라인을 통해 백그라운드에서 스트리밍되며, 로컬 파일 경로 기반 업로드는 `sftpUploadFromPath`로 직접 전송됩니다.
+- **전송 직전 원격 중복 검사 (`sftpConflict.ts`, `SftpConflictModal.tsx`)**:
+  - `SftpTabView` 순차 큐 워커와 `SftpDrawer` 업로드 루프가 각 파일 전송 직전 `sftpListDir(sid, targetDir)`로 원격 디렉터리 엔트리를 조회합니다.
+  - 동일 이름이 존재하고 세션 기억 정책(`sessionConflictPolicyRef`)이 없으면 `SftpConflictModal`을 띄워 사용자 결정을 `await` 합니다:
+    - **덮어쓰기 (`overwrite`)**: 기존 원격 경로에 덮어씁니다.
+    - **다른 이름으로 저장 (`rename`)**: `generateUniqueFileName()`이 확장자 앞에 `-1`, `-2` 등을 붙여 충돌 없는 이름(예: `nginx.conf` → `nginx-1.conf`)을 생성합니다.
+    - **건너뛰기 (`skip`)**: 해당 작업을 `skipped` 상태로 전환하고 다음 파일로 넘어갑니다.
+  - 사용자가 *"현재 SFTP 세션 동안 이 선택을 유지"* 를 체크하면 해당 SFTP 세션이 열려 있는 동안 추가 확인창 없이 같은 동작을 자동 적용합니다.

@@ -1,37 +1,51 @@
-# Ptyloom — 멀티 프로토콜 데스크톱 터미널 에뮬레이터 & 세션 매니저
+# Ptyloom — 멀티 프로토콜 데스크톱 터미널 에뮬레이터 & 세션 매니저 (`v0.8.3`)
 
 > 언어: [English (Default)](README.md) | **한국어 (Korean)**
 
-Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `tokio-serial`) 기반의 고성능 코어 엔진과 **Tauri v2 데스크톱 앱(Windows/macOS/Linux)** 으로 구동되는 멀티 프로토콜 터미널 에뮬레이터 및 세션 매니저입니다.
+Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `tokio-serial`) 기반 고성능 코어 엔진과 **Tauri v2** 데스크톱 앱으로 구동되는 멀티 프로토콜 터미널 에뮬레이터 및 세션 매니저입니다.
+
+![Ptyloom 분할 화면 워크스페이스 및 시작 시 자동 업데이트 알림](docs/images/01-workspace-split-update.png)
 
 ---
 
-## 주요 기능
+## 주요 기능 (`v0.8.3`)
 
-- **멀티 프로토콜 세션 관리**
-  - **Local PTY**: Windows PowerShell / CMD, macOS Zsh, Linux Bash 등 네이티브 PTY (`portable-pty`)
-  - **SSH**: 비밀번호 및 개인키(Passphrase 지원) 인증, 연결 직후 자동 실행 명령어, 세션 유지(Keepalive) 주기 입력, 포트 포워딩 인프라 (`russh`, `russh-keys`), 간편 SSH 연결(`Ctrl+Shift+E`, 보안을 위해 비밀번호 기억 기능 미사용)
-  - **SFTP**: 동일 SSH 연결 위에서 멀티플렉싱되는 GUI 파일 탐색기 — 현재 위치/홈 디렉토리 시작, OS별 컬럼(권한·소유자/그룹), 컬럼 정렬, 크기 단위(`B/KB/MB/GB`) 전환, 우클릭 다운로드/이름 변경/권한 변경/삭제, 전송 히스토리 탭, 드래그 앤 드롭 업로드 (`russh-sftp`)
-  - **Serial**: 로컬 시리얼 포트 자동 열거 및 Baud rate 설정 접속 (`tokio-serial`)
-  - **Telnet**: RFC 854 IAC 협상 및 NAWS 창 크기 동기화 지원 (`tokio::net`)
-- **화면·세션 유지 및 인코딩 고정**
-  - **재연결 세션 복원**: 앱 종료 시 열려 있던 탭 및 분할 화면 상태를 저장해 재실행 시 자동 복원 (북마크 세션 자동 재연결, 일반 SSH 세션은 재입력 안내)
-  - **레이아웃 상태 유지**: SFTP 탐색기 위치(좌/우/하단) 및 사이드바·하단 패널 크기와 열림 상태를 영구 유지
-  - **인코딩 설정 고정**: 북마크로 연결된 터미널에서 문자 인코딩(`UTF-8`, `EUC-KR` 등)을 변경하면 해당 북마크의 인코딩도 자동 업데이트 및 고정
-- **탭 & 최대 2×2 드래그 화면 분할 · Broadcast · 로그 내보내기**
-  - 멀티 탭, 패인/탭/북마크 드래그 자동 분할(최대 2×2), 드래그 리사이즈 스플리터
-  - **하단 Broadcast 입력 (`Ctrl+Shift+M`)**: 전체 세션 / 현재 화면 세션 / 선택된 세션 3가지 모드로 Zero-Copy(`Bytes::clone`) 명령 전송
-  - **터미널 로그 & 북마크 내보내기**: 터미널 출력(`.log`) 및 북마크 백업(`.json`) 시 네이티브 파일 저장 다이얼로그로 원하는 위치에 저장
-  - **종료 방지 확인창**: 연결된 세션이 있을 때 앱을 닫으면 전체 세션 닫기 확인 팝업 표시
-- **VS Code 스타일 Activity Bar & 중첩 폴더 북마크**
-  - 저장 폴더 선택 시 검색 가능한 **파일 탐색기 형태의 폴더 선택 UI** 제공 (폴더 중첩은 최대 3 depth까지 허용)
-  - SQLite 기반 다단계 폴더 트리 북마크, JSON Import/Export, SSH `known_hosts` TOFU (`rusqlite`)
-  - OS 기본 키체인(`keyring`) 256-bit 마스터 키 + `AES-256-GCM` **Envelope Encryption** 및 선택적 **마스터 패스워드** 실행 잠금
-- **터미널 설정 (`Ctrl+,`) & 커스터마이징**
-  - **일반 / 색깔 / 보안 / 업데이트** 탭 구조화, 앱 내 자동 업데이트 확인·설치 및 **설정 초기화** 버튼 제공
-  - **다국어 지원**: 기본 언어 English 및 앱 내 한국어(`한국어`) 전환 지원 (UI 및 네이티브 메뉴 즉시 반영)
-  - **색깔 템플릿**: 기본 4종(**GitHub Light**, **Pure White**, **Tokyo Night**, **Dracula**) + 최대 **4개 커스텀 색깔 템플릿** 편집, 미리보기 후 **저장 및 적용** 클릭 시 반영
-  - **OS 시스템 폰트 & 마우스 인터랙션**: 드롭박스 내 검색 가능한 시스템 폰트 및 폰트 크기 콤보박스, 세션 유지 입력 주기, 드래그 자동 복사 및 우클릭 붙여넣기 ON/OFF 토글
+### 1. 멀티 프로토콜 세션 관리 및 자격 증명 보안
+- **Local PTY**: Windows PowerShell / CMD, macOS Zsh, Linux Bash 등 네이티브 쉘 (`portable-pty`).
+- **SSH (`russh`, `russh-keys`)**:
+  - **인증 방식 없음**, **비밀번호**, **개인키(Passphrase 지원)** 인증, 연결 후 자동 실행 명령어, 세션별/전역 Keepalive, WebGL 셀 메트릭 기반 초기 PTY 크기 동기화(`TIOCSWINSZ`), 포트 포워딩 지원.
+  - **비밀번호 연결 시 입력 및 자동 저장**: 비밀번호 방식의 SSH 북마크에 비밀번호가 비어 있으면 연결(터미널/SFTP) 시 입력창을 띄우고, 접속에 성공하면 해당 비밀번호를 암호화해 북마크에 자동 저장합니다.
+  - **간편 SSH 연결 (`Ctrl+Shift+E` / macOS `Cmd+Shift+E`)**: 북마크를 만들지 않고 `user@host[:port]`로 즉시 연결.
+- **Serial (`tokio-serial`)**: 로컬 시리얼 포트(`COM*` / `/dev/tty*`) 자동 열거 및 Baud Rate / Data bits / Parity / Stop bits 설정.
+- **Telnet (`tokio::net`)**: RFC 854 IAC 협상 및 NAWS 창 크기 동기화.
+
+### 2. 무제한 화면 분할 · 방향키 포커스 이동 · Broadcast
+- **무제한 재귀 화면 분할 & 탭 순서 변경**: 상단 탭 바에서 탭을 드래그해 순서를 바꾸고, 탭·패인 헤더·북마크를 다른 패인 가장자리(상/하/좌/우)에 놓아 제한 없이 화면을 분할하거나 중앙에 놓아 위치를 맞바꿀 수 있습니다.
+- **방향키 분할 패인 이동**: Windows/Linux **`Ctrl + 상/하/좌/우 화살표`**, macOS **`Cmd + 상/하/좌/우 화살표`**로 분할된 세션 간 포커스를 자유롭게 전환합니다.
+- **하단 Broadcast 입력 (`Ctrl+Shift+M` / `Cmd+Shift+M`)**: **전체 세션 / 현재 화면 세션 / 선택된 세션** 3가지 모드로 Zero-Copy(`Bytes::clone`) 전송.
+- **워크스페이스 & 인코딩 유지**: 탭, 분할 비율, 패널 배치, 북마크별 고정 인코딩(`UTF-8`, `EUC-KR` 등)이 재실행 후에도 유지되며, 활성 세션이 있을 때 창 종료 확인창을 표시합니다.
+
+### 3. FileZilla 스타일 듀얼 팬 SFTP 창 & 중복 파일 처리
+- **독립 듀얼 팬 SFTP 창**: 세션 북마크에서 SSH 항목을 우클릭해 **SFTP 연결**을 선택하면, 좌측 로컬(트리+파일) / 우측 원격(트리+파일) / 하단 대기·실패·완료 전송 큐를 갖춘 독립 SFTP 창이 열립니다.
+- **고정 헤더 & 컬럼 비율 조절**: 스크롤 시 컬럼 헤더가 상단에 고정되며 구분선 드래그로 각 컬럼 너비를 자유롭게 조절할 수 있습니다.
+- **업로드 중복 파일 확인 및 세션 기억**: 원격 경로에 같은 이름의 파일이 있으면 **덮어쓰기**, **다른 이름으로 저장(`-1`, `-2` 자동 부여)**, **건너뛰기**를 묻고, 아래 체크박스를 선택하면 현재 SFTP 세션 동안 동일 선택이 자동 적용됩니다.
+
+![독립 듀얼 팬 SFTP 창](docs/images/03-dual-sftp-window.png)
+![SFTP 중복 파일 업로드 확인 모달](docs/images/04-sftp-upload-conflict.png)
+
+### 4. 중첩 폴더 북마크 & Xshell / PuTTY 가져오기
+- **폴더 트리 & 보안 볼트**: 최대 3 depth 폴더 트리와 검색 가능한 파일 탐색기형 폴더 선택 UI를 제공하며, OS 키체인 256-bit 마스터 키 + SQLite `AES-256-GCM` 암호화 및 마스터 패스워드 잠금을 지원합니다.
+- **Xshell & PuTTY 세션 Import**: **Xshell**(`.xsh` 파일 또는 하위 폴더 포함 `Sessions` 폴더, depth 3 자동 맞춤), **PuTTY**(`.reg` 내보내기 파일, Linux/macOS 세션 파일, Windows 레지스트리 `HKCU\Software\SimonTatham\PuTTY\Sessions` 직접 불러오기), **Ptyloom JSON** 백업 가져오기를 모두 지원합니다.
+
+![세션 북마크 가져오기 모달 (Ptyloom JSON / Xshell / PuTTY)](docs/images/05-bookmark-import-modal.png)
+
+### 5. 시작 시 자동 업데이트 알림 & 커스터마이징
+- **자동 업데이트 알림 & 원클릭 확인**: 앱 시작(잠금 해제) 시 GitHub Releases에서 새 버전을 자동 확인해 우측 하단에 **`업데이트가 가능합니다`** 알림을 띄우고, 클릭 시 설정에 들어가지 않고 바로 **`업데이트 하시겠습니까?`** 확인창에서 업데이트를 실행할 수 있습니다.
+- **터미널 설정 (`Ctrl+,` / `Cmd+,`)**: 검색 지원 **일반 / 외형 / 터미널 / 보안 / 업데이트** 탭, OS 시스템 폰트 및 폰트 크기 검색 콤보박스, 기본 4종 + 커스텀 4종 색깔 템플릿, 내장 사용자 매뉴얼(`F1`)을 제공합니다.
+
+| 시작 업데이트 확인창 | 외형 설정 및 폰트 크기 콤보박스 |
+|---|---|
+| ![업데이트 확인 모달](docs/images/02-update-confirm-modal.png) | ![설정 외형 탭](docs/images/06-settings-appearance.png) |
 
 ---
 
@@ -41,6 +55,14 @@ Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `tokio-serial`) 기반�
 - [02. 초저지연 스트리밍 및 백프레셔 데이터 흐름](docs/02-dataflow-and-streaming.md)
 - [03. 데이터 저장소 및 Envelope Encryption 보안 설계](docs/03-storage-and-security.md)
 - [04. Ptyloom 사용자 매뉴얼](docs/04-user-manual.md)
+
+---
+
+## 빠른 실행 (Releases)
+
+- **Windows (`x86_64`)**: `.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트: 시작 알림 또는 설정 → 업데이트 / 제거: `uninstaller.exe`)
+- **macOS (`arm64`)**: `.tar.gz` 또는 `.zip` 압축 해제 후 `Ptyloom Terminal.app` 실행 (Ad-hoc 서명 적용 — 최초 실행 시 **시스템 설정 → 개인정보 보호 및 보안 → "확인 없이 열기"** 허용 / 제거: `./uninstaller`)
+- **Linux**: 추후 릴리즈에서 바이너리 배포 예정 (소스 빌드는 [README.md](README.md) 참조)
 
 ---
 
