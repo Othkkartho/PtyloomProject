@@ -113,7 +113,7 @@ pub fn select_release_asset<'a>(
                 .iter()
                 .copied()
                 .find(|a| a.name.to_ascii_lowercase().ends_with(".zip"));
-            tar_arch.or(tar_any).or(zip_arch).or(zip_any)
+            tar_arch.or(zip_arch).or(tar_any).or(zip_any)
         }
         "linux" => {
             let candidates: Vec<&GithubAsset> = assets
@@ -702,11 +702,19 @@ mod tests {
             },
             GithubAsset {
                 name: "ptyloom-v0.5.0-macos-arm64.tar.gz".into(),
-                browser_download_url: "https://example.com/mac.tar.gz".into(),
+                browser_download_url: "https://example.com/mac-arm64.tar.gz".into(),
             },
             GithubAsset {
                 name: "ptyloom-v0.5.0-macos-arm64.zip".into(),
-                browser_download_url: "https://example.com/mac.zip".into(),
+                browser_download_url: "https://example.com/mac-arm64.zip".into(),
+            },
+            GithubAsset {
+                name: "ptyloom-v0.5.0-macos-x86_64.tar.gz".into(),
+                browser_download_url: "https://example.com/mac-x86_64.tar.gz".into(),
+            },
+            GithubAsset {
+                name: "ptyloom-v0.5.0-macos-x86_64.zip".into(),
+                browser_download_url: "https://example.com/mac-x86_64.zip".into(),
             },
             GithubAsset {
                 name: "ptyloom-v0.5.0-linux-x86_64.tar.gz".into(),
@@ -725,6 +733,12 @@ mod tests {
                 .unwrap()
                 .name,
             "ptyloom-v0.5.0-macos-arm64.tar.gz"
+        );
+        assert_eq!(
+            select_release_asset(&assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "ptyloom-v0.5.0-macos-x86_64.tar.gz"
         );
         assert_eq!(
             select_release_asset(&assets, "linux", "x86_64")
