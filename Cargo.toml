@@ -9,43 +9,75 @@ members = [
 ]
 
 [workspace.package]
-version = "0.8.3"
+version = "0.9.0"
 edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
 # Async Runtime & Utilities
-tokio = { version = "1.40", features = ["full"] }
+tokio = { version = "1.54", features = ["full"] }
 socket2 = "0.6"
 async-trait = "0.1"
-bytes = "1.7"
-dashmap = "6.1"
-uuid = { version = "1.10", features = ["v4", "serde"] }
+bytes = "1.12"
+dashmap = "6.2"
+uuid = { version = "1.29", features = ["v4", "serde"] }
 thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
-semver = "1"
+semver = "1.0"
+unicode-normalization = "0.1"
+futures-util = "0.3"
 
-# Terminal & Protocols
+# Terminal, Transfer & Database Protocols
+# Keep 0.8: portable-pty 0.9 enables PSEUDOCONSOLE_WIN32_INPUT_MODE | PSUEDOCONSOLE_INHERIT_CURSOR
+# on Windows ConPTY, which breaks standard VT/xterm.js shell I/O.
 portable-pty = "0.8"
-russh = "0.45"
-russh-keys = "0.45"
-russh-sftp = "2.0"
-tokio-serial = "5.4"
+russh = { version = "0.66", default-features = false, features = [
+    "flate2",
+    "ring",
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "kex-mlkem-nistp",
+    "key-ecdsa",
+    "key-mldsa",
+    "key-rsa",
+    "key-encryption",
+    "hash-sha1",
+] }
+russh-sftp = "4.0"
+tokio-serial = "5.5"
 encoding_rs = "0.8"
+suppaftp = { version = "13.1", default-features = false, features = ["tokio", "tokio-rustls-ring", "deprecated"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "1.0"
+sqlx-core = { version = "0.9", features = [
+    "_rt-tokio",
+    "_tls-rustls-ring-webpki",
+    "chrono",
+    "json",
+    "uuid",
+    "rust_decimal",
+] }
+sqlx-postgres = { version = "0.9", features = ["chrono", "json", "uuid", "rust_decimal"] }
+sqlx-mysql = { version = "0.9", features = ["chrono", "json", "uuid", "rust_decimal"] }
 
 # Storage & Security
-rusqlite = { version = "0.32", features = ["bundled"] }
-aes-gcm = "0.10"
-rand = "0.8"
-base64 = "0.22"
-zeroize = { version = "1.8", features = ["derive"] }
-pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
-sha2 = "0.10"
-subtle = "2"
+rusqlite = { version = "0.44", features = ["bundled"] }
+aes-gcm = "0.11"
+rand = "0.10"
+base64 = "0.23"
+zeroize = { version = "1.9", features = ["derive"] }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+sha2 = "0.11"
+subtle = "2.6"
+keyring = "4.2"
 
 # Application Frameworks
 tauri = { version = "2.12", features = [] }

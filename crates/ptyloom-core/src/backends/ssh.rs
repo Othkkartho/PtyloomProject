@@ -3,6 +3,7 @@ use crate::backends::sftp::{detect_remote_os, parse_etc_passwd_or_group, SftpCli
 use async_trait::async_trait;
 use bytes::Bytes;
 use ptyloom_protocol::{RemoteOsKind, SshAuth, TerminalSize};
+use russh::keys::{load_secret_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{client, ChannelMsg};
 use russh_sftp::client::SftpSession;
 use std::collections::HashMap;
@@ -14,13 +15,12 @@ use tokio::sync::{mpsc, Mutex};
 
 pub struct SshClientHandler;
 
-#[async_trait]
 impl client::Handler for SshClientHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh_keys::key::PublicKey,
+        _server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         // Production builds integrate StorageRepository::verify_or_store_host_key here.
         Ok(true)
@@ -59,6 +59,49 @@ pub struct SshBackend {
     sftp_cache: Mutex<Option<Arc<SftpClient>>>,
 }
 
+async fn authenticate_handle(
+    handle: &mut client::Handle<SshClientHandler>,
+    username: String,
+    auth: SshAuth,
+) -> Result<bool, SessionError> {
+    match auth {
+        SshAuth::None => {
+            let none_res = handle
+                .authenticate_none(username.clone())
+                .await
+                .map_err(|e| SessionError::Ssh(e.to_string()))?;
+            if none_res.success() {
+                Ok(true)
+            } else {
+                Ok(handle
+                    .authenticate_password(username, "")
+                    .await
+                    .map(|r| r.success())
+                    .unwrap_or(false))
+            }
+        }
+        SshAuth::Password { password } => handle
+            .authenticate_password(username, password)
+            .await
+            .map(|r| r.success())
+            .map_err(|e| SessionError::Ssh(e.to_string())),
+        SshAuth::PrivateKey {
+            key_path,
+            passphrase,
+        } => {
+            let key_pair = load_secret_key(key_path, passphrase.as_deref())
+                .map_err(|e| SessionError::Ssh(e.to_string()))?;
+            let rsa_hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
+            let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(key_pair), rsa_hash);
+            handle
+                .authenticate_publickey(username, key_with_alg)
+                .await
+                .map(|r| r.success())
+                .map_err(|e| SessionError::Ssh(e.to_string()))
+        }
+    }
+}
+
 impl SshBackend {
     async fn connect_and_authenticate(
         host: &str,
@@ -81,37 +124,7 @@ impl SshBackend {
             .await
             .map_err(|e| SessionError::Ssh(e.to_string()))?;
 
-        let authenticated = match auth {
-            SshAuth::None => {
-                let none_ok = handle
-                    .authenticate_none(username.clone())
-                    .await
-                    .map_err(|e| SessionError::Ssh(e.to_string()))?;
-                if none_ok {
-                    true
-                } else {
-                    handle
-                        .authenticate_password(username, "")
-                        .await
-                        .unwrap_or(false)
-                }
-            }
-            SshAuth::Password { password } => handle
-                .authenticate_password(username, password)
-                .await
-                .map_err(|e| SessionError::Ssh(e.to_string()))?,
-            SshAuth::PrivateKey {
-                key_path,
-                passphrase,
-            } => {
-                let key_pair = russh_keys::load_secret_key(key_path, passphrase.as_deref())
-                    .map_err(|e| SessionError::Ssh(e.to_string()))?;
-                handle
-                    .authenticate_publickey(username, Arc::new(key_pair))
-                    .await
-                    .map_err(|e| SessionError::Ssh(e.to_string()))?
-            }
-        };
+        let authenticated = authenticate_handle(&mut handle, username, auth).await?;
 
         if !authenticated {
             return Err(SessionError::Ssh("SSH authentication failed".into()));
@@ -248,37 +261,7 @@ impl SshBackend {
             .await
             .map_err(|e| SessionError::Ssh(e.to_string()))?;
 
-        let authenticated = match auth {
-            SshAuth::None => {
-                let none_ok = handle
-                    .authenticate_none(username.clone())
-                    .await
-                    .map_err(|e| SessionError::Ssh(e.to_string()))?;
-                if none_ok {
-                    true
-                } else {
-                    handle
-                        .authenticate_password(username, "")
-                        .await
-                        .unwrap_or(false)
-                }
-            }
-            SshAuth::Password { password } => handle
-                .authenticate_password(username, password)
-                .await
-                .map_err(|e| SessionError::Ssh(e.to_string()))?,
-            SshAuth::PrivateKey {
-                key_path,
-                passphrase,
-            } => {
-                let key_pair = russh_keys::load_secret_key(key_path, passphrase.as_deref())
-                    .map_err(|e| SessionError::Ssh(e.to_string()))?;
-                handle
-                    .authenticate_publickey(username, Arc::new(key_pair))
-                    .await
-                    .map_err(|e| SessionError::Ssh(e.to_string()))?
-            }
-        };
+        let authenticated = authenticate_handle(&mut handle, username, auth).await?;
 
         let _ = handle
             .disconnect(russh::Disconnect::ByApplication, "", "en")

@@ -1,8 +1,8 @@
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::rngs::SysRng;
+use rand::TryRng;
 use std::fs;
 use std::path::Path;
 use thiserror::Error;
@@ -38,7 +38,9 @@ impl SecretVault {
     /// Creates an in-memory ephemeral vault (ideal for unit tests).
     pub fn ephemeral() -> Self {
         let mut key = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut key);
+        SysRng
+            .try_fill_bytes(&mut key)
+            .expect("OS cryptographic RNG unavailable");
         Self {
             master_key: Zeroizing::new(key),
         }
@@ -71,7 +73,9 @@ impl SecretVault {
             Ok(encoded) => Self::decode_key(&encoded),
             Err(keyring::Error::NoEntry) => {
                 let mut raw = [0u8; KEY_LEN];
-                OsRng.fill_bytes(&mut raw);
+                SysRng
+                    .try_fill_bytes(&mut raw)
+                    .map_err(|e| VaultError::Keyring(format!("OS RNG failed: {e}")))?;
                 let mut encoded = B64.encode(raw);
                 let res = entry.set_password(&encoded);
                 encoded.zeroize();
@@ -91,7 +95,9 @@ impl SecretVault {
             fs::create_dir_all(parent)?;
         }
         let mut raw = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut raw);
+        SysRng
+            .try_fill_bytes(&mut raw)
+            .map_err(|_| VaultError::Encrypt)?;
         let mut encoded = B64.encode(raw);
         fs::write(path, encoded.as_bytes())?;
         encoded.zeroize();
@@ -118,11 +124,13 @@ impl SecretVault {
     pub fn encrypt(&self, plaintext: &str) -> Result<String, VaultError> {
         let cipher = Aes256Gcm::new_from_slice(&*self.master_key).map_err(|_| VaultError::Encrypt)?;
         let mut nonce_bytes = [0u8; NONCE_LEN];
-        OsRng.fill_bytes(&mut nonce_bytes);
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        SysRng
+            .try_fill_bytes(&mut nonce_bytes)
+            .map_err(|_| VaultError::Encrypt)?;
+        let nonce = Nonce::from(nonce_bytes);
 
         let ciphertext = cipher
-            .encrypt(nonce, plaintext.as_bytes())
+            .encrypt(&nonce, plaintext.as_bytes())
             .map_err(|_| VaultError::Encrypt)?;
 
         let mut combined = Vec::with_capacity(NONCE_LEN + ciphertext.len());
@@ -138,11 +146,12 @@ impl SecretVault {
         }
         let (nonce_bytes, ciphertext) = raw.split_at(NONCE_LEN);
         let cipher = Aes256Gcm::new_from_slice(&*self.master_key).map_err(|_| VaultError::Decrypt)?;
-        let nonce = Nonce::from_slice(nonce_bytes);
+        let nonce_arr: [u8; NONCE_LEN] = nonce_bytes.try_into().map_err(|_| VaultError::Decrypt)?;
+        let nonce = Nonce::from(nonce_arr);
 
         let plaintext_bytes = Zeroizing::new(
             cipher
-                .decrypt(nonce, ciphertext)
+                .decrypt(&nonce, ciphertext)
                 .map_err(|_| VaultError::Decrypt)?,
         );
         String::from_utf8(plaintext_bytes.to_vec()).map_err(|_| VaultError::Encoding)
