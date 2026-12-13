@@ -11,9 +11,10 @@ use ptyloom_core::local_fs::{
 use ptyloom_core::SessionManager;
 use ptyloom_protocol::{
     AppSettings, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult, BookmarkTree,
-    BookmarkUpsertRequest, Folder, LocalFsEntry, LocalFsInfo, MasterPasswordStatus, SessionConfig,
-    SessionId, SftpEntry, SftpSessionInfo, SshAuth, TerminalSize, TreeReorderRequest,
-    WorkspaceState,
+    BookmarkUpsertRequest, DbConnectionConfig, DbQueryResult, DbSessionInfo, Folder,
+    FtpConnectionConfig, LocalFsEntry, LocalFsInfo, MasterPasswordStatus, SessionConfig, SessionId,
+    SftpEntry, SftpSessionInfo, SshAuth, TerminalSize, TftpConnectionConfig, TftpTransferResult,
+    TreeReorderRequest, WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
 use serde::{Deserialize, Serialize};
@@ -903,6 +904,176 @@ pub async fn create_sftp_session(
     state
         .sessions
         .create_sftp_session(cfg)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_ftp_session(
+    state: State<'_, AppState>,
+    bookmark_id: String,
+    password_override: Option<String>,
+) -> Result<SessionId, String> {
+    ensure_unlocked(&state)?;
+    let cfg = state
+        .storage
+        .build_ftp_config(&bookmark_id, password_override)
+        .map_err(|e| e.to_string())?;
+    state
+        .sessions
+        .create_ftp_session(cfg)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_ftp_session_direct(
+    state: State<'_, AppState>,
+    config: FtpConnectionConfig,
+) -> Result<SessionId, String> {
+    ensure_unlocked(&state)?;
+    state
+        .sessions
+        .create_ftp_session(config)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn test_ftp_connection(
+    state: State<'_, AppState>,
+    mut config: FtpConnectionConfig,
+    fallback_bookmark_id: Option<String>,
+) -> Result<(), String> {
+    if config.password.is_empty() {
+        if let Some(bm_id) = fallback_bookmark_id {
+            if let Ok(Some(saved)) = state.storage.load_bookmark_secret(&bm_id) {
+                config.password = saved;
+            }
+        }
+    }
+    SessionManager::test_ftp_connection(config)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_tftp_session(
+    state: State<'_, AppState>,
+    bookmark_id: String,
+) -> Result<SessionId, String> {
+    ensure_unlocked(&state)?;
+    let cfg = state
+        .storage
+        .build_tftp_config(&bookmark_id)
+        .map_err(|e| e.to_string())?;
+    state
+        .sessions
+        .create_tftp_session(cfg)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_tftp_session_direct(
+    state: State<'_, AppState>,
+    config: TftpConnectionConfig,
+) -> Result<SessionId, String> {
+    ensure_unlocked(&state)?;
+    state
+        .sessions
+        .create_tftp_session(config)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn tftp_download(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    remote_name: String,
+    local_path: String,
+) -> Result<TftpTransferResult, String> {
+    state
+        .sessions
+        .tftp_download(session_id, &remote_name, &PathBuf::from(local_path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn tftp_upload(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    local_path: String,
+    remote_name: String,
+) -> Result<TftpTransferResult, String> {
+    state
+        .sessions
+        .tftp_upload(session_id, &PathBuf::from(local_path), &remote_name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_db_session(
+    state: State<'_, AppState>,
+    bookmark_id: String,
+    password_override: Option<String>,
+) -> Result<DbSessionInfo, String> {
+    ensure_unlocked(&state)?;
+    let cfg = state
+        .storage
+        .build_db_config(&bookmark_id, password_override)
+        .map_err(|e| e.to_string())?;
+    state
+        .sessions
+        .create_db_session(cfg)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_db_session_direct(
+    state: State<'_, AppState>,
+    config: DbConnectionConfig,
+) -> Result<DbSessionInfo, String> {
+    ensure_unlocked(&state)?;
+    state
+        .sessions
+        .create_db_session(config)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn test_db_connection(
+    state: State<'_, AppState>,
+    mut config: DbConnectionConfig,
+    fallback_bookmark_id: Option<String>,
+) -> Result<String, String> {
+    if config.password.is_empty() {
+        if let Some(bm_id) = fallback_bookmark_id {
+            if let Ok(Some(saved)) = state.storage.load_bookmark_secret(&bm_id) {
+                config.password = saved;
+            }
+        }
+    }
+    SessionManager::test_db_connection(config)
+        .await
+        .map(|ver| ver.unwrap_or_default())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn db_execute_query(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    sql: String,
+) -> Result<DbQueryResult, String> {
+    state
+        .sessions
+        .db_execute_query(session_id, &sql)
         .await
         .map_err(|e| e.to_string())
 }

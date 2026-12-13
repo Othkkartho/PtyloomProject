@@ -3,11 +3,14 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Utc;
 use ptyloom_protocol::{
     AppSettings, Bookmark, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult,
-    BookmarkTree, ExportedBookmark, Folder, ImportMode, MasterPasswordStatus, SerialConfig,
-    SessionConfig, SshAuth, TelnetConfig, TerminalSize, TreeReorderRequest, WorkspaceState,
+    BookmarkTree, DbConnectionConfig, DbEngine, DbSslMode, ExportedBookmark, Folder,
+    FtpConnectionConfig, FtpTlsMode, ImportMode, MasterPasswordStatus, SerialConfig,
+    SessionConfig, SshAuth, TelnetConfig, TerminalSize, TftpConnectionConfig, TftpTransferMode,
+    TreeReorderRequest, WorkspaceState,
 };
 use pbkdf2::pbkdf2_hmac;
-use rand::{rngs::OsRng, RngCore};
+use rand::rngs::SysRng;
+use rand::TryRng;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -146,6 +149,15 @@ impl StorageRepository {
                 notes TEXT NOT NULL DEFAULT '',
                 startup_command TEXT NULL,
                 keepalive_interval_secs INTEGER NULL,
+                ftp_tls_mode TEXT NULL,
+                ftp_passive INTEGER NULL,
+                ftp_ignore_cert INTEGER NULL,
+                tftp_mode TEXT NULL,
+                tftp_block_size INTEGER NULL,
+                db_engine TEXT NULL,
+                db_name TEXT NULL,
+                db_file_path TEXT NULL,
+                db_ssl_mode TEXT NULL,
                 updated_at INTEGER NOT NULL
             );
 
@@ -169,49 +181,76 @@ impl StorageRepository {
             ",
         )?;
 
-        // Migrate existing databases created prior to `sort_order` / `encoding` / `startup_command` / `keepalive_interval_secs` on bookmarks
-        let mut has_sort_order = false;
-        let mut has_encoding = false;
-        let mut has_startup_command = false;
-        let mut has_keepalive_interval_secs = false;
-        {
+        let existing_cols: HashSet<String> = {
             let mut stmt = conn.prepare("PRAGMA table_info(bookmarks)")?;
             let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
-            for col in cols {
-                match col?.as_str() {
-                    "sort_order" => has_sort_order = true,
-                    "encoding" => has_encoding = true,
-                    "startup_command" => has_startup_command = true,
-                    "keepalive_interval_secs" => has_keepalive_interval_secs = true,
-                    _ => {}
-                }
+            cols.collect::<Result<HashSet<_>, _>>()?
+        };
+
+        let migrations = [
+            ("sort_order", "INTEGER NOT NULL DEFAULT 0"),
+            ("encoding", "TEXT NOT NULL DEFAULT 'utf-8'"),
+            ("startup_command", "TEXT NULL"),
+            ("keepalive_interval_secs", "INTEGER NULL"),
+            ("ftp_tls_mode", "TEXT NULL"),
+            ("ftp_passive", "INTEGER NULL"),
+            ("ftp_ignore_cert", "INTEGER NULL"),
+            ("tftp_mode", "TEXT NULL"),
+            ("tftp_block_size", "INTEGER NULL"),
+            ("db_engine", "TEXT NULL"),
+            ("db_name", "TEXT NULL"),
+            ("db_file_path", "TEXT NULL"),
+            ("db_ssl_mode", "TEXT NULL"),
+        ];
+        for (col_name, col_def) in migrations {
+            if !existing_cols.contains(col_name) {
+                conn.execute(
+                    &format!("ALTER TABLE bookmarks ADD COLUMN {col_name} {col_def}"),
+                    [],
+                )?;
             }
         }
-        if !has_sort_order {
-            conn.execute(
-                "ALTER TABLE bookmarks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
-                [],
-            )?;
-        }
-        if !has_encoding {
-            conn.execute(
-                "ALTER TABLE bookmarks ADD COLUMN encoding TEXT NOT NULL DEFAULT 'utf-8'",
-                [],
-            )?;
-        }
-        if !has_startup_command {
-            conn.execute(
-                "ALTER TABLE bookmarks ADD COLUMN startup_command TEXT NULL",
-                [],
-            )?;
-        }
-        if !has_keepalive_interval_secs {
-            conn.execute(
-                "ALTER TABLE bookmarks ADD COLUMN keepalive_interval_secs INTEGER NULL",
-                [],
-            )?;
-        }
         Ok(())
+    }
+
+    fn row_to_bookmark(row: &rusqlite::Row) -> rusqlite::Result<Bookmark> {
+        let pf_json: String = row.get(16)?;
+        let port_forwards = serde_json::from_str(&pf_json).unwrap_or_default();
+        Ok(Bookmark {
+            id: row.get(0)?,
+            folder_id: row.get(1)?,
+            name: row.get(2)?,
+            protocol: row.get(3)?,
+            host: row.get(4)?,
+            port: row.get::<_, Option<i64>>(5)?.map(|p| p as u16),
+            username: row.get(6)?,
+            shell: row.get(7)?,
+            cwd: row.get(8)?,
+            serial_port: row.get(9)?,
+            baud_rate: row.get::<_, Option<i64>>(10)?.map(|b| b as u32),
+            auth_type: row.get(11)?,
+            key_path: row.get(12)?,
+            credential_id: row.get(13)?,
+            encoding: row.get(14)?,
+            sort_order: row.get(15)?,
+            port_forwards,
+            notes: row.get(17)?,
+            startup_command: row.get(18)?,
+            keepalive_interval_secs: row
+                .get::<_, Option<i64>>(19)?
+                .and_then(|v| u32::try_from(v).ok()),
+            ftp_tls_mode: row.get(20)?,
+            ftp_passive: row.get::<_, Option<i64>>(21)?.map(|v| v != 0),
+            ftp_ignore_cert: row.get::<_, Option<i64>>(22)?.map(|v| v != 0),
+            tftp_mode: row.get(23)?,
+            tftp_block_size: row
+                .get::<_, Option<i64>>(24)?
+                .and_then(|v| u16::try_from(v).ok()),
+            db_engine: row.get(25)?,
+            db_name: row.get(26)?,
+            db_file_path: row.get(27)?,
+            db_ssl_mode: row.get(28)?,
+        })
     }
 
     pub fn list_tree(&self) -> Result<BookmarkTree, StorageError> {
@@ -235,38 +274,14 @@ impl StorageRepository {
             "SELECT id, folder_id, name, protocol, host, port, username, shell, cwd,
                     serial_port, baud_rate, auth_type, key_path, credential_id,
                     encoding, sort_order, port_forwards_json, notes,
-                    startup_command, keepalive_interval_secs
+                    startup_command, keepalive_interval_secs,
+                    ftp_tls_mode, ftp_passive, ftp_ignore_cert,
+                    tftp_mode, tftp_block_size,
+                    db_engine, db_name, db_file_path, db_ssl_mode
              FROM bookmarks ORDER BY sort_order ASC, name ASC",
         )?;
         let bookmarks = b_stmt
-            .query_map([], |row| {
-                let pf_json: String = row.get(16)?;
-                let port_forwards = serde_json::from_str(&pf_json).unwrap_or_default();
-                Ok(Bookmark {
-                    id: row.get(0)?,
-                    folder_id: row.get(1)?,
-                    name: row.get(2)?,
-                    protocol: row.get(3)?,
-                    host: row.get(4)?,
-                    port: row.get::<_, Option<i64>>(5)?.map(|p| p as u16),
-                    username: row.get(6)?,
-                    shell: row.get(7)?,
-                    cwd: row.get(8)?,
-                    serial_port: row.get(9)?,
-                    baud_rate: row.get::<_, Option<i64>>(10)?.map(|b| b as u32),
-                    auth_type: row.get(11)?,
-                    key_path: row.get(12)?,
-                    credential_id: row.get(13)?,
-                    encoding: row.get(14)?,
-                    sort_order: row.get(15)?,
-                    port_forwards,
-                    notes: row.get(17)?,
-                    startup_command: row.get(18)?,
-                    keepalive_interval_secs: row
-                        .get::<_, Option<i64>>(19)?
-                        .and_then(|v| u32::try_from(v).ok()),
-                })
-            })?
+            .query_map([], Self::row_to_bookmark)?
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(BookmarkTree { folders, bookmarks })
@@ -358,7 +373,15 @@ impl StorageRepository {
             }
         }
 
-        if bookmark_to_save.auth_type.as_deref() == Some("none") {
+        let clears_secret = bookmark_to_save.auth_type.as_deref() == Some("none")
+            || bookmark_to_save.protocol == "tftp"
+            || (bookmark_to_save.protocol == "database"
+                && bookmark_to_save
+                    .db_engine
+                    .as_deref()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("sqlite")));
+
+        if clears_secret {
             if let Some(old_cred_id) = bookmark_to_save.credential_id.take() {
                 let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
                 conn.execute("DELETE FROM secrets WHERE id = ?1", params![old_cred_id])?;
@@ -382,8 +405,16 @@ impl StorageRepository {
                 id, folder_id, name, protocol, host, port, username, shell, cwd,
                 serial_port, baud_rate, auth_type, key_path, credential_id,
                 encoding, sort_order, port_forwards_json, notes,
-                startup_command, keepalive_interval_secs, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+                startup_command, keepalive_interval_secs,
+                ftp_tls_mode, ftp_passive, ftp_ignore_cert,
+                tftp_mode, tftp_block_size,
+                db_engine, db_name, db_file_path, db_ssl_mode,
+                updated_at
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
+                ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30
+             )
              ON CONFLICT(id) DO UPDATE SET
                 folder_id = excluded.folder_id,
                 name = excluded.name,
@@ -404,6 +435,15 @@ impl StorageRepository {
                 notes = excluded.notes,
                 startup_command = excluded.startup_command,
                 keepalive_interval_secs = excluded.keepalive_interval_secs,
+                ftp_tls_mode = excluded.ftp_tls_mode,
+                ftp_passive = excluded.ftp_passive,
+                ftp_ignore_cert = excluded.ftp_ignore_cert,
+                tftp_mode = excluded.tftp_mode,
+                tftp_block_size = excluded.tftp_block_size,
+                db_engine = excluded.db_engine,
+                db_name = excluded.db_name,
+                db_file_path = excluded.db_file_path,
+                db_ssl_mode = excluded.db_ssl_mode,
                 updated_at = excluded.updated_at",
             params![
                 bookmark_to_save.id,
@@ -426,6 +466,15 @@ impl StorageRepository {
                 bookmark_to_save.notes,
                 bookmark_to_save.startup_command,
                 bookmark_to_save.keepalive_interval_secs.map(|v| v as i64),
+                bookmark_to_save.ftp_tls_mode,
+                bookmark_to_save.ftp_passive.map(|v| if v { 1i64 } else { 0i64 }),
+                bookmark_to_save.ftp_ignore_cert.map(|v| if v { 1i64 } else { 0i64 }),
+                bookmark_to_save.tftp_mode,
+                bookmark_to_save.tftp_block_size.map(|v| v as i64),
+                bookmark_to_save.db_engine,
+                bookmark_to_save.db_name,
+                bookmark_to_save.db_file_path,
+                bookmark_to_save.db_ssl_mode,
                 now
             ],
         )?;
@@ -833,7 +882,9 @@ impl StorageRepository {
         }
 
         let mut salt = [0u8; 16];
-        OsRng.fill_bytes(&mut salt);
+        SysRng
+            .try_fill_bytes(&mut salt)
+            .map_err(|e| StorageError::Invalid(format!("난수 생성 실패: {e}")))?;
         let mut derived = [0u8; 32];
         pbkdf2_hmac::<Sha256>(
             new_password.as_bytes(),
@@ -880,18 +931,136 @@ impl StorageRepository {
         self.save_settings_raw(&settings)
     }
 
+    pub fn get_bookmark(&self, bookmark_id: &str) -> Result<Bookmark, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+        conn.query_row(
+            "SELECT id, folder_id, name, protocol, host, port, username, shell, cwd,
+                    serial_port, baud_rate, auth_type, key_path, credential_id,
+                    encoding, sort_order, port_forwards_json, notes,
+                    startup_command, keepalive_interval_secs,
+                    ftp_tls_mode, ftp_passive, ftp_ignore_cert,
+                    tftp_mode, tftp_block_size,
+                    db_engine, db_name, db_file_path, db_ssl_mode
+             FROM bookmarks WHERE id = ?1",
+            params![bookmark_id],
+            Self::row_to_bookmark,
+        )
+        .optional()?
+        .ok_or_else(|| StorageError::NotFound(bookmark_id.to_string()))
+    }
+
+    /// Resolves a stored FTP/FTPS bookmark and decrypts any associated password into FtpConnectionConfig.
+    pub fn build_ftp_config(
+        &self,
+        bookmark_id: &str,
+        password_override: Option<String>,
+    ) -> Result<FtpConnectionConfig, StorageError> {
+        let bm = self.get_bookmark(bookmark_id)?;
+        if bm.protocol != "ftp" && bm.protocol != "ftps" {
+            return Err(StorageError::Invalid(format!(
+                "Bookmark '{}' is not an FTP/FTPS bookmark",
+                bm.name
+            )));
+        }
+        let stored_secret = match bm.credential_id.as_deref() {
+            Some(cid) => self.load_secret(cid)?,
+            None => None,
+        };
+        let password = match password_override.filter(|p| !p.is_empty()) {
+            Some(p) => p,
+            None => stored_secret.unwrap_or_default(),
+        };
+        let tls_mode = FtpTlsMode::from_protocol_and_opt(&bm.protocol, bm.ftp_tls_mode.as_deref());
+        let default_port = if tls_mode == FtpTlsMode::Implicit {
+            990
+        } else {
+            21
+        };
+        let username = if bm.auth_type.as_deref() == Some("none") {
+            "anonymous".to_string()
+        } else {
+            bm.username
+                .filter(|u| !u.trim().is_empty())
+                .unwrap_or_else(|| "anonymous".to_string())
+        };
+        Ok(FtpConnectionConfig {
+            host: bm
+                .host
+                .filter(|h| !h.trim().is_empty())
+                .unwrap_or_else(|| "127.0.0.1".to_string()),
+            port: bm.port.unwrap_or(default_port),
+            username,
+            password,
+            tls_mode,
+            passive: bm.ftp_passive.unwrap_or(true),
+            ignore_cert: bm.ftp_ignore_cert.unwrap_or(false),
+        })
+    }
+
+    /// Resolves a stored TFTP bookmark into TftpConnectionConfig.
+    pub fn build_tftp_config(&self, bookmark_id: &str) -> Result<TftpConnectionConfig, StorageError> {
+        let bm = self.get_bookmark(bookmark_id)?;
+        if bm.protocol != "tftp" {
+            return Err(StorageError::Invalid(format!(
+                "Bookmark '{}' is not a TFTP bookmark",
+                bm.name
+            )));
+        }
+        Ok(TftpConnectionConfig {
+            host: bm
+                .host
+                .filter(|h| !h.trim().is_empty())
+                .unwrap_or_else(|| "127.0.0.1".to_string()),
+            port: bm.port.unwrap_or(69),
+            mode: TftpTransferMode::from_str_opt(bm.tftp_mode.as_deref()),
+            block_size: bm.tftp_block_size.unwrap_or(512).clamp(512, 65464),
+        })
+    }
+
+    /// Resolves a stored database bookmark and decrypts any associated password into DbConnectionConfig.
+    pub fn build_db_config(
+        &self,
+        bookmark_id: &str,
+        password_override: Option<String>,
+    ) -> Result<DbConnectionConfig, StorageError> {
+        let bm = self.get_bookmark(bookmark_id)?;
+        if bm.protocol != "database" {
+            return Err(StorageError::Invalid(format!(
+                "Bookmark '{}' is not a Database bookmark",
+                bm.name
+            )));
+        }
+        let engine = DbEngine::from_str_opt(bm.db_engine.as_deref());
+        let stored_secret = match bm.credential_id.as_deref() {
+            Some(cid) => self.load_secret(cid)?,
+            None => None,
+        };
+        let password = match password_override.filter(|p| !p.is_empty()) {
+            Some(p) => p,
+            None => stored_secret.unwrap_or_default(),
+        };
+        Ok(DbConnectionConfig {
+            engine,
+            host: bm
+                .host
+                .filter(|h| !h.trim().is_empty())
+                .unwrap_or_else(|| "127.0.0.1".to_string()),
+            port: bm.port.unwrap_or_else(|| engine.default_port()),
+            username: bm.username.unwrap_or_default(),
+            password,
+            database: bm.db_name.unwrap_or_default(),
+            file_path: bm.db_file_path,
+            ssl_mode: DbSslMode::from_str_opt(bm.db_ssl_mode.as_deref()),
+        })
+    }
+
     /// Resolves a stored bookmark and decrypts any associated secret into a runnable SessionConfig.
     pub fn build_session_config(
         &self,
         bookmark_id: &str,
         size: TerminalSize,
     ) -> Result<SessionConfig, StorageError> {
-        let tree = self.list_tree()?;
-        let bm = tree
-            .bookmarks
-            .into_iter()
-            .find(|b| b.id == bookmark_id)
-            .ok_or_else(|| StorageError::NotFound(bookmark_id.to_string()))?;
+        let bm = self.get_bookmark(bookmark_id)?;
 
         let secret = match bm.credential_id.as_deref() {
             Some(cid) => self.load_secret(cid)?,
@@ -993,6 +1162,7 @@ mod tests {
             notes: "Main node".into(),
             startup_command: None,
             keepalive_interval_secs: None,
+            ..Default::default()
         };
         repo.upsert_bookmark(&bm, Some("my-secret-pass")).unwrap();
 
@@ -1089,6 +1259,7 @@ mod tests {
                 notes: String::new(),
                 startup_command: None,
                 keepalive_interval_secs: None,
+                ..Default::default()
             },
             None,
         )
@@ -1143,6 +1314,7 @@ mod tests {
                 notes: String::new(),
                 startup_command: None,
                 keepalive_interval_secs: None,
+                ..Default::default()
             },
             None,
         )
@@ -1219,6 +1391,7 @@ mod tests {
                 notes: String::new(),
                 startup_command: None,
                 keepalive_interval_secs: None,
+                ..Default::default()
             },
             Some("s3cr3t"),
         )
@@ -1294,6 +1467,7 @@ mod tests {
             notes: String::new(),
             startup_command: None,
             keepalive_interval_secs: None,
+            ..Default::default()
         };
         repo.upsert_bookmark(&bm, Some("pw")).unwrap();
         let tree = repo.list_tree().unwrap();
@@ -1329,6 +1503,7 @@ mod tests {
             notes: String::new(),
             startup_command: None,
             keepalive_interval_secs: None,
+            ..Default::default()
         };
 
         repo.upsert_bookmark(&make_bm("b1", "Prod Server"), None).unwrap();
@@ -1371,6 +1546,7 @@ mod tests {
                 notes: String::new(),
                 startup_command: None,
                 keepalive_interval_secs: None,
+                ..Default::default()
             },
             Some("secret"),
         )
@@ -1451,6 +1627,7 @@ mod tests {
             notes: String::new(),
             startup_command: None,
             keepalive_interval_secs: None,
+            ..Default::default()
         };
         repo.upsert_bookmark(&bm, None).unwrap();
 
@@ -1620,6 +1797,7 @@ mod tests {
                 notes: String::new(),
                 startup_command: None,
                 keepalive_interval_secs: None,
+                ..Default::default()
             },
             None,
         )
@@ -1663,6 +1841,7 @@ mod tests {
             notes: String::new(),
             startup_command: Some("su - testuser".into()),
             keepalive_interval_secs: Some(30),
+            ..Default::default()
         };
         repo.upsert_bookmark(&bm, Some("pw")).unwrap();
 
@@ -1704,6 +1883,7 @@ mod tests {
             notes: String::new(),
             startup_command: None,
             keepalive_interval_secs: None,
+            ..Default::default()
         };
         repo.save_secret("old-cred", "stale-secret").unwrap();
         repo.upsert_bookmark(&none_bm, Some("ignored")).unwrap();
@@ -1743,6 +1923,7 @@ mod tests {
             notes: String::new(),
             startup_command: None,
             keepalive_interval_secs: None,
+            ..Default::default()
         };
         repo.upsert_bookmark(&pw_empty_bm, None).unwrap();
         let tree = repo.list_tree().unwrap();
@@ -1752,5 +1933,155 @@ mod tests {
             .find(|b| b.id == "bm-pw-empty")
             .unwrap();
         assert!(saved_pw.credential_id.is_none());
+    }
+
+    #[test]
+    fn ftp_ftps_tftp_and_database_bookmarks_persist_and_build_configs() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+
+        let ftp_bm = Bookmark {
+            id: "bm-ftp".into(),
+            name: "Local FTP".into(),
+            protocol: "ftp".into(),
+            host: Some("127.0.0.1".into()),
+            port: Some(21),
+            username: Some("test".into()),
+            auth_type: Some("password".into()),
+            ftp_passive: Some(true),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        repo.upsert_bookmark(&ftp_bm, Some("ftp-pass")).unwrap();
+        let ftp_cfg = repo.build_ftp_config("bm-ftp", None).unwrap();
+        assert_eq!(ftp_cfg.host, "127.0.0.1");
+        assert_eq!(ftp_cfg.port, 21);
+        assert_eq!(ftp_cfg.username, "test");
+        assert_eq!(ftp_cfg.password, "ftp-pass");
+        assert_eq!(ftp_cfg.tls_mode, FtpTlsMode::None);
+        assert!(ftp_cfg.passive);
+
+        let ftps_bm = Bookmark {
+            id: "bm-ftps".into(),
+            name: "Secure FTPS".into(),
+            protocol: "ftps".into(),
+            host: Some("files.example.com".into()),
+            port: Some(990),
+            username: Some("uploader".into()),
+            auth_type: Some("password".into()),
+            ftp_tls_mode: Some("implicit".into()),
+            ftp_passive: Some(false),
+            ftp_ignore_cert: Some(true),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        repo.upsert_bookmark(&ftps_bm, Some("ftps-pass")).unwrap();
+        let ftps_cfg = repo.build_ftp_config("bm-ftps", Some("override".into())).unwrap();
+        assert_eq!(ftps_cfg.tls_mode, FtpTlsMode::Implicit);
+        assert!(!ftps_cfg.passive);
+        assert!(ftps_cfg.ignore_cert);
+        assert_eq!(ftps_cfg.password, "override");
+
+        let tftp_bm = Bookmark {
+            id: "bm-tftp".into(),
+            name: "Router TFTP".into(),
+            protocol: "tftp".into(),
+            host: Some("192.168.1.2".into()),
+            port: Some(69),
+            tftp_mode: Some("netascii".into()),
+            tftp_block_size: Some(1428),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        repo.upsert_bookmark(&tftp_bm, None).unwrap();
+        let tftp_cfg = repo.build_tftp_config("bm-tftp").unwrap();
+        assert_eq!(tftp_cfg.host, "192.168.1.2");
+        assert_eq!(tftp_cfg.port, 69);
+        assert_eq!(tftp_cfg.mode, TftpTransferMode::Netascii);
+        assert_eq!(tftp_cfg.block_size, 1428);
+
+        let pg_bm = Bookmark {
+            id: "bm-pg".into(),
+            name: "Local Postgres".into(),
+            protocol: "database".into(),
+            host: Some("localhost".into()),
+            port: Some(5000),
+            username: Some("ptyloomtest".into()),
+            auth_type: Some("password".into()),
+            db_engine: Some("postgresql".into()),
+            db_name: Some("ptyloomtestdb".into()),
+            db_ssl_mode: Some("disable".into()),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        repo.upsert_bookmark(&pg_bm, Some("test00!")).unwrap();
+        let pg_cfg = repo.build_db_config("bm-pg", None).unwrap();
+        assert_eq!(pg_cfg.engine, DbEngine::Postgresql);
+        assert_eq!(pg_cfg.port, 5000);
+        assert_eq!(pg_cfg.username, "ptyloomtest");
+        assert_eq!(pg_cfg.password, "test00!");
+        assert_eq!(pg_cfg.database, "ptyloomtestdb");
+        assert_eq!(pg_cfg.ssl_mode, DbSslMode::Disable);
+
+        let sqlite_bm = Bookmark {
+            id: "bm-sqlite".into(),
+            name: "Local SQLite".into(),
+            protocol: "database".into(),
+            db_engine: Some("sqlite".into()),
+            db_file_path: Some("/tmp/test.db".into()),
+            credential_id: Some("stale".into()),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        repo.save_secret("stale", "secret").unwrap();
+        repo.upsert_bookmark(&sqlite_bm, Some("ignored")).unwrap();
+        let saved_sqlite = repo.get_bookmark("bm-sqlite").unwrap();
+        assert!(saved_sqlite.credential_id.is_none());
+        assert!(repo.load_secret("stale").unwrap().is_none());
+        let sqlite_cfg = repo.build_db_config("bm-sqlite", None).unwrap();
+        assert_eq!(sqlite_cfg.engine, DbEngine::Sqlite);
+        assert_eq!(sqlite_cfg.file_path.as_deref(), Some("/tmp/test.db"));
+    }
+
+    #[test]
+    fn schema_migration_adds_ftp_tftp_db_columns_to_legacy_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE folders (
+                id TEXT PRIMARY KEY,
+                parent_id TEXT NULL,
+                name TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE bookmarks (
+                id TEXT PRIMARY KEY,
+                folder_id TEXT NULL,
+                name TEXT NOT NULL,
+                protocol TEXT NOT NULL,
+                host TEXT NULL,
+                port INTEGER NULL,
+                username TEXT NULL,
+                shell TEXT NULL,
+                cwd TEXT NULL,
+                serial_port TEXT NULL,
+                baud_rate INTEGER NULL,
+                auth_type TEXT NULL,
+                key_path TEXT NULL,
+                credential_id TEXT NULL,
+                port_forwards_json TEXT NOT NULL DEFAULT '[]',
+                notes TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL
+            );
+            ",
+        )
+        .unwrap();
+        let repo = StorageRepository {
+            conn: Mutex::new(conn),
+            vault: SecretVault::ephemeral(),
+        };
+        repo.init_schema().unwrap();
+
+        let tree = repo.list_tree().unwrap();
+        assert!(tree.bookmarks.is_empty());
     }
 }
