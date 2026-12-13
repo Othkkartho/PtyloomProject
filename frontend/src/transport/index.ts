@@ -4,9 +4,13 @@ import type {
   BookmarkExportBundle,
   BookmarkImportResult,
   BookmarkTree,
+  DbConnectionConfig,
+  DbQueryResult,
+  DbSessionInfo,
   DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
+  FtpConnectionConfig,
   HostMenuEvent,
   ImportedRawFile,
   ImportMode,
@@ -20,6 +24,8 @@ import type {
   SftpSessionInfo,
   SftpWindowMeta,
   TerminalSize,
+  TftpConnectionConfig,
+  TftpTransferResult,
   TreeReorderRequest,
   UpdateCheckResult,
   WorkspaceState,
@@ -118,6 +124,37 @@ export interface AppTransport {
     bookmarkId: string,
     passwordOverride?: string | null
   ): Promise<SessionId>;
+  createFtpSession(
+    bookmarkId: string,
+    passwordOverride?: string | null
+  ): Promise<SessionId>;
+  createFtpSessionDirect(config: FtpConnectionConfig): Promise<SessionId>;
+  testFtpConnection(
+    config: FtpConnectionConfig,
+    fallbackBookmarkId?: string | null
+  ): Promise<void>;
+  createTftpSession(bookmarkId: string): Promise<SessionId>;
+  createTftpSessionDirect(config: TftpConnectionConfig): Promise<SessionId>;
+  tftpDownload(
+    sessionId: SessionId,
+    remoteName: string,
+    localPath: string
+  ): Promise<TftpTransferResult>;
+  tftpUpload(
+    sessionId: SessionId,
+    localPath: string,
+    remoteName: string
+  ): Promise<TftpTransferResult>;
+  createDbSession(
+    bookmarkId: string,
+    passwordOverride?: string | null
+  ): Promise<DbSessionInfo>;
+  createDbSessionDirect(config: DbConnectionConfig): Promise<DbSessionInfo>;
+  testDbConnection(
+    config: DbConnectionConfig,
+    fallbackBookmarkId?: string | null
+  ): Promise<string>;
+  dbExecuteQuery(sessionId: SessionId, sql: string): Promise<DbQueryResult>;
   localFsInfo(): Promise<LocalFsInfo>;
   localFsListDir(path: string): Promise<LocalFsEntry[]>;
   localFsMkdir(path: string): Promise<void>;

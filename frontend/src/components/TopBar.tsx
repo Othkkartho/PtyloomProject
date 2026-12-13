@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { BookOpen, FolderOpen, Plus, Settings, Terminal, X, Zap } from 'lucide-react';
+import { BookOpen, Database, FolderOpen, Plus, Settings, Terminal, X, Zap } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { isSftpTab, useAppStore } from '../store/useAppStore';
+import { getDbEngineBadge, isDbTab, isSftpTab, useAppStore } from '../store/useAppStore';
 import { formatShortcutLabel } from '../utils/platform';
 
 const LayoutLeftIcon: React.FC<{ active: boolean }> = ({ active }) => (
@@ -211,10 +211,26 @@ export const TopBar: React.FC = () => {
                 }}
               >
                 {isSftpTab(tab) && (
-                  <FolderOpen
-                    size={13}
-                    style={{ flexShrink: 0, color: 'var(--accent)' }}
-                  />
+                  <>
+                    <FolderOpen
+                      size={13}
+                      style={{ flexShrink: 0, color: 'var(--accent)' }}
+                    />
+                    <span className="tab-proto-tag">
+                      {(tab.transferProtocol ?? 'sftp').toUpperCase()}
+                    </span>
+                  </>
+                )}
+                {isDbTab(tab) && (
+                  <>
+                    <Database
+                      size={13}
+                      style={{ flexShrink: 0, color: 'var(--accent)' }}
+                    />
+                    <span className="tab-proto-tag">
+                      {getDbEngineBadge(tab.dbEngine)}
+                    </span>
+                  </>
                 )}
                 <span className="tab-title">{tab.title}</span>
                 <button

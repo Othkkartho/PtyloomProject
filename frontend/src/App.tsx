@@ -3,6 +3,7 @@ import { ActivityBar } from './components/ActivityBar';
 import { BookmarkTransferModal } from './components/BookmarkTransferModal';
 import { ConfirmCloseModal } from './components/ConfirmCloseModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
+import { DbTabView } from './components/DbTabView';
 import { BottomPanel, SidePanel } from './components/DockPanels';
 import { MasterPasswordLockScreen } from './components/MasterPasswordLockScreen';
 import { QuickConnectModal } from './components/QuickConnectModal';
@@ -15,6 +16,7 @@ import { UpdateNotification } from './components/UpdateNotification';
 import { UserManualModal } from './components/UserManualModal';
 import { useI18n } from './i18n';
 import {
+  isDbTab,
   isSftpTab,
   isTerminalTab,
   useAppStore,
@@ -293,6 +295,8 @@ export const App: React.FC = () => {
           <div className="terminal-stage">
             {activeTab && isSftpTab(activeTab) ? (
               <SftpTabView key={activeTab.id} tab={activeTab} />
+            ) : activeTab && isDbTab(activeTab) ? (
+              <DbTabView key={activeTab.id} tab={activeTab} />
             ) : activeTab && isTerminalTab(activeTab) ? (
               <SplitLayout tabId={activeTab.id} node={activeTab.root} />
             ) : (

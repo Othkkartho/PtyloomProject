@@ -5,9 +5,13 @@ import type {
   BookmarkExportBundle,
   BookmarkImportResult,
   BookmarkTree,
+  DbConnectionConfig,
+  DbQueryResult,
+  DbSessionInfo,
   DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
+  FtpConnectionConfig,
   HostMenuEvent,
   ImportMode,
   ImportedRawFile,
@@ -21,6 +25,8 @@ import type {
   SftpSessionInfo,
   SftpWindowMeta,
   TerminalSize,
+  TftpConnectionConfig,
+  TftpTransferResult,
   TreeReorderRequest,
   UpdateCheckResult,
   WorkspaceState,
@@ -458,6 +464,94 @@ export class DemoPreviewTransport implements AppTransport {
   async sftpUploadChunkAbort(): Promise<void> {}
   async createSftpSession(): Promise<SessionId> {
     return 1;
+  }
+  async createFtpSession(): Promise<SessionId> {
+    return 2;
+  }
+  async createFtpSessionDirect(): Promise<SessionId> {
+    return 2;
+  }
+  async testFtpConnection(): Promise<void> {}
+  async createTftpSession(): Promise<SessionId> {
+    return 3;
+  }
+  async createTftpSessionDirect(): Promise<SessionId> {
+    return 3;
+  }
+  async tftpDownload(
+    _sessionId: SessionId,
+    remoteName: string,
+    localPath: string
+  ): Promise<TftpTransferResult> {
+    return {
+      bytes: 1024,
+      elapsed_ms: 12,
+      remote_name: remoteName,
+      local_path: localPath,
+    };
+  }
+  async tftpUpload(
+    _sessionId: SessionId,
+    localPath: string,
+    remoteName: string
+  ): Promise<TftpTransferResult> {
+    return {
+      bytes: 1024,
+      elapsed_ms: 14,
+      remote_name: remoteName,
+      local_path: localPath,
+    };
+  }
+  async createDbSession(bookmarkId: string): Promise<DbSessionInfo> {
+    return {
+      session_id: 4,
+      engine: 'postgresql',
+      label: `demo (${bookmarkId})`,
+      database: 'ptyloomtestdb',
+      server_version: 'PostgreSQL 16 (Demo)',
+    };
+  }
+  async createDbSessionDirect(config: DbConnectionConfig): Promise<DbSessionInfo> {
+    return {
+      session_id: 4,
+      engine: config.engine,
+      label: `${config.host || config.file_path || 'demo'}`,
+      database: config.database || 'demo',
+      server_version: `${config.engine} (Demo)`,
+    };
+  }
+  async testDbConnection(config: DbConnectionConfig): Promise<string> {
+    return `${config.engine} Demo OK`;
+  }
+  async dbExecuteQuery(_sessionId: SessionId, sql: string): Promise<DbQueryResult> {
+    const trimmed = sql.trim().toLowerCase();
+    if (trimmed.startsWith('select') || trimmed.startsWith('show') || trimmed.startsWith('with')) {
+      return {
+        is_result_set: true,
+        columns: [
+          { name: 'id', type_name: 'INT4' },
+          { name: 'name', type_name: 'TEXT' },
+          { name: 'status', type_name: 'VARCHAR' },
+        ],
+        rows: [
+          ['1', 'ptyloom-web-01', 'active'],
+          ['2', 'ptyloom-db-01', 'active'],
+        ],
+        rows_affected: 2,
+        elapsed_ms: 8,
+        message: '2 row(s) returned',
+        truncated: false,
+      };
+    }
+    return {
+      is_result_set: false,
+      columns: [],
+      rows: [],
+      rows_affected: 1,
+      elapsed_ms: 5,
+      message: 'Statement executed successfully (1 row affected)',
+      truncated: false,
+    };
   }
   async localFsInfo(): Promise<LocalFsInfo> {
     return {

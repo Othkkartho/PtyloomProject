@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
-import { useAppStore } from '../store/useAppStore';
+import { getBookmarkBadge, useAppStore } from '../store/useAppStore';
 import { parseSshTarget } from '../utils/sshParser';
 
 export const SshPasswordModal: React.FC = () => {
@@ -114,7 +114,7 @@ export const SshPasswordModal: React.FC = () => {
 
   const target = quickSshModal.target;
   const targetLabel =
-    target.port === 22
+    target.port === 22 && (!target.bookmark || target.bookmark.protocol === 'ssh')
       ? `${target.username}@${target.host}`
       : `${target.username}@${target.host}:${target.port}`;
 
@@ -141,8 +141,9 @@ export const SshPasswordModal: React.FC = () => {
         onSubmit={(e) => void handlePasswordSubmit(e)}
       >
         {target.bookmark && (
-          <div style={{ fontWeight: 600, fontSize: 13 }}>
-            {t('bookmarkPasswordTitle', { name: target.bookmark.name })}
+          <div style={{ fontWeight: 600, fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span>{t('bookmarkPasswordTitle', { name: target.bookmark.name })}</span>
+            <span className="protocol-badge">{getBookmarkBadge(target.bookmark)}</span>
           </div>
         )}
         <input
