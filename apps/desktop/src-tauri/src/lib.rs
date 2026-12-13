@@ -173,7 +173,9 @@ pub fn build_app_menu<R: tauri::Runtime>(
     builder.item(&view_menu).item(&help_menu).build()
 }
 
+#[allow(deprecated)]
 pub fn run() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -346,6 +348,17 @@ pub fn run() {
             commands::sftp_upload_chunk_finish,
             commands::sftp_upload_chunk_abort,
             commands::create_sftp_session,
+            commands::create_ftp_session,
+            commands::create_ftp_session_direct,
+            commands::test_ftp_connection,
+            commands::create_tftp_session,
+            commands::create_tftp_session_direct,
+            commands::tftp_download,
+            commands::tftp_upload,
+            commands::create_db_session,
+            commands::create_db_session_direct,
+            commands::test_db_connection,
+            commands::db_execute_query,
             commands::local_fs_info,
             commands::local_fs_list_dir,
             commands::local_fs_mkdir,

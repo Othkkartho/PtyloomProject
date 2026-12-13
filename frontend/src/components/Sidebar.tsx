@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   ChevronRight,
+  Database,
   Download,
   Folder as FolderIcon,
   FolderOpen,
@@ -15,7 +16,12 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { getProtocolBadge, useAppStore } from '../store/useAppStore';
+import { getBookmarkBadge, useAppStore } from '../store/useAppStore';
+import {
+  getVisibleFolderIds,
+  matchesBookmarkFilter,
+  type BookmarkProtocolFilter,
+} from '../utils/bookmarkFilter';
 import type {
   Bookmark,
   BookmarkPosition,
@@ -52,6 +58,8 @@ export const Sidebar: React.FC = () => {
   } = useAppStore();
 
   const [query, setQuery] = useState('');
+  const [protocolFilter, setProtocolFilter] =
+    useState<BookmarkProtocolFilter>('all');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [dropHint, setDropHint] = useState<TreeDropHint>(null);
@@ -142,16 +150,21 @@ export const Sidebar: React.FC = () => {
     return false;
   };
 
+  const hasActiveFilter = protocolFilter !== 'all' || query.trim().length > 0;
+
   const filteredBookmarks = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return bookmarkTree.bookmarks;
-    return bookmarkTree.bookmarks.filter(
-      (b) =>
-        b.name.toLowerCase().includes(q) ||
-        (b.host ?? '').toLowerCase().includes(q) ||
-        b.protocol.toLowerCase().includes(q)
+    return bookmarkTree.bookmarks.filter((b) =>
+      matchesBookmarkFilter(b, protocolFilter, query)
     );
-  }, [bookmarkTree.bookmarks, query]);
+  }, [bookmarkTree.bookmarks, protocolFilter, query]);
+
+  const visibleFolderIds = useMemo(() => {
+    return getVisibleFolderIds(
+      bookmarkTree.folders,
+      filteredBookmarks,
+      hasActiveFilter
+    );
+  }, [bookmarkTree.folders, filteredBookmarks, hasActiveFilter]);
 
   const foldersByParent = useMemo(() => {
     const map = new Map<string | null, Folder[]>();
@@ -549,12 +562,26 @@ export const Sidebar: React.FC = () => {
           onClick={() => void connectBookmark(bm)}
           title={bm.name}
         >
-          <Server
-            size={13}
-            style={{ color: 'var(--text-muted)', flexShrink: 0 }}
-          />
+          {bm.protocol === 'database' ? (
+            <Database
+              size={13}
+              style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+            />
+          ) : bm.protocol === 'ftp' ||
+            bm.protocol === 'ftps' ||
+            bm.protocol === 'tftp' ? (
+            <FolderOpen
+              size={13}
+              style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+            />
+          ) : (
+            <Server
+              size={13}
+              style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+            />
+          )}
           <span className="row-label">{bm.name}</span>
-          <span className="proto-tag">{getProtocolBadge(bm.protocol)}</span>
+          <span className="proto-tag">{getBookmarkBadge(bm)}</span>
         </div>
         <div className="row-actions">
           <button
@@ -583,10 +610,11 @@ export const Sidebar: React.FC = () => {
     visited: Set<string>
   ): React.ReactNode => {
     if (visited.has(folder.id)) return null;
+    if (visibleFolderIds && !visibleFolderIds.has(folder.id)) return null;
     const nextVisited = new Set(visited);
     nextVisited.add(folder.id);
 
-    const isCollapsed = collapsed.has(folder.id);
+    const isCollapsed = hasActiveFilter ? false : collapsed.has(folder.id);
     const childFolders = foldersByParent.get(folder.id) ?? [];
     const childBookmarks = bookmarksByFolder.get(folder.id) ?? [];
     const atMaxDepth = getFolderDepth(folder.id) >= 3;
@@ -824,6 +852,31 @@ export const Sidebar: React.FC = () => {
         />
       </div>
 
+      <div className="bookmark-filter-bar" role="tablist">
+        {(
+          [
+            { id: 'all', label: t('filterAll') },
+            { id: 'ssh', label: 'SSH' },
+            { id: 'ftp', label: 'FTP' },
+            { id: 'db', label: 'DB' },
+            { id: 'local_pty', label: t('filterLocal') },
+            { id: 'telnet', label: 'Telnet' },
+            { id: 'serial', label: 'Serial' },
+          ] as Array<{ id: BookmarkProtocolFilter; label: string }>
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`bookmark-filter-pill ${
+              protocolFilter === item.id ? 'active' : ''
+            }`}
+            onClick={() => setProtocolFilter(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
       <div
         className={`sidebar-tree ${
           dropHint?.kind === 'root' ? 'tree-drop-root' : ''
@@ -869,6 +922,13 @@ export const Sidebar: React.FC = () => {
             {t('noBookmarksHint')}
           </div>
         )}
+        {hasActiveFilter &&
+          filteredBookmarks.length === 0 &&
+          bookmarkTree.bookmarks.length > 0 && (
+            <div style={{ padding: 12, color: 'var(--text-muted)', fontSize: 12 }}>
+              {t('noFilteredBookmarksHint')}
+            </div>
+          )}
       </div>
 
       {contextMenu && (

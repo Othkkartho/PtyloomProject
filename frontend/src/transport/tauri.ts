@@ -6,9 +6,13 @@ import type {
   BookmarkExportBundle,
   BookmarkImportResult,
   BookmarkTree,
+  DbConnectionConfig,
+  DbQueryResult,
+  DbSessionInfo,
   DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
+  FtpConnectionConfig,
   HostMenuEvent,
   ImportedRawFile,
   ImportMode,
@@ -22,6 +26,8 @@ import type {
   SftpSessionInfo,
   SftpWindowMeta,
   TerminalSize,
+  TftpConnectionConfig,
+  TftpTransferResult,
   TreeReorderRequest,
   UpdateCheckResult,
   WorkspaceState,
@@ -360,6 +366,90 @@ export class TauriTransport implements AppTransport {
       bookmarkId,
       passwordOverride: passwordOverride ?? null,
     });
+  }
+
+  async createFtpSession(
+    bookmarkId: string,
+    passwordOverride?: string | null
+  ): Promise<SessionId> {
+    return invoke<SessionId>('create_ftp_session', {
+      bookmarkId,
+      passwordOverride: passwordOverride ?? null,
+    });
+  }
+
+  async createFtpSessionDirect(config: FtpConnectionConfig): Promise<SessionId> {
+    return invoke<SessionId>('create_ftp_session_direct', { config });
+  }
+
+  async testFtpConnection(
+    config: FtpConnectionConfig,
+    fallbackBookmarkId?: string | null
+  ): Promise<void> {
+    await invoke('test_ftp_connection', {
+      config,
+      fallbackBookmarkId: fallbackBookmarkId ?? null,
+    });
+  }
+
+  async createTftpSession(bookmarkId: string): Promise<SessionId> {
+    return invoke<SessionId>('create_tftp_session', { bookmarkId });
+  }
+
+  async createTftpSessionDirect(config: TftpConnectionConfig): Promise<SessionId> {
+    return invoke<SessionId>('create_tftp_session_direct', { config });
+  }
+
+  async tftpDownload(
+    sessionId: SessionId,
+    remoteName: string,
+    localPath: string
+  ): Promise<TftpTransferResult> {
+    return invoke<TftpTransferResult>('tftp_download', {
+      sessionId,
+      remoteName,
+      localPath,
+    });
+  }
+
+  async tftpUpload(
+    sessionId: SessionId,
+    localPath: string,
+    remoteName: string
+  ): Promise<TftpTransferResult> {
+    return invoke<TftpTransferResult>('tftp_upload', {
+      sessionId,
+      localPath,
+      remoteName,
+    });
+  }
+
+  async createDbSession(
+    bookmarkId: string,
+    passwordOverride?: string | null
+  ): Promise<DbSessionInfo> {
+    return invoke<DbSessionInfo>('create_db_session', {
+      bookmarkId,
+      passwordOverride: passwordOverride ?? null,
+    });
+  }
+
+  async createDbSessionDirect(config: DbConnectionConfig): Promise<DbSessionInfo> {
+    return invoke<DbSessionInfo>('create_db_session_direct', { config });
+  }
+
+  async testDbConnection(
+    config: DbConnectionConfig,
+    fallbackBookmarkId?: string | null
+  ): Promise<string> {
+    return invoke<string>('test_db_connection', {
+      config,
+      fallbackBookmarkId: fallbackBookmarkId ?? null,
+    });
+  }
+
+  async dbExecuteQuery(sessionId: SessionId, sql: string): Promise<DbQueryResult> {
+    return invoke<DbQueryResult>('db_execute_query', { sessionId, sql });
   }
 
   async localFsInfo(): Promise<LocalFsInfo> {

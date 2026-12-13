@@ -1,4 +1,7 @@
 use crate::backend::SessionError;
+use crate::filename_norm::{
+    normalize_local_target_path, normalize_nfc, normalize_remote_path_nfc,
+};
 use ptyloom_protocol::{RemoteOsKind, SessionId, SftpEntry, SftpSessionInfo};
 use russh_sftp::client::fs::File as SftpFile;
 use russh_sftp::client::SftpSession;
@@ -144,12 +147,13 @@ impl SftpClient {
 
         let mut entries = Vec::new();
         for item in read_dir {
-            let name = item.file_name();
-            if name == "." || name == ".." {
+            let raw_name = item.file_name();
+            if raw_name == "." || raw_name == ".." {
                 continue;
             }
             let meta = item.metadata();
-            let full_path = join_remote_path(target, &name);
+            let full_path = join_remote_path(target, &raw_name);
+            let name = normalize_nfc(&raw_name);
             let owner = if self.remote_os == RemoteOsKind::Windows {
                 meta.user.clone()
             } else {
@@ -204,9 +208,10 @@ impl SftpClient {
     }
 
     pub async fn write_file(&self, path: &str, data: &[u8]) -> Result<(), SessionError> {
+        let normalized_path = normalize_remote_path_nfc(path);
         let mut file = self
             .session
-            .create(path)
+            .create(normalized_path)
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))?;
         file.write_all(data)
@@ -219,8 +224,9 @@ impl SftpClient {
     }
 
     pub async fn mkdir(&self, path: &str) -> Result<(), SessionError> {
+        let normalized_path = normalize_remote_path_nfc(path);
         self.session
-            .create_dir(path)
+            .create_dir(normalized_path)
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))
     }
@@ -250,8 +256,9 @@ impl SftpClient {
     }
 
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), SessionError> {
+        let normalized_to = normalize_remote_path_nfc(to);
         self.session
-            .rename(from, to)
+            .rename(from, normalized_to)
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))
     }
@@ -299,14 +306,15 @@ fn stream_upload_from_path_inner<'a>(
     remote_path: &'a str,
 ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
     Box::pin(async move {
+        let normalized_remote = normalize_remote_path_nfc(remote_path);
         let meta = tokio::fs::metadata(local_path).await?;
         if meta.is_dir() {
-            let _ = session.create_dir(remote_path).await;
+            let _ = session.create_dir(normalized_remote.as_str()).await;
             let mut dir = tokio::fs::read_dir(local_path).await?;
             let mut total = 0u64;
             while let Some(entry) = dir.next_entry().await? {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let child_remote = join_remote_path(remote_path, &name);
+                let name = normalize_nfc(&entry.file_name().to_string_lossy());
+                let child_remote = join_remote_path(&normalized_remote, &name);
                 let child_local = entry.path();
                 total += stream_upload_from_path_inner(session, &child_local, &child_remote).await?;
             }
@@ -315,7 +323,7 @@ fn stream_upload_from_path_inner<'a>(
 
         let mut local_file = tokio::fs::File::open(local_path).await?;
         let mut remote_file = session
-            .create(remote_path)
+            .create(normalized_remote)
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))?;
 
@@ -347,8 +355,9 @@ pub fn stream_download_to_local<'a>(
     is_dir: bool,
 ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
     Box::pin(async move {
+        let target_local = normalize_local_target_path(local_path);
         if !is_dir {
-            if let Some(parent) = local_path.parent() {
+            if let Some(parent) = target_local.parent() {
                 if !parent.as_os_str().is_empty() {
                     tokio::fs::create_dir_all(parent).await?;
                 }
@@ -357,7 +366,7 @@ pub fn stream_download_to_local<'a>(
                 .open(remote_path)
                 .await
                 .map_err(|e| SessionError::Sftp(e.to_string()))?;
-            let mut local_file = tokio::fs::File::create(local_path).await?;
+            let mut local_file = tokio::fs::File::create(&target_local).await?;
             let mut buf = vec![0u8; SFTP_STREAM_CHUNK_SIZE];
             let mut total = 0u64;
             loop {
@@ -375,7 +384,7 @@ pub fn stream_download_to_local<'a>(
             return Ok(total);
         }
 
-        tokio::fs::create_dir_all(local_path).await?;
+        tokio::fs::create_dir_all(&target_local).await?;
         let read_dir = session
             .read_dir(remote_path)
             .await
@@ -393,7 +402,7 @@ pub fn stream_download_to_local<'a>(
         let mut total = 0u64;
         for (name, child_is_dir) in children {
             let child_remote = join_remote_path(remote_path, &name);
-            let child_local = local_path.join(&name);
+            let child_local = target_local.join(normalize_nfc(&name));
             total += stream_download_to_local(session, &child_remote, &child_local, child_is_dir)
                 .await?;
         }
@@ -413,8 +422,9 @@ impl ActiveChunkedUpload {
         session: SftpSession,
         remote_path: &str,
     ) -> Result<Self, SessionError> {
+        let normalized_path = normalize_remote_path_nfc(remote_path);
         let file = session
-            .create(remote_path)
+            .create(normalized_path)
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))?;
         Ok(Self {
@@ -429,8 +439,9 @@ impl ActiveChunkedUpload {
         session: &SftpSession,
         remote_path: &str,
     ) -> Result<Self, SessionError> {
+        let normalized_path = normalize_remote_path_nfc(remote_path);
         let file = session
-            .create(remote_path)
+            .create(normalized_path)
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))?;
         Ok(Self {

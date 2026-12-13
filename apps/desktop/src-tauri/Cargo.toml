@@ -23,4 +23,5 @@ base64.workspace = true
 dashmap.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+rustls.workspace = true
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }

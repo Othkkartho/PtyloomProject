@@ -31,12 +31,12 @@ pub fn default_encoding() -> String {
     "utf-8".into()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Bookmark {
     pub id: String,
     pub folder_id: Option<String>,
     pub name: String,
-    pub protocol: String, // "local_pty" | "ssh" | "serial" | "telnet"
+    pub protocol: String, // "local_pty" | "ssh" | "serial" | "telnet" | "ftp" | "ftps" | "tftp" | "database"
     pub host: Option<String>,
     pub port: Option<u16>,
     pub username: Option<String>,
@@ -59,6 +59,24 @@ pub struct Bookmark {
     pub startup_command: Option<String>,
     #[serde(default)]
     pub keepalive_interval_secs: Option<u32>,
+    #[serde(default)]
+    pub ftp_tls_mode: Option<String>,
+    #[serde(default)]
+    pub ftp_passive: Option<bool>,
+    #[serde(default)]
+    pub ftp_ignore_cert: Option<bool>,
+    #[serde(default)]
+    pub tftp_mode: Option<String>,
+    #[serde(default)]
+    pub tftp_block_size: Option<u16>,
+    #[serde(default)]
+    pub db_engine: Option<String>,
+    #[serde(default)]
+    pub db_name: Option<String>,
+    #[serde(default)]
+    pub db_file_path: Option<String>,
+    #[serde(default)]
+    pub db_ssl_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

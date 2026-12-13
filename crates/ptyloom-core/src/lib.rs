@@ -1,6 +1,7 @@
 pub mod backend;
 pub mod backends;
 pub mod encoding;
+pub mod filename_norm;
 pub mod fonts;
 pub mod local_fs;
 pub mod manager;
