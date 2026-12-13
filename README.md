@@ -1,23 +1,28 @@
-# Ptyloom — Multi-Protocol Desktop Terminal Emulator & Session Manager (`v0.8.3`)
+# Ptyloom — Multi-Protocol Desktop Terminal Emulator & Session Manager (`v0.9.0`)
 
 > Language: **English (Default)** | [한국어 (Korean)](README.ko.md)
 
-Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator and session manager powered by a **Rust** core engine (`tokio`, `portable-pty`, `russh`, `russh-sftp`, `tokio-serial`) and **Tauri v2** desktop shell.
+Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator and session manager powered by a **Rust** core engine (`tokio`, `portable-pty`, `russh`, `russh-sftp`, `suppaftp`, `sqlx`, `rusqlite`, `tokio-serial`) and **Tauri v2** desktop shell.
 
 ![Ptyloom Multi-Pane Workspace and Startup Update Notification](docs/images/01-workspace-split-update.png)
 
 ---
 
-## Key Features (`v0.8.3`)
+## Key Features (`v0.9.0`)
 
 ### 1. Multi-Protocol Session Management & Credential Safety
 - **Local PTY**: Native OS shells including Windows PowerShell / CMD, macOS Zsh, and Linux Bash (`portable-pty`).
 - **SSH (`russh`, `russh-keys`)**:
   - Supports **None (no authentication)**, **Password**, and **Private Key (passphrase supported)** authentication, post-connect startup commands, per-session or global Keep-Alive intervals, initial WebGL cell-metric PTY size sync (`TIOCSWINSZ`), and port forwarding rules.
-  - **Prompt & Auto-Save Password on Connect**: When an SSH bookmark configured for Password authentication has no stored password, connecting via Terminal or SFTP prompts at connect time and automatically encrypts and stores the entered password in the bookmark once the connection succeeds.
+  - **Prompt & Auto-Save Password on Connect**: When an SSH, FTP/FTPS, or Database bookmark configured for Password authentication has no stored password, connecting prompts at connect time and automatically encrypts and stores the entered password in the bookmark once the connection succeeds.
   - **Quick SSH Connect (`Ctrl+Shift+E` / `Cmd+Shift+E`)**: Ad-hoc `user@host[:port]` connections without modifying bookmarks.
+- **FTP, FTPS & TFTP File Transfers**:
+  - Bookmark or directly connect via **FTP**, **Explicit/Implicit FTPS**, or **TFTP** and open directly in a main-workspace transfer tab (`SftpTabView`), with **Linux-standard UTF-8 NFC filename normalization** so macOS NFD Hangul filenames transfer without Jamo separation.
+- **Database SQL Workbench (`DbTabView`)**:
+  - Connect to **PostgreSQL**, **MySQL**, **MariaDB**, or **SQLite** from bookmarks or ad-hoc connections; write and execute SQL (`Ctrl+Enter` / `Cmd+Enter`) in the top editor and inspect tabular query results (`SELECT` + CSV export) or completion status, affected row counts, and execution duration (`ms`) in the bottom result pane.
 - **Serial (`tokio-serial`)**: Auto-enumerates local COM / `ttyUSB` serial ports with configurable baud rate, data bits, parity, and stop bits.
 - **Telnet (`tokio::net`)**: RFC 854 IAC negotiation and NAWS window resize synchronization.
+- **Bookmark Protocol Filtering**: Filter session bookmarks in the sidebar by **`All`**, **`SSH`**, **`FTP`**, **`DB`**, **`Local`**, **`Telnet`**, or **`Serial`** alongside keyword search.
 
 ### 2. Unlimited Recursive Splits, Keyboard Pane Navigation & Broadcast
 - **Unlimited Split Panes & Tab Reordering**: Drag tabs along the top strip to reorder, or drop tabs, pane headers, or bookmarks onto any pane edge (`left`/`right`/`top`/`bottom`) to split recursively without pane limits—or drop at the center to swap and onto the tab strip to detach.
@@ -85,7 +90,7 @@ flowchart TB
 
 ```text
 PtyloomProject/
-├── Cargo.toml                  # Cargo workspace root (v0.8.3)
+├── Cargo.toml                  # Cargo workspace root (v0.9.0)
 ├── .github/workflows/          # CI tests/checks and Windows/macOS portable release packaging
 ├── scripts/                    # Desktop icon generation script
 ├── docs/                       # Architecture, streaming, security, user manual, and screenshots
@@ -106,14 +111,14 @@ PtyloomProject/
 ### Option 1. Download Release Archive (Recommended)
 Download the portable archive for your OS from GitHub [Releases](../../releases):
 - **Windows (`x86_64`)**: Extract `.zip` and run `ptyloom.exe` (update via startup notification or Settings -> Updates; remove via `uninstaller.exe`).
-- **macOS (`arm64`)**: Extract `.tar.gz` or `.zip` and open `Ptyloom Terminal.app` (Ad-hoc signed; if Gatekeeper prompts on first launch, allow via **System Settings -> Privacy & Security -> Open Anyway**; update via startup notification or Settings -> Updates; remove via `./uninstaller`).
+- **macOS (`arm64` & `x86_64`)**: Extract `.tar.gz` or `.zip` for Apple Silicon (`arm64`) or Intel (`x86_64`) and open `Ptyloom Terminal.app` (Ad-hoc signed; if Gatekeeper prompts on first launch, allow via **System Settings -> Privacy & Security -> Open Anyway**; update via startup notification or Settings -> Updates; remove via `./uninstaller`).
 - **Linux**: Prebuilt release assets are planned for a future release; Linux users can build from source below.
 
 ### Option 2. Build & Run from Source
 
 #### Prerequisites
 - **Rust**: 1.80+ (`rustup`, `cargo`)
-- **Node.js**: 22+ (`npm`)
+- **Node.js**: 26 LTS (`npm`)
 - **OS-specific Tauri v2 dependencies**:
   - Windows: WebView2 Runtime, Visual Studio Build Tools (C++)
   - macOS: Xcode Command Line Tools

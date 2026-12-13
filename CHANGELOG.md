@@ -8,6 +8,23 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.9.0] - 2026-12-13
+
+### Added
+- **FTP, FTPS, and TFTP Support with Linux NFC Filename Normalization (`ptyloom-core::backends::ftp`, `ptyloom-core::backends::tftp`, `ptyloom-core::filename_norm`, `SftpTabView`)**:
+  - Added full FTP and Explicit/Implicit FTPS support (`suppaftp` + `rustls`), supporting passive/active modes, optional certificate verification bypass, and bookmark / direct connections that open in the dual-pane file transfer tab (`SftpTabView`).
+  - Added async UDP TFTP client support (RFC 1350 RRQ/WRQ + RFC 2348 `blksize` negotiation) integrated into the file transfer tab with RRQ download, WRQ upload, and transfer log (`bytes` and elapsed `ms`).
+  - Normalized remote paths and transferred filenames across SFTP, FTP/FTPS, and TFTP to Linux-standard UTF-8 NFC via `unicode-normalization` so macOS NFD Hangul filenames do not experience Jamo decomposition on Windows or Linux.
+- **Database Connection & SQL Workbench (`ptyloom-core::backends::database`, `DbTabView`)**:
+  - Added bookmark and ad-hoc connection support for **PostgreSQL**, **MySQL**, **MariaDB** (via `sqlx-postgres` / `sqlx-mysql`), and **SQLite** (via `rusqlite`), including SSL/TLS mode configuration and connection testing.
+  - Added the interactive `DbTabView` split workbench: top SQL editor (`Ctrl+Enter` / `Cmd+Enter` execution + query history), bottom scrollable data table (`SELECT` rows, column types, `NULL` badges, 5,000-row safety cap, CSV export) or completion status card (status message, `rows_affected`, and elapsed `ms` for `INSERT`/`UPDATE`/`DELETE`/DDL statements).
+- **Session Bookmark Protocol Filter (`Sidebar`, `bookmarkFilter`)**: Added quick protocol filter pills (`All`, `SSH`, `FTP`, `DB`, `Local`, `Telnet`, `Serial`) that filter bookmarks and preserve ancestor folder paths while automatically expanding matching branches.
+- **macOS Intel (`x86_64`) & Apple Silicon (`arm64`) Release Assets**: Updated `.github/workflows/release.yml` and `ptyloom-core::updater` to build, code-sign, and attach separate native archives for `macos-arm64` and `macos-x86_64`.
+
+### Changed
+- **Toolchain & Dependencies Upgraded to Active LTS / Latest Stable**:
+  - Upgraded CI/Release Node.js toolchain from 22 to **Node.js 26 Active LTS**, frontend npm dependencies (`react@^19.3.1`, `vite@^8.4.2`, `typescript@^7.0.2`, `zustand@^5.1.0`, `@tauri-apps/api@^2.13.0`, `@xterm/xterm@^6.0.0`), and Rust workspace crates (`tokio 1.54`, `russh 0.66`, `russh-sftp 4.0`, `suppaftp 13.1`, `sqlx-postgres`/`sqlx-mysql 0.9`, `rusqlite 0.44`, `tauri 2.12`, `keyring 4.2`, `aes-gcm 0.11`, etc.).
+
 ## [0.8.3] - 2026-12-10
 
 ### Added
