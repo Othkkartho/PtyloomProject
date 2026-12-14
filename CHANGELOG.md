@@ -19,6 +19,10 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 ### Added
 - **WSL2 FTP / FTPS / FTPES Test Environment (`scripts/ftp-test-env`)**: Added a ready-to-run Docker Compose stack (`vsftpd` over Alpine Linux) exposing simultaneous FTP (`:2121`), FTPES (`:2122`), and FTPS (`:2190`) endpoints on `127.0.0.1` with UTF-8 NFC support for cross-mode testing from Windows.
 
+### Fixed
+- **Desktop Blank Screen on Parallel `tauri-codegen` Builds (`apps/desktop/src-tauri`)**: Gated `tauri::generate_context!()` behind `#[cfg(not(test))]` so `cargo test --workspace` no longer triggers concurrent Brotli writes to `$OUT_DIR/tauri-codegen-assets`, added `cargo:rerun-if-changed=../../../frontend/dist` in `build.rs`, and added an `embedded_assets_integrity` integration test verifying every embedded frontend asset decompresses cleanly.
+- **Implicit FTPS Data Channel Encryption (`ptyloom-core::backends::ftp`)**: Issued `PBSZ 0` and `PROT P` on implicit FTPS connections so strict TLS servers (e.g. `vsftpd`) accept data transfers.
+
 ## [0.9.0] - 2026-12-13
 
 ### Added
