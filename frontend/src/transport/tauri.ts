@@ -26,8 +26,6 @@ import type {
   SftpSessionInfo,
   SftpWindowMeta,
   TerminalSize,
-  TftpConnectionConfig,
-  TftpTransferResult,
   TreeReorderRequest,
   UpdateCheckResult,
   WorkspaceState,
@@ -389,38 +387,6 @@ export class TauriTransport implements AppTransport {
     await invoke('test_ftp_connection', {
       config,
       fallbackBookmarkId: fallbackBookmarkId ?? null,
-    });
-  }
-
-  async createTftpSession(bookmarkId: string): Promise<SessionId> {
-    return invoke<SessionId>('create_tftp_session', { bookmarkId });
-  }
-
-  async createTftpSessionDirect(config: TftpConnectionConfig): Promise<SessionId> {
-    return invoke<SessionId>('create_tftp_session_direct', { config });
-  }
-
-  async tftpDownload(
-    sessionId: SessionId,
-    remoteName: string,
-    localPath: string
-  ): Promise<TftpTransferResult> {
-    return invoke<TftpTransferResult>('tftp_download', {
-      sessionId,
-      remoteName,
-      localPath,
-    });
-  }
-
-  async tftpUpload(
-    sessionId: SessionId,
-    localPath: string,
-    remoteName: string
-  ): Promise<TftpTransferResult> {
-    return invoke<TftpTransferResult>('tftp_upload', {
-      sessionId,
-      localPath,
-      remoteName,
     });
   }
 

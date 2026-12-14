@@ -7,7 +7,6 @@ use crate::backends::{
     sftp::{stream_download_to_local, stream_upload_from_path, ActiveChunkedUpload, SftpClient},
     ssh::SshBackend,
     telnet::TelnetBackend,
-    tftp::TftpClient,
 };
 use crate::encoding::{encode_input, resolve_encoding, StreamDecoder};
 use crate::filename_norm::normalize_remote_path_nfc;
@@ -17,8 +16,7 @@ use dashmap::DashMap;
 use encoding_rs::Encoding;
 use ptyloom_protocol::{
     DbConnectionConfig, DbQueryResult, DbSessionInfo, FtpConnectionConfig, SessionConfig,
-    SessionId, SessionInfo, SftpEntry, SftpSessionInfo, TerminalSize, TftpConnectionConfig,
-    TftpTransferResult,
+    SessionId, SessionInfo, SftpEntry, SftpSessionInfo, TerminalSize,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -153,7 +151,6 @@ pub struct SessionManager {
     global_keepalive_secs: AtomicU32,
     sessions: DashMap<SessionId, SessionEntry>,
     ftp_sessions: DashMap<SessionId, Arc<FtpClient>>,
-    tftp_sessions: DashMap<SessionId, Arc<TftpClient>>,
     db_sessions: DashMap<SessionId, Arc<DatabaseClient>>,
     active_uploads: DashMap<String, Arc<AsyncMutex<Option<ChunkedUploadState>>>>,
 }
@@ -165,7 +162,6 @@ impl SessionManager {
             global_keepalive_secs: AtomicU32::new(0),
             sessions: DashMap::new(),
             ftp_sessions: DashMap::new(),
-            tftp_sessions: DashMap::new(),
             db_sessions: DashMap::new(),
             active_uploads: DashMap::new(),
         })
@@ -514,7 +510,6 @@ impl SessionManager {
         if let Some((_, ftp)) = self.ftp_sessions.remove(&id) {
             let _ = ftp.close().await;
         }
-        self.tftp_sessions.remove(&id);
         if let Some((_, db)) = self.db_sessions.remove(&id) {
             db.close().await;
         }
@@ -539,7 +534,6 @@ impl SessionManager {
     pub async fn close_all(&self) {
         let mut ids: Vec<SessionId> = self.sessions.iter().map(|e| *e.key()).collect();
         ids.extend(self.ftp_sessions.iter().map(|e| *e.key()));
-        ids.extend(self.tftp_sessions.iter().map(|e| *e.key()));
         ids.extend(self.db_sessions.iter().map(|e| *e.key()));
         for id in ids {
             let _ = self.close(id).await;
@@ -560,44 +554,6 @@ impl SessionManager {
         tokio::time::timeout(Duration::from_secs(10), FtpClient::test_connection(&config))
             .await
             .map_err(|_| SessionError::Ftp("FTP connection check timed out (10s)".into()))?
-    }
-
-    pub async fn create_tftp_session(
-        &self,
-        config: TftpConnectionConfig,
-    ) -> Result<SessionId, SessionError> {
-        let client = TftpClient::connect(&config).await?;
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.tftp_sessions.insert(id, Arc::new(client));
-        Ok(id)
-    }
-
-    pub async fn tftp_download(
-        &self,
-        id: SessionId,
-        remote_name: &str,
-        local_path: &Path,
-    ) -> Result<TftpTransferResult, SessionError> {
-        let client = self
-            .tftp_sessions
-            .get(&id)
-            .map(|e| Arc::clone(e.value()))
-            .ok_or(SessionError::NotFound(id))?;
-        client.download_file(remote_name, local_path).await
-    }
-
-    pub async fn tftp_upload(
-        &self,
-        id: SessionId,
-        local_path: &Path,
-        remote_name: &str,
-    ) -> Result<TftpTransferResult, SessionError> {
-        let client = self
-            .tftp_sessions
-            .get(&id)
-            .map(|e| Arc::clone(e.value()))
-            .ok_or(SessionError::NotFound(id))?;
-        client.upload_file(local_path, remote_name).await
     }
 
     pub async fn create_db_session(

@@ -5,12 +5,9 @@ export type ProtocolType =
   | 'serial'
   | 'telnet'
   | 'ftp'
-  | 'ftps'
-  | 'tftp'
   | 'database';
 
 export type FtpTlsMode = 'none' | 'explicit' | 'implicit';
-export type TftpTransferMode = 'octet' | 'netascii';
 export type DbEngine = 'postgresql' | 'mysql' | 'mariadb' | 'sqlite';
 export type DbSslMode = 'disable' | 'prefer' | 'require';
 
@@ -22,20 +19,6 @@ export interface FtpConnectionConfig {
   tls_mode: FtpTlsMode;
   passive: boolean;
   ignore_cert: boolean;
-}
-
-export interface TftpConnectionConfig {
-  host: string;
-  port: number;
-  mode: TftpTransferMode;
-  block_size: number;
-}
-
-export interface TftpTransferResult {
-  bytes: number;
-  elapsed_ms: number;
-  remote_name: string;
-  local_path: string;
 }
 
 export interface DbConnectionConfig {
@@ -166,8 +149,6 @@ export interface Bookmark {
   ftp_tls_mode?: FtpTlsMode | null;
   ftp_passive?: boolean | null;
   ftp_ignore_cert?: boolean | null;
-  tftp_mode?: TftpTransferMode | null;
-  tftp_block_size?: number | null;
   db_engine?: DbEngine | null;
   db_name?: string | null;
   db_file_path?: string | null;
@@ -291,8 +272,6 @@ export interface SavedPaneNode {
   ftp_tls_mode?: FtpTlsMode | null;
   ftp_passive?: boolean | null;
   ftp_ignore_cert?: boolean | null;
-  tftp_mode?: TftpTransferMode | null;
-  tftp_block_size?: number | null;
   db_engine?: DbEngine | null;
   db_name?: string | null;
   db_file_path?: string | null;
@@ -531,7 +510,7 @@ export interface SftpTabItem {
   kind: 'sftp';
   id: string;
   title: string;
-  transferProtocol?: 'sftp' | 'ftp' | 'ftps' | 'tftp';
+  transferProtocol?: 'sftp' | 'ftp' | 'ftps' | 'ftpes';
   bookmarkId: string | null;
   bookmarkName: string;
   hostLabel: string;
@@ -539,7 +518,6 @@ export interface SftpTabItem {
   status: 'connecting' | 'connected' | 'closed' | 'error';
   errorMessage?: string;
   directFtpConfig?: FtpConnectionConfig | null;
-  directTftpConfig?: TftpConnectionConfig | null;
 }
 
 export interface DbTabItem {

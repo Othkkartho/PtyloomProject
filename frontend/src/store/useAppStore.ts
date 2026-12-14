@@ -40,6 +40,7 @@ import type {
   DropZone,
   Folder,
   FtpConnectionConfig,
+  FtpTlsMode,
   ImportMode,
   LayoutState,
   PaneNode,
@@ -59,7 +60,6 @@ import type {
   SplitNode,
   TabItem,
   TerminalTabItem,
-  TftpConnectionConfig,
   TreeReorderRequest,
   UpdateCheckResult,
   WorkspaceState,
@@ -181,12 +181,8 @@ export function canDropOnPane(
 
   if (payload.kind === 'bookmark') {
     if (zone === 'center') return { allowed: false };
-    if (
-      payload.bookmark.protocol === 'ftp' ||
-      payload.bookmark.protocol === 'ftps' ||
-      payload.bookmark.protocol === 'tftp' ||
-      payload.bookmark.protocol === 'database'
-    ) {
+    const bmProto = payload.bookmark.protocol as string;
+    if (bmProto === 'ftp' || bmProto === 'ftps' || bmProto === 'database') {
       return { allowed: false };
     }
     return { allowed: canSplitPaneAt(targetTab.root, targetPaneId) };
@@ -686,8 +682,6 @@ interface AppState {
   connectBookmarkSftp: (bookmark: Bookmark) => Promise<void>;
   openFtpTab: (bookmark: Bookmark, passwordOverride?: string | null) => Promise<void>;
   openFtpDirectTab: (config: FtpConnectionConfig, title?: string) => Promise<void>;
-  openTftpTab: (bookmark: Bookmark) => Promise<void>;
-  openTftpDirectTab: (config: TftpConnectionConfig, title?: string) => Promise<void>;
   openDbTab: (bookmark: Bookmark, passwordOverride?: string | null) => Promise<void>;
   openDbDirectTab: (config: DbConnectionConfig, title?: string) => Promise<void>;
   reconnectSftpTab: (tabId: string) => Promise<void>;
@@ -2031,7 +2025,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
       if (prompt.bookmark) {
         const bm = prompt.bookmark;
-        if (bm.protocol === 'ftp' || bm.protocol === 'ftps') {
+        const bmProto = bm.protocol as string;
+        if (bmProto === 'ftp' || bmProto === 'ftps') {
           set({ quickSshModal: null });
           await get().openFtpTab(bm, password);
           return;
@@ -2292,9 +2287,11 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openFtpTab: async (bookmark, passwordOverride) => {
-      const protocol = bookmark.protocol === 'ftps' ? 'ftps' : 'ftp';
-      const defaultPort =
-        protocol === 'ftps' && bookmark.ftp_tls_mode === 'implicit' ? 990 : 21;
+      const protocol = getFtpTransferProtocol(
+        bookmark.ftp_tls_mode,
+        bookmark.protocol
+      );
+      const defaultPort = protocol === 'ftps' ? 990 : 21;
       const host = bookmark.host?.trim() || '127.0.0.1';
       const port = bookmark.port || defaultPort;
       const user = bookmark.username?.trim();
@@ -2363,7 +2360,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openFtpDirectTab: async (config, title) => {
-      const protocol = config.tls_mode === 'none' ? 'ftp' : 'ftps';
+      const protocol = getFtpTransferProtocol(config.tls_mode);
       const user = config.username?.trim();
       const hostLabel = user
         ? `${user}@${config.host}:${config.port}`
@@ -2389,108 +2386,6 @@ export const useAppStore = create<AppState>((set, get) => {
       }));
       try {
         const sid = await get().transport.createFtpSessionDirect(config);
-        if (!get().tabs.some((t) => t.id === tabId)) {
-          void get().transport.close(sid);
-          return;
-        }
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isSftpTab(t)
-              ? {
-                  ...t,
-                  sessionId: sid,
-                  status: 'connected' as const,
-                  errorMessage: undefined,
-                }
-              : t
-          ),
-        }));
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isSftpTab(t)
-              ? { ...t, sessionId: null, status: 'error' as const, errorMessage: message }
-              : t
-          ),
-        }));
-      }
-    },
-
-    openTftpTab: async (bookmark) => {
-      const host = bookmark.host?.trim() || '127.0.0.1';
-      const port = bookmark.port || 69;
-      const hostLabel = `${host}:${port}`;
-      const tabId = `tab-${uid()}`;
-      const newTab: SftpTabItem = {
-        kind: 'sftp',
-        id: tabId,
-        title: bookmark.name,
-        transferProtocol: 'tftp',
-        bookmarkId: bookmark.id,
-        bookmarkName: bookmark.name,
-        hostLabel,
-        sessionId: null,
-        status: 'connecting',
-      };
-      set((s) => ({
-        tabs: [...s.tabs, newTab],
-        activeTabId: tabId,
-        activePaneId: null,
-      }));
-      try {
-        const sid = await get().transport.createTftpSession(bookmark.id);
-        if (!get().tabs.some((t) => t.id === tabId)) {
-          void get().transport.close(sid);
-          return;
-        }
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isSftpTab(t)
-              ? {
-                  ...t,
-                  sessionId: sid,
-                  status: 'connected' as const,
-                  errorMessage: undefined,
-                }
-              : t
-          ),
-        }));
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isSftpTab(t)
-              ? { ...t, sessionId: null, status: 'error' as const, errorMessage: message }
-              : t
-          ),
-        }));
-      }
-    },
-
-    openTftpDirectTab: async (config, title) => {
-      const hostLabel = `${config.host}:${config.port}`;
-      const tabTitle = title?.trim() || `TFTP ${config.host}`;
-      const tabId = `tab-${uid()}`;
-      const newTab: SftpTabItem = {
-        kind: 'sftp',
-        id: tabId,
-        title: tabTitle,
-        transferProtocol: 'tftp',
-        bookmarkId: null,
-        bookmarkName: tabTitle,
-        hostLabel,
-        sessionId: null,
-        status: 'connecting',
-        directTftpConfig: config,
-      };
-      set((s) => ({
-        tabs: [...s.tabs, newTab],
-        activeTabId: tabId,
-        activePaneId: null,
-      }));
-      try {
-        const sid = await get().transport.createTftpSessionDirect(config);
         if (!get().tabs.some((t) => t.id === tabId)) {
           void get().transport.close(sid);
           return;
@@ -2664,19 +2559,19 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     connectBookmark: async (bookmark) => {
-      if (bookmark.protocol === 'ftp' || bookmark.protocol === 'ftps') {
+      const bmProto = bookmark.protocol as string;
+      if (bmProto === 'ftp' || bmProto === 'ftps') {
         if (bookmarkNeedsPasswordPrompt(bookmark)) {
+          const transferProto = getFtpTransferProtocol(
+            bookmark.ftp_tls_mode,
+            bmProto
+          );
           set({
             quickSshModal: {
               step: 'password',
               target: {
                 host: bookmark.host?.trim() || '127.0.0.1',
-                port:
-                  bookmark.port ||
-                  (bookmark.protocol === 'ftps' &&
-                  bookmark.ftp_tls_mode === 'implicit'
-                    ? 990
-                    : 21),
+                port: bookmark.port || (transferProto === 'ftps' ? 990 : 21),
                 username: bookmark.username?.trim() || 'anonymous',
                 bookmark,
               },
@@ -2685,11 +2580,6 @@ export const useAppStore = create<AppState>((set, get) => {
           return;
         }
         await get().openFtpTab(bookmark);
-        return;
-      }
-
-      if (bookmark.protocol === 'tftp') {
-        await get().openTftpTab(bookmark);
         return;
       }
 
@@ -2792,7 +2682,7 @@ export const useAppStore = create<AppState>((set, get) => {
       try {
         const protocol = target.transferProtocol ?? 'sftp';
         let sid: SessionId;
-        if (protocol === 'ftp' || protocol === 'ftps') {
+        if (protocol === 'ftp' || protocol === 'ftps' || protocol === 'ftpes') {
           if (target.bookmarkId) {
             sid = await get().transport.createFtpSession(target.bookmarkId);
           } else if (target.directFtpConfig) {
@@ -2801,16 +2691,6 @@ export const useAppStore = create<AppState>((set, get) => {
             );
           } else {
             throw new Error('Missing FTP connection configuration');
-          }
-        } else if (protocol === 'tftp') {
-          if (target.bookmarkId) {
-            sid = await get().transport.createTftpSession(target.bookmarkId);
-          } else if (target.directTftpConfig) {
-            sid = await get().transport.createTftpSessionDirect(
-              target.directTftpConfig
-            );
-          } else {
-            throw new Error('Missing TFTP connection configuration');
           }
         } else {
           if (!target.bookmarkId) {
@@ -3010,7 +2890,17 @@ function mapPaneAll(
   };
 }
 
-export function getProtocolBadge(protocol: ProtocolType): string {
+export function getFtpTransferProtocol(
+  tlsMode?: FtpTlsMode | null,
+  legacyProtocol?: string
+): 'ftp' | 'ftps' | 'ftpes' {
+  if (tlsMode === 'implicit') return 'ftps';
+  if (tlsMode === 'explicit') return 'ftpes';
+  if (tlsMode === 'none') return 'ftp';
+  return legacyProtocol === 'ftps' ? 'ftpes' : 'ftp';
+}
+
+export function getProtocolBadge(protocol: ProtocolType | string): string {
   switch (protocol) {
     case 'local_pty':
       return 'PTY';
@@ -3024,10 +2914,12 @@ export function getProtocolBadge(protocol: ProtocolType): string {
       return 'FTP';
     case 'ftps':
       return 'FTPS';
-    case 'tftp':
-      return 'TFTP';
+    case 'ftpes':
+      return 'FTPES';
     case 'database':
       return 'DB';
+    default:
+      return protocol.toUpperCase();
   }
 }
 
@@ -3046,6 +2938,10 @@ export function getDbEngineBadge(engine?: DbEngine | null): string {
 }
 
 export function getBookmarkBadge(bookmark: Bookmark): string {
+  const rawProto = bookmark.protocol as string;
+  if (rawProto === 'ftp' || rawProto === 'ftps') {
+    return getFtpTransferProtocol(bookmark.ftp_tls_mode, rawProto).toUpperCase();
+  }
   if (bookmark.protocol === 'database') {
     return getDbEngineBadge(bookmark.db_engine);
   }

@@ -5,8 +5,7 @@ use ptyloom_protocol::{
     AppSettings, Bookmark, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult,
     BookmarkTree, DbConnectionConfig, DbEngine, DbSslMode, ExportedBookmark, Folder,
     FtpConnectionConfig, FtpTlsMode, ImportMode, MasterPasswordStatus, SerialConfig,
-    SessionConfig, SshAuth, TelnetConfig, TerminalSize, TftpConnectionConfig, TftpTransferMode,
-    TreeReorderRequest, WorkspaceState,
+    SessionConfig, SshAuth, TelnetConfig, TerminalSize, TreeReorderRequest, WorkspaceState,
 };
 use pbkdf2::pbkdf2_hmac;
 use rand::rngs::SysRng;
@@ -242,14 +241,10 @@ impl StorageRepository {
             ftp_tls_mode: row.get(20)?,
             ftp_passive: row.get::<_, Option<i64>>(21)?.map(|v| v != 0),
             ftp_ignore_cert: row.get::<_, Option<i64>>(22)?.map(|v| v != 0),
-            tftp_mode: row.get(23)?,
-            tftp_block_size: row
-                .get::<_, Option<i64>>(24)?
-                .and_then(|v| u16::try_from(v).ok()),
-            db_engine: row.get(25)?,
-            db_name: row.get(26)?,
-            db_file_path: row.get(27)?,
-            db_ssl_mode: row.get(28)?,
+            db_engine: row.get(23)?,
+            db_name: row.get(24)?,
+            db_file_path: row.get(25)?,
+            db_ssl_mode: row.get(26)?,
         })
     }
 
@@ -276,7 +271,6 @@ impl StorageRepository {
                     encoding, sort_order, port_forwards_json, notes,
                     startup_command, keepalive_interval_secs,
                     ftp_tls_mode, ftp_passive, ftp_ignore_cert,
-                    tftp_mode, tftp_block_size,
                     db_engine, db_name, db_file_path, db_ssl_mode
              FROM bookmarks ORDER BY sort_order ASC, name ASC",
         )?;
@@ -374,7 +368,6 @@ impl StorageRepository {
         }
 
         let clears_secret = bookmark_to_save.auth_type.as_deref() == Some("none")
-            || bookmark_to_save.protocol == "tftp"
             || (bookmark_to_save.protocol == "database"
                 && bookmark_to_save
                     .db_engine
@@ -407,13 +400,12 @@ impl StorageRepository {
                 encoding, sort_order, port_forwards_json, notes,
                 startup_command, keepalive_interval_secs,
                 ftp_tls_mode, ftp_passive, ftp_ignore_cert,
-                tftp_mode, tftp_block_size,
                 db_engine, db_name, db_file_path, db_ssl_mode,
                 updated_at
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                 ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
-                ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30
+                ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28
              )
              ON CONFLICT(id) DO UPDATE SET
                 folder_id = excluded.folder_id,
@@ -438,8 +430,6 @@ impl StorageRepository {
                 ftp_tls_mode = excluded.ftp_tls_mode,
                 ftp_passive = excluded.ftp_passive,
                 ftp_ignore_cert = excluded.ftp_ignore_cert,
-                tftp_mode = excluded.tftp_mode,
-                tftp_block_size = excluded.tftp_block_size,
                 db_engine = excluded.db_engine,
                 db_name = excluded.db_name,
                 db_file_path = excluded.db_file_path,
@@ -469,8 +459,6 @@ impl StorageRepository {
                 bookmark_to_save.ftp_tls_mode,
                 bookmark_to_save.ftp_passive.map(|v| if v { 1i64 } else { 0i64 }),
                 bookmark_to_save.ftp_ignore_cert.map(|v| if v { 1i64 } else { 0i64 }),
-                bookmark_to_save.tftp_mode,
-                bookmark_to_save.tftp_block_size.map(|v| v as i64),
                 bookmark_to_save.db_engine,
                 bookmark_to_save.db_name,
                 bookmark_to_save.db_file_path,
@@ -939,7 +927,6 @@ impl StorageRepository {
                     encoding, sort_order, port_forwards_json, notes,
                     startup_command, keepalive_interval_secs,
                     ftp_tls_mode, ftp_passive, ftp_ignore_cert,
-                    tftp_mode, tftp_block_size,
                     db_engine, db_name, db_file_path, db_ssl_mode
              FROM bookmarks WHERE id = ?1",
             params![bookmark_id],
@@ -958,7 +945,7 @@ impl StorageRepository {
         let bm = self.get_bookmark(bookmark_id)?;
         if bm.protocol != "ftp" && bm.protocol != "ftps" {
             return Err(StorageError::Invalid(format!(
-                "Bookmark '{}' is not an FTP/FTPS bookmark",
+                "Bookmark '{}' is not an FTP/FTPS/FTPES bookmark",
                 bm.name
             )));
         }
@@ -994,26 +981,6 @@ impl StorageRepository {
             tls_mode,
             passive: bm.ftp_passive.unwrap_or(true),
             ignore_cert: bm.ftp_ignore_cert.unwrap_or(false),
-        })
-    }
-
-    /// Resolves a stored TFTP bookmark into TftpConnectionConfig.
-    pub fn build_tftp_config(&self, bookmark_id: &str) -> Result<TftpConnectionConfig, StorageError> {
-        let bm = self.get_bookmark(bookmark_id)?;
-        if bm.protocol != "tftp" {
-            return Err(StorageError::Invalid(format!(
-                "Bookmark '{}' is not a TFTP bookmark",
-                bm.name
-            )));
-        }
-        Ok(TftpConnectionConfig {
-            host: bm
-                .host
-                .filter(|h| !h.trim().is_empty())
-                .unwrap_or_else(|| "127.0.0.1".to_string()),
-            port: bm.port.unwrap_or(69),
-            mode: TftpTransferMode::from_str_opt(bm.tftp_mode.as_deref()),
-            block_size: bm.tftp_block_size.unwrap_or(512).clamp(512, 65464),
         })
     }
 
@@ -1936,7 +1903,7 @@ mod tests {
     }
 
     #[test]
-    fn ftp_ftps_tftp_and_database_bookmarks_persist_and_build_configs() {
+    fn ftp_ftps_ftpes_and_database_bookmarks_persist_and_build_configs() {
         let repo = StorageRepository::open_in_memory().unwrap();
 
         let ftp_bm = Bookmark {
@@ -1947,6 +1914,7 @@ mod tests {
             port: Some(21),
             username: Some("test".into()),
             auth_type: Some("password".into()),
+            ftp_tls_mode: Some("none".into()),
             ftp_passive: Some(true),
             encoding: "utf-8".into(),
             ..Default::default()
@@ -1963,9 +1931,9 @@ mod tests {
         let ftps_bm = Bookmark {
             id: "bm-ftps".into(),
             name: "Secure FTPS".into(),
-            protocol: "ftps".into(),
+            protocol: "ftp".into(),
             host: Some("files.example.com".into()),
-            port: Some(990),
+            port: None,
             username: Some("uploader".into()),
             auth_type: Some("password".into()),
             ftp_tls_mode: Some("implicit".into()),
@@ -1977,27 +1945,32 @@ mod tests {
         repo.upsert_bookmark(&ftps_bm, Some("ftps-pass")).unwrap();
         let ftps_cfg = repo.build_ftp_config("bm-ftps", Some("override".into())).unwrap();
         assert_eq!(ftps_cfg.tls_mode, FtpTlsMode::Implicit);
+        assert_eq!(ftps_cfg.port, 990);
         assert!(!ftps_cfg.passive);
         assert!(ftps_cfg.ignore_cert);
         assert_eq!(ftps_cfg.password, "override");
 
-        let tftp_bm = Bookmark {
-            id: "bm-tftp".into(),
-            name: "Router TFTP".into(),
-            protocol: "tftp".into(),
-            host: Some("192.168.1.2".into()),
-            port: Some(69),
-            tftp_mode: Some("netascii".into()),
-            tftp_block_size: Some(1428),
+        let ftpes_bm = Bookmark {
+            id: "bm-ftpes".into(),
+            name: "Explicit FTPES".into(),
+            protocol: "ftp".into(),
+            host: Some("files.example.com".into()),
+            port: None,
+            username: Some("uploader".into()),
+            auth_type: Some("password".into()),
+            ftp_tls_mode: Some("explicit".into()),
+            ftp_passive: Some(true),
+            ftp_ignore_cert: Some(true),
             encoding: "utf-8".into(),
             ..Default::default()
         };
-        repo.upsert_bookmark(&tftp_bm, None).unwrap();
-        let tftp_cfg = repo.build_tftp_config("bm-tftp").unwrap();
-        assert_eq!(tftp_cfg.host, "192.168.1.2");
-        assert_eq!(tftp_cfg.port, 69);
-        assert_eq!(tftp_cfg.mode, TftpTransferMode::Netascii);
-        assert_eq!(tftp_cfg.block_size, 1428);
+        repo.upsert_bookmark(&ftpes_bm, Some("ftpes-pass")).unwrap();
+        let ftpes_cfg = repo.build_ftp_config("bm-ftpes", None).unwrap();
+        assert_eq!(ftpes_cfg.tls_mode, FtpTlsMode::Explicit);
+        assert_eq!(ftpes_cfg.port, 21);
+        assert!(ftpes_cfg.passive);
+        assert!(ftpes_cfg.ignore_cert);
+        assert_eq!(ftpes_cfg.password, "ftpes-pass");
 
         let pg_bm = Bookmark {
             id: "bm-pg".into(),
