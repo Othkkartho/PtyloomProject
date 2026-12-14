@@ -173,8 +173,21 @@ pub fn build_app_menu<R: tauri::Runtime>(
     builder.item(&view_menu).item(&help_menu).build()
 }
 
-#[allow(deprecated)]
+#[cfg(not(test))]
+pub fn build_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 pub fn run() {
+    #[cfg(not(test))]
+    run_with_context(build_context());
+    #[cfg(test)]
+    unreachable!("ptyloom_desktop_lib::run() is not invoked in unit tests");
+}
+
+#[allow(deprecated)]
+#[cfg_attr(test, allow(dead_code))]
+fn run_with_context(context: tauri::Context<tauri::Wry>) {
     let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -351,10 +364,6 @@ pub fn run() {
             commands::create_ftp_session,
             commands::create_ftp_session_direct,
             commands::test_ftp_connection,
-            commands::create_tftp_session,
-            commands::create_tftp_session_direct,
-            commands::tftp_download,
-            commands::tftp_upload,
             commands::create_db_session,
             commands::create_db_session_direct,
             commands::test_db_connection,
@@ -373,6 +382,6 @@ pub fn run() {
             commands::read_import_folder_files,
             commands::read_putty_registry_sessions,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Ptyloom desktop application");
 }

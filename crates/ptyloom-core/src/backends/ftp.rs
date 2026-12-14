@@ -18,6 +18,7 @@ use suppaftp::list::{File as FtpListFile, PosixPexQuery};
 use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
 use suppaftp::tokio_rustls::TlsConnector;
 use suppaftp::types::{FileType, Mode};
+use suppaftp::Status;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use tokio::sync::Mutex;
@@ -288,13 +289,24 @@ impl FtpClient {
             }
             FtpTlsMode::Implicit => {
                 let connector = build_rustls_connector(cfg.ignore_cert);
-                AsyncRustlsFtpStream::connect_secure_implicit(
+                let mut implicit_stream = AsyncRustlsFtpStream::connect_secure_implicit(
                     addr.as_str(),
                     connector,
                     cfg.host.trim(),
                 )
                 .await
-                .map_err(|e| SessionError::Ftp(e.to_string()))?
+                .map_err(|e| SessionError::Ftp(e.to_string()))?;
+                // suppaftp's connect_secure_implicit omits PBSZ 0 / PROT P (unlike into_secure()),
+                // so negotiate encrypted data channels explicitly for FTPS servers requiring them.
+                implicit_stream
+                    .custom_command("PBSZ 0", &[Status::CommandOk])
+                    .await
+                    .map_err(|e| SessionError::Ftp(e.to_string()))?;
+                implicit_stream
+                    .custom_command("PROT P", &[Status::CommandOk])
+                    .await
+                    .map_err(|e| SessionError::Ftp(e.to_string()))?;
+                implicit_stream
             }
         };
 

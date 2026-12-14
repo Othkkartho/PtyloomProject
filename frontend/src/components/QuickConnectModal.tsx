@@ -17,8 +17,6 @@ import type {
   ProtocolType,
   SessionConfig,
   SshAuthType,
-  TftpConnectionConfig,
-  TftpTransferMode,
 } from '../types';
 import { FolderPicker } from './FolderPicker';
 
@@ -38,8 +36,6 @@ export const QuickConnectModal: React.FC = () => {
     openSessionTab,
     openFtpTab,
     openFtpDirectTab,
-    openTftpTab,
-    openTftpDirectTab,
     openDbTab,
     openDbDirectTab,
     saveBookmark,
@@ -70,8 +66,6 @@ export const QuickConnectModal: React.FC = () => {
   const [ftpTlsMode, setFtpTlsMode] = useState<FtpTlsMode>('none');
   const [ftpPassive, setFtpPassive] = useState(true);
   const [ftpIgnoreCert, setFtpIgnoreCert] = useState(false);
-  const [tftpMode, setTftpMode] = useState<TftpTransferMode>('octet');
-  const [tftpBlockSize, setTftpBlockSize] = useState(512);
   const [dbEngine, setDbEngine] = useState<DbEngine>('postgresql');
   const [dbName, setDbName] = useState('postgres');
   const [dbFilePath, setDbFilePath] = useState('');
@@ -102,27 +96,29 @@ export const QuickConnectModal: React.FC = () => {
     const globalKeepalive = settings.keepalive_interval_secs ?? 0;
 
     if (editingBookmark) {
-      setProtocol(editingBookmark.protocol);
+      const rawProto = editingBookmark.protocol as string;
+      const normalizedProto: ProtocolType =
+        rawProto === 'ftps' ? 'ftp' : (editingBookmark.protocol as ProtocolType);
+      const resolvedTlsMode: FtpTlsMode =
+        editingBookmark.ftp_tls_mode ??
+        (rawProto === 'ftps' ? 'explicit' : 'none');
+      setProtocol(normalizedProto);
       setName(editingBookmark.name);
       setFolderId(editingBookmark.folder_id ?? '');
       setHost(editingBookmark.host ?? '127.0.0.1');
       const fallbackPort =
-        editingBookmark.protocol === 'telnet'
+        normalizedProto === 'telnet'
           ? 23
-          : editingBookmark.protocol === 'ftp'
-            ? 21
-            : editingBookmark.protocol === 'ftps'
-              ? editingBookmark.ftp_tls_mode === 'implicit'
-                ? 990
-                : 21
-              : editingBookmark.protocol === 'tftp'
-                ? 69
-                : editingBookmark.protocol === 'database'
-                  ? editingBookmark.db_engine === 'mysql' ||
-                    editingBookmark.db_engine === 'mariadb'
-                    ? 3306
-                    : 5432
-                  : 22;
+          : normalizedProto === 'ftp'
+            ? resolvedTlsMode === 'implicit'
+              ? 990
+              : 21
+            : normalizedProto === 'database'
+              ? editingBookmark.db_engine === 'mysql' ||
+                editingBookmark.db_engine === 'mariadb'
+                ? 3306
+                : 5432
+              : 22;
       setPort(editingBookmark.port ?? fallbackPort);
       setUsername(editingBookmark.username ?? '');
       setAuthType(editingBookmark.auth_type ?? 'password');
@@ -139,14 +135,9 @@ export const QuickConnectModal: React.FC = () => {
           ? String(editingBookmark.keepalive_interval_secs)
           : ''
       );
-      setFtpTlsMode(
-        editingBookmark.ftp_tls_mode ??
-          (editingBookmark.protocol === 'ftps' ? 'explicit' : 'none')
-      );
+      setFtpTlsMode(resolvedTlsMode);
       setFtpPassive(editingBookmark.ftp_passive ?? true);
       setFtpIgnoreCert(editingBookmark.ftp_ignore_cert ?? false);
-      setTftpMode(editingBookmark.tftp_mode ?? 'octet');
-      setTftpBlockSize(editingBookmark.tftp_block_size ?? 512);
       setDbEngine(editingBookmark.db_engine ?? 'postgresql');
       setDbName(editingBookmark.db_name ?? 'postgres');
       setDbFilePath(editingBookmark.db_file_path ?? '');
@@ -199,8 +190,6 @@ export const QuickConnectModal: React.FC = () => {
       setFtpTlsMode('none');
       setFtpPassive(true);
       setFtpIgnoreCert(false);
-      setTftpMode('octet');
-      setTftpBlockSize(512);
       setDbEngine('postgresql');
       setDbName('postgres');
       setDbFilePath('');
@@ -220,7 +209,6 @@ export const QuickConnectModal: React.FC = () => {
   const hasAuthTab =
     protocol === 'ssh' ||
     protocol === 'ftp' ||
-    protocol === 'ftps' ||
     (protocol === 'database' && dbEngine !== 'sqlite');
   const hasTerminalTab =
     protocol === 'local_pty' ||
@@ -317,12 +305,7 @@ export const QuickConnectModal: React.FC = () => {
   };
 
   const buildFtpConfig = (): FtpConnectionConfig => {
-    const tlsMode: FtpTlsMode =
-      protocol === 'ftps'
-        ? ftpTlsMode === 'none'
-          ? 'explicit'
-          : ftpTlsMode
-        : 'none';
+    const tlsMode: FtpTlsMode = ftpTlsMode;
     const fallbackPort = tlsMode === 'implicit' ? 990 : 21;
     const user =
       authType === 'none' ? 'anonymous' : username.trim() || 'anonymous';
@@ -336,13 +319,6 @@ export const QuickConnectModal: React.FC = () => {
       ignore_cert: tlsMode === 'none' ? false : ftpIgnoreCert,
     };
   };
-
-  const buildTftpConfig = (): TftpConnectionConfig => ({
-    host: host.trim() || '127.0.0.1',
-    port: Number(port) || 69,
-    mode: tftpMode,
-    block_size: Math.min(65464, Math.max(8, Number(tftpBlockSize) || 512)),
-  });
 
   const buildDbConfig = (): DbConnectionConfig => ({
     engine: dbEngine,
@@ -363,8 +339,6 @@ export const QuickConnectModal: React.FC = () => {
       (protocol === 'ssh' ||
         protocol === 'telnet' ||
         protocol === 'ftp' ||
-        protocol === 'ftps' ||
-        protocol === 'tftp' ||
         (protocol === 'database' && dbEngine !== 'sqlite')) &&
       !host.trim()
     ) {
@@ -384,37 +358,29 @@ export const QuickConnectModal: React.FC = () => {
     }
 
     const isFileTransferOrDb =
-      protocol === 'ftp' ||
-      protocol === 'ftps' ||
-      protocol === 'tftp' ||
-      protocol === 'database';
+      protocol === 'ftp' || protocol === 'database';
     const terminalCfg = isFileTransferOrDb ? null : buildConfig();
-    const ftpCfg =
-      protocol === 'ftp' || protocol === 'ftps' ? buildFtpConfig() : null;
-    const tftpCfg = protocol === 'tftp' ? buildTftpConfig() : null;
+    const ftpCfg = protocol === 'ftp' ? buildFtpConfig() : null;
     const dbCfg = protocol === 'database' ? buildDbConfig() : null;
 
     const autoTitle = ftpCfg
       ? `${ftpCfg.username}@${ftpCfg.host}:${ftpCfg.port}`
-      : tftpCfg
-        ? `${tftpCfg.host}:${tftpCfg.port}`
-        : dbCfg
-          ? dbCfg.engine === 'sqlite'
-            ? dbCfg.file_path || 'SQLite'
-            : `${dbCfg.database || dbCfg.engine}@${dbCfg.host}:${dbCfg.port}`
-          : terminalCfg!.protocol === 'local_pty'
-            ? terminalCfg!.shell || 'Local Shell'
-            : terminalCfg!.protocol === 'ssh'
-              ? `${terminalCfg!.username}@${terminalCfg!.host}`
-              : terminalCfg!.protocol === 'serial'
-                ? terminalCfg!.port_name
-                : `${terminalCfg!.host}:${terminalCfg!.port}`;
+      : dbCfg
+        ? dbCfg.engine === 'sqlite'
+          ? dbCfg.file_path || 'SQLite'
+          : `${dbCfg.database || dbCfg.engine}@${dbCfg.host}:${dbCfg.port}`
+        : terminalCfg!.protocol === 'local_pty'
+          ? terminalCfg!.shell || 'Local Shell'
+          : terminalCfg!.protocol === 'ssh'
+            ? `${terminalCfg!.username}@${terminalCfg!.host}`
+            : terminalCfg!.protocol === 'serial'
+              ? terminalCfg!.port_name
+              : `${terminalCfg!.host}:${terminalCfg!.port}`;
     const displayName = (name.trim() || autoTitle).trim();
 
     const needsDeferredPassword =
       (protocol === 'ssh' ||
         protocol === 'ftp' ||
-        protocol === 'ftps' ||
         (protocol === 'database' && dbEngine !== 'sqlite')) &&
       authType === 'password' &&
       !password &&
@@ -452,26 +418,22 @@ export const QuickConnectModal: React.FC = () => {
         protocol,
         host: ftpCfg
           ? ftpCfg.host
-          : tftpCfg
-            ? tftpCfg.host
-            : dbCfg && dbCfg.engine !== 'sqlite'
-              ? dbCfg.host
-              : terminalCfg &&
-                  (terminalCfg.protocol === 'ssh' ||
-                    terminalCfg.protocol === 'telnet')
-                ? terminalCfg.host
-                : null,
+          : dbCfg && dbCfg.engine !== 'sqlite'
+            ? dbCfg.host
+            : terminalCfg &&
+                (terminalCfg.protocol === 'ssh' ||
+                  terminalCfg.protocol === 'telnet')
+              ? terminalCfg.host
+              : null,
         port: ftpCfg
           ? ftpCfg.port
-          : tftpCfg
-            ? tftpCfg.port
-            : dbCfg && dbCfg.engine !== 'sqlite'
-              ? dbCfg.port
-              : terminalCfg &&
-                  (terminalCfg.protocol === 'ssh' ||
-                    terminalCfg.protocol === 'telnet')
-                ? terminalCfg.port
-                : null,
+          : dbCfg && dbCfg.engine !== 'sqlite'
+            ? dbCfg.port
+            : terminalCfg &&
+                (terminalCfg.protocol === 'ssh' ||
+                  terminalCfg.protocol === 'telnet')
+              ? terminalCfg.port
+              : null,
         username: ftpCfg
           ? ftpCfg.username
           : dbCfg && dbCfg.engine !== 'sqlite'
@@ -513,15 +475,13 @@ export const QuickConnectModal: React.FC = () => {
         ftp_tls_mode: ftpCfg ? ftpCfg.tls_mode : null,
         ftp_passive: ftpCfg ? ftpCfg.passive : null,
         ftp_ignore_cert: ftpCfg ? ftpCfg.ignore_cert : null,
-        tftp_mode: tftpCfg ? tftpCfg.mode : null,
-        tftp_block_size: tftpCfg ? tftpCfg.block_size : null,
         db_engine: dbCfg ? dbCfg.engine : null,
         db_name: dbCfg && dbCfg.engine !== 'sqlite' ? dbCfg.database : null,
         db_file_path: dbCfg && dbCfg.engine === 'sqlite' ? dbCfg.file_path ?? null : null,
         db_ssl_mode: dbCfg && dbCfg.engine !== 'sqlite' ? dbCfg.ssl_mode : null,
       };
 
-      if (!needsDeferredPassword && !tftpCfg) {
+      if (!needsDeferredPassword) {
         setTesting(true);
         try {
           if (ftpCfg) {
@@ -590,15 +550,6 @@ export const QuickConnectModal: React.FC = () => {
           }
         } else {
           void openFtpDirectTab(ftpCfg, displayName);
-        }
-        return;
-      }
-      if (tftpCfg) {
-        closeQuickConnect();
-        if (savedBookmarkObj) {
-          void openTftpTab(savedBookmarkObj);
-        } else {
-          void openTftpDirectTab(tftpCfg, displayName);
         }
         return;
       }
@@ -771,15 +722,9 @@ export const QuickConnectModal: React.FC = () => {
                           } else if (p === 'telnet') {
                             setPort(23);
                           } else if (p === 'ftp') {
-                            setFtpTlsMode('none');
-                            setPort(21);
+                            setPort(ftpTlsMode === 'implicit' ? 990 : 21);
                             if (!username || username === 'root') setUsername('anonymous');
-                          } else if (p === 'ftps') {
-                            setFtpTlsMode('explicit');
-                            setPort(21);
-                            if (!username || username === 'root') setUsername('anonymous');
-                          } else if (p === 'tftp') {
-                            setPort(69);
+                            if (authType === 'private_key') setAuthType('password');
                           } else if (p === 'database') {
                             setPort(dbEngine === 'postgresql' ? 5432 : 3306);
                             if (!username || username === 'root' || username === 'anonymous') {
@@ -791,8 +736,6 @@ export const QuickConnectModal: React.FC = () => {
                       >
                         <option value="ssh">{t('protoSshSftp')}</option>
                         <option value="ftp">{t('protoFtp')}</option>
-                        <option value="ftps">{t('protoFtps')}</option>
-                        <option value="tftp">{t('protoTftp')}</option>
                         <option value="database">{t('protoDatabase')}</option>
                         <option value="local_pty">{t('protoLocalPty')}</option>
                         <option value="serial">{t('protoSerial')}</option>
@@ -909,11 +852,36 @@ export const QuickConnectModal: React.FC = () => {
                     </>
                   )}
 
+                  {protocol === 'ftp' && (
+                    <div className="obsidian-setting-row">
+                      <div className="obsidian-setting-info">
+                        <div className="obsidian-setting-name">
+                          {t('fieldFtpTlsMode')}
+                        </div>
+                        <div className="obsidian-setting-desc">
+                          {t('sessionFtpTlsModeDesc')}
+                        </div>
+                      </div>
+                      <div className="obsidian-setting-control">
+                        <select
+                          value={ftpTlsMode}
+                          onChange={(e) => {
+                            const m = e.target.value as FtpTlsMode;
+                            setFtpTlsMode(m);
+                            setPort(m === 'implicit' ? 990 : 21);
+                          }}
+                        >
+                          <option value="none">{t('ftpTlsNone')}</option>
+                          <option value="implicit">{t('ftpTlsImplicit')}</option>
+                          <option value="explicit">{t('ftpTlsExplicit')}</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+
                   {(protocol === 'ssh' ||
                     protocol === 'telnet' ||
                     protocol === 'ftp' ||
-                    protocol === 'ftps' ||
-                    protocol === 'tftp' ||
                     (protocol === 'database' && dbEngine !== 'sqlite')) && (
                     <>
                       <div className="obsidian-setting-row">
@@ -1009,33 +977,8 @@ export const QuickConnectModal: React.FC = () => {
                     </>
                   )}
 
-                  {(protocol === 'ftp' || protocol === 'ftps') && (
+                  {protocol === 'ftp' && (
                     <>
-                      {protocol === 'ftps' && (
-                        <div className="obsidian-setting-row">
-                          <div className="obsidian-setting-info">
-                            <div className="obsidian-setting-name">
-                              {t('fieldFtpTlsMode')}
-                            </div>
-                            <div className="obsidian-setting-desc">
-                              {t('sessionFtpTlsModeDesc')}
-                            </div>
-                          </div>
-                          <div className="obsidian-setting-control">
-                            <select
-                              value={ftpTlsMode === 'none' ? 'explicit' : ftpTlsMode}
-                              onChange={(e) => {
-                                const m = e.target.value as FtpTlsMode;
-                                setFtpTlsMode(m);
-                                setPort(m === 'implicit' ? 990 : 21);
-                              }}
-                            >
-                              <option value="explicit">{t('ftpTlsExplicit')}</option>
-                              <option value="implicit">{t('ftpTlsImplicit')}</option>
-                            </select>
-                          </div>
-                        </div>
-                      )}
                       <div className="obsidian-setting-row">
                         <div className="obsidian-setting-info">
                           <div className="obsidian-setting-name">
@@ -1053,7 +996,7 @@ export const QuickConnectModal: React.FC = () => {
                           />
                         </div>
                       </div>
-                      {protocol === 'ftps' && (
+                      {ftpTlsMode !== 'none' && (
                         <div className="obsidian-setting-row">
                           <div className="obsidian-setting-info">
                             <div className="obsidian-setting-name">
@@ -1072,53 +1015,6 @@ export const QuickConnectModal: React.FC = () => {
                           </div>
                         </div>
                       )}
-                    </>
-                  )}
-
-                  {protocol === 'tftp' && (
-                    <>
-                      <div className="obsidian-setting-row">
-                        <div className="obsidian-setting-info">
-                          <div className="obsidian-setting-name">
-                            {t('fieldTftpMode')}
-                          </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionTftpModeDesc')}
-                          </div>
-                        </div>
-                        <div className="obsidian-setting-control">
-                          <select
-                            value={tftpMode}
-                            onChange={(e) =>
-                              setTftpMode(e.target.value as TftpTransferMode)
-                            }
-                          >
-                            <option value="octet">octet (binary)</option>
-                            <option value="netascii">netascii</option>
-                          </select>
-                        </div>
-                      </div>
-                      <div className="obsidian-setting-row">
-                        <div className="obsidian-setting-info">
-                          <div className="obsidian-setting-name">
-                            {t('fieldTftpBlockSize')}
-                          </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionTftpBlockSizeDesc')}
-                          </div>
-                        </div>
-                        <div className="obsidian-setting-control">
-                          <input
-                            type="number"
-                            min={8}
-                            max={65464}
-                            value={tftpBlockSize}
-                            onChange={(e) =>
-                              setTftpBlockSize(Number(e.target.value))
-                            }
-                          />
-                        </div>
-                      </div>
                     </>
                   )}
 

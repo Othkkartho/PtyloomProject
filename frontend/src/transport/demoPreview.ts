@@ -25,8 +25,6 @@ import type {
   SftpSessionInfo,
   SftpWindowMeta,
   TerminalSize,
-  TftpConnectionConfig,
-  TftpTransferResult,
   TreeReorderRequest,
   UpdateCheckResult,
   WorkspaceState,
@@ -472,36 +470,6 @@ export class DemoPreviewTransport implements AppTransport {
     return 2;
   }
   async testFtpConnection(): Promise<void> {}
-  async createTftpSession(): Promise<SessionId> {
-    return 3;
-  }
-  async createTftpSessionDirect(): Promise<SessionId> {
-    return 3;
-  }
-  async tftpDownload(
-    _sessionId: SessionId,
-    remoteName: string,
-    localPath: string
-  ): Promise<TftpTransferResult> {
-    return {
-      bytes: 1024,
-      elapsed_ms: 12,
-      remote_name: remoteName,
-      local_path: localPath,
-    };
-  }
-  async tftpUpload(
-    _sessionId: SessionId,
-    localPath: string,
-    remoteName: string
-  ): Promise<TftpTransferResult> {
-    return {
-      bytes: 1024,
-      elapsed_ms: 14,
-      remote_name: remoteName,
-      local_path: localPath,
-    };
-  }
   async createDbSession(bookmarkId: string): Promise<DbSessionInfo> {
     return {
       session_id: 4,

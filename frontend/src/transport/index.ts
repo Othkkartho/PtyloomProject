@@ -24,8 +24,6 @@ import type {
   SftpSessionInfo,
   SftpWindowMeta,
   TerminalSize,
-  TftpConnectionConfig,
-  TftpTransferResult,
   TreeReorderRequest,
   UpdateCheckResult,
   WorkspaceState,
@@ -133,18 +131,6 @@ export interface AppTransport {
     config: FtpConnectionConfig,
     fallbackBookmarkId?: string | null
   ): Promise<void>;
-  createTftpSession(bookmarkId: string): Promise<SessionId>;
-  createTftpSessionDirect(config: TftpConnectionConfig): Promise<SessionId>;
-  tftpDownload(
-    sessionId: SessionId,
-    remoteName: string,
-    localPath: string
-  ): Promise<TftpTransferResult>;
-  tftpUpload(
-    sessionId: SessionId,
-    localPath: string,
-    remoteName: string
-  ): Promise<TftpTransferResult>;
   createDbSession(
     bookmarkId: string,
     passwordOverride?: string | null

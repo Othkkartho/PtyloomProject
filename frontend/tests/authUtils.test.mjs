@@ -64,7 +64,7 @@ test('prompts password only for SSH/FTP/FTPS/non-SQLite DB password bookmarks wi
   );
   assert.equal(
     bookmarkNeedsPasswordPrompt({
-      protocol: 'ftps',
+      protocol: 'ftp',
       auth_type: 'none',
       credential_id: null,
     }),
@@ -72,11 +72,11 @@ test('prompts password only for SSH/FTP/FTPS/non-SQLite DB password bookmarks wi
   );
   assert.equal(
     bookmarkNeedsPasswordPrompt({
-      protocol: 'tftp',
-      auth_type: null,
+      protocol: 'ftps',
+      auth_type: 'password',
       credential_id: null,
     }),
-    false
+    true
   );
   assert.equal(
     bookmarkNeedsPasswordPrompt({

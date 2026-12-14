@@ -161,7 +161,6 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const transferProtocol = tab.transferProtocol ?? 'sftp';
-  const isTftp = transferProtocol === 'tftp';
   const panesRef = useRef<HTMLDivElement | null>(null);
   const leftPaneRef = useRef<HTMLDivElement | null>(null);
   const rightPaneRef = useRef<HTMLDivElement | null>(null);
@@ -212,23 +211,6 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [remoteSortKey, setRemoteSortKey] = useState<RemoteSortKey | null>(null);
   const [remoteSortDir, setRemoteSortDir] = useState<SortDir | null>(null);
-  const [selectedLocalEntry, setSelectedLocalEntry] = useState<LocalFsEntry | null>(
-    null
-  );
-  const [tftpRemoteFile, setTftpRemoteFile] = useState('');
-  const [tftpBusy, setTftpBusy] = useState(false);
-  const [tftpHistory, setTftpHistory] = useState<
-    Array<{
-      id: string;
-      direction: 'upload' | 'download';
-      remoteName: string;
-      localPath: string;
-      bytes: number;
-      elapsedMs: number;
-      status: 'success' | 'failed';
-      error?: string;
-    }>
-  >([]);
 
   // Drag-and-drop state
   const dragRef = useRef<DragPayloadRef>(null);
@@ -401,7 +383,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
 
   // Initialize Remote site when SSH/SFTP/FTP session connects
   useEffect(() => {
-    if (tab.sessionId === null || tab.status !== 'connected' || isTftp) return;
+    if (tab.sessionId === null || tab.status !== 'connected') return;
     let cancelled = false;
     const sid = tab.sessionId;
     const initRemote = async () => {
@@ -424,7 +406,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     return () => {
       cancelled = true;
     };
-  }, [tab.sessionId, tab.status, isTftp, transport]);
+  }, [tab.sessionId, tab.status, transport]);
 
   const toggleLocalTreeNode = async (nodePath: string) => {
     const isExpanded = localExpanded.has(nodePath);
@@ -486,11 +468,8 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   const enqueueUpload = useCallback(
     (entry: LocalFsEntry, targetRemoteDir?: string) => {
       if (tab.sessionId === null || tab.status !== 'connected') return;
-      if (isTftp && entry.is_dir) return;
       const destDir = targetRemoteDir ?? remotePathRef.current;
-      const remoteTarget = isTftp
-        ? entry.name
-        : joinRemotePath(destDir, entry.name);
+      const remoteTarget = joinRemotePath(destDir, entry.name);
       const job: DualTransferJob = {
         id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         direction: 'upload',
@@ -504,105 +483,8 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
       };
       setJobs((prev) => [...prev, job]);
     },
-    [tab.sessionId, tab.status, isTftp]
+    [tab.sessionId, tab.status]
   );
-
-  const handleTftpDownload = async () => {
-    const sid = tab.sessionId;
-    const remoteName = tftpRemoteFile.trim();
-    if (sid === null || tab.status !== 'connected' || !remoteName || !localPath) {
-      return;
-    }
-    const baseName = remoteName.split(/[\\/]/).pop() || remoteName;
-    const targetLocalPath = joinLocalPath(localPath, baseName, localSep);
-    setTftpBusy(true);
-    setRemoteError(null);
-    try {
-      const res = await transport.tftpDownload(sid, remoteName, targetLocalPath);
-      setTftpHistory((prev) => [
-        {
-          id: `tftp-${Date.now()}`,
-          direction: 'download',
-          remoteName: res.remote_name,
-          localPath: res.local_path,
-          bytes: res.bytes,
-          elapsedMs: res.elapsed_ms,
-          status: 'success',
-        },
-        ...prev,
-      ]);
-      await loadLocalDir(localPath);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      setRemoteError(message);
-      setTftpHistory((prev) => [
-        {
-          id: `tftp-${Date.now()}`,
-          direction: 'download',
-          remoteName,
-          localPath: targetLocalPath,
-          bytes: 0,
-          elapsedMs: 0,
-          status: 'failed',
-          error: message,
-        },
-        ...prev,
-      ]);
-    } finally {
-      setTftpBusy(false);
-    }
-  };
-
-  const handleTftpUpload = async () => {
-    const sid = tab.sessionId;
-    if (sid === null || tab.status !== 'connected') return;
-    let sourcePath = selectedLocalEntry && !selectedLocalEntry.is_dir ? selectedLocalEntry.path : '';
-    let defaultRemoteName = selectedLocalEntry && !selectedLocalEntry.is_dir ? selectedLocalEntry.name : '';
-    if (!sourcePath) {
-      const picked = await transport.pickUploadFiles();
-      const firstFile = picked.find((f) => !f.is_dir);
-      if (!firstFile) return;
-      sourcePath = firstFile.path;
-      defaultRemoteName = firstFile.name;
-    }
-    const remoteName = tftpRemoteFile.trim() || defaultRemoteName;
-    if (!remoteName) return;
-    setTftpBusy(true);
-    setRemoteError(null);
-    try {
-      const res = await transport.tftpUpload(sid, sourcePath, remoteName);
-      setTftpHistory((prev) => [
-        {
-          id: `tftp-${Date.now()}`,
-          direction: 'upload',
-          remoteName: res.remote_name,
-          localPath: res.local_path,
-          bytes: res.bytes,
-          elapsedMs: res.elapsed_ms,
-          status: 'success',
-        },
-        ...prev,
-      ]);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      setRemoteError(message);
-      setTftpHistory((prev) => [
-        {
-          id: `tftp-${Date.now()}`,
-          direction: 'upload',
-          remoteName,
-          localPath: sourcePath,
-          bytes: 0,
-          elapsedMs: 0,
-          status: 'failed',
-          error: message,
-        },
-        ...prev,
-      ]);
-    } finally {
-      setTftpBusy(false);
-    }
-  };
 
   const enqueueExternalUploads = useCallback(
     (files: FileList | null, targetRemoteDir?: string) => {
@@ -764,30 +646,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     const run = async () => {
       try {
         let transferredBytes = nextJob.size;
-        if (isTftp) {
-          if (nextJob.direction === 'upload') {
-            if (!nextJob.localPath || nextJob.rawFile) {
-              throw new Error('Select a local file path to upload via TFTP.');
-            }
-            const res = await transport.tftpUpload(
-              sid,
-              nextJob.localPath,
-              nextJob.remotePath || nextJob.fileName
-            );
-            transferredBytes = res.bytes;
-          } else {
-            const res = await transport.tftpDownload(
-              sid,
-              nextJob.remotePath,
-              nextJob.localPath
-            );
-            transferredBytes = res.bytes;
-            const parentLocal = getLocalParentPath(nextJob.localPath, localSep);
-            if (parentLocal && parentLocal === localPathRef.current) {
-              void loadLocalDir(parentLocal);
-            }
-          }
-        } else if (nextJob.direction === 'upload') {
+        if (nextJob.direction === 'upload') {
           const targetDir =
             getRemoteParentPath(nextJob.remotePath) ?? remotePathRef.current;
           const { action, resolvedName } = await resolveUploadConflict(
@@ -1387,7 +1246,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             }}
             onClick={() => {
               if (localPath) void loadLocalDir(localPath);
-              if (!isTftp && tab.sessionId !== null && tab.status === 'connected') {
+              if (tab.sessionId !== null && tab.status === 'connected') {
                 void loadRemoteDir(remotePath);
               }
             }}
@@ -1626,10 +1485,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                 {sortedLocalEntries.map((entry) => (
                   <tr
                     key={entry.path}
-                    className={`sftp-row-interactive ${
-                      selectedLocalEntry?.path === entry.path ? 'is-selected' : ''
-                    }`}
-                    onClick={() => setSelectedLocalEntry(entry)}
+                    className="sftp-row-interactive"
                     draggable
                     onDragStart={(e) => {
                       dragRef.current = { side: 'local', entry };
@@ -1701,99 +1557,13 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           onMouseDown={startVerticalSplitDrag}
         />
 
-        {/* RIGHT: Remote Site or TFTP Transfer Panel */}
+        {/* RIGHT: Remote Site */}
         <div
           ref={rightPaneRef}
           className="sftp-dual-pane"
           style={{ width: `${((1 - splitRatio) * 100).toFixed(2)}%` }}
         >
-          {isTftp ? (
-            <div className="tftp-remote-panel">
-              <div className="sftp-dual-pathbar">
-                <span className="sftp-dual-site-label">TFTP:</span>
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  {tab.hostLabel}
-                </span>
-              </div>
-              {remoteError && (
-                <div className="sftp-dual-error">{remoteError}</div>
-              )}
-              <div className="tftp-controls-card">
-                <div className="tftp-field-row">
-                  <label className="field-label">{t('tftpRemoteFileLabel')}</label>
-                  <input
-                    className="sftp-path-input"
-                    value={tftpRemoteFile}
-                    onChange={(e) => setTftpRemoteFile(e.target.value)}
-                    placeholder={t('tftpRemoteFilePlaceholder')}
-                    disabled={tab.status !== 'connected' || tftpBusy}
-                  />
-                </div>
-                <div className="tftp-selected-local">
-                  <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                    {t('tftpSelectedLocalFile')}:{' '}
-                    <strong>
-                      {selectedLocalEntry && !selectedLocalEntry.is_dir
-                        ? selectedLocalEntry.name
-                        : t('tftpNoLocalSelected')}
-                    </strong>
-                  </span>
-                </div>
-                <div className="tftp-action-row">
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={
-                      tab.status !== 'connected' ||
-                      tftpBusy ||
-                      !tftpRemoteFile.trim() ||
-                      !localPath
-                    }
-                    onClick={() => void handleTftpDownload()}
-                  >
-                    <Download size={13} />
-                    {t('tftpDownloadBtn')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={tab.status !== 'connected' || tftpBusy}
-                    onClick={() => void handleTftpUpload()}
-                  >
-                    <Upload size={13} />
-                    {t('tftpUploadBtn')}
-                  </button>
-                </div>
-                <div className="tftp-hint">{t('tftpStatelessHint')}</div>
-              </div>
-              <div className="tftp-log-list">
-                {tftpHistory.length === 0 ? (
-                  <div className="tftp-log-empty">{t('tftpNoTransfersYet')}</div>
-                ) : (
-                  tftpHistory.map((item) => (
-                    <div
-                      key={item.id}
-                      className={`tftp-log-item is-${item.status}`}
-                    >
-                      <span className="tftp-log-dir">
-                        {item.direction === 'download' ? 'RRQ ↓' : 'WRQ ↑'}
-                      </span>
-                      <span className="tftp-log-name" title={item.localPath}>
-                        {item.remoteName}
-                      </span>
-                      <span className="tftp-log-meta">
-                        {item.status === 'success'
-                          ? `${formatSize(item.bytes, sizeUnit)} · ${item.elapsedMs} ms`
-                          : item.error || t('error')}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="sftp-dual-pathbar">
+          <div className="sftp-dual-pathbar">
             <span className="sftp-dual-site-label">{t('sftpRemoteSite')}:</span>
             <button
               type="button"
@@ -2157,8 +1927,6 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
               size: formatSize(remoteSummary.totalBytes, sizeUnit),
             })}
           </div>
-            </>
-          )}
         </div>
       </div>
 

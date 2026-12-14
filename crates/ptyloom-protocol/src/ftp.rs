@@ -11,12 +11,18 @@ pub enum FtpTlsMode {
 
 impl FtpTlsMode {
     pub fn from_protocol_and_opt(protocol: &str, raw: Option<&str>) -> Self {
-        if protocol.eq_ignore_ascii_case("ftp") {
-            return FtpTlsMode::None;
-        }
         match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
-            "implicit" => FtpTlsMode::Implicit,
-            _ => FtpTlsMode::Explicit,
+            "none" | "plain" | "ftp" => FtpTlsMode::None,
+            "implicit" | "ftps" => FtpTlsMode::Implicit,
+            "explicit" | "ftpes" => FtpTlsMode::Explicit,
+            "" => {
+                if protocol.eq_ignore_ascii_case("ftps") {
+                    FtpTlsMode::Explicit
+                } else {
+                    FtpTlsMode::None
+                }
+            }
+            _ => FtpTlsMode::None,
         }
     }
 }
@@ -41,48 +47,28 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum TftpTransferMode {
-    #[default]
-    Octet,
-    Netascii,
-}
+#[cfg(test)]
+mod tests {
+    use super::FtpTlsMode;
 
-impl TftpTransferMode {
-    pub fn as_protocol_str(&self) -> &'static str {
-        match self {
-            TftpTransferMode::Octet => "octet",
-            TftpTransferMode::Netascii => "netascii",
-        }
+    #[test]
+    fn resolves_ftp_sub_protocols_and_legacy_ftps() {
+        assert_eq!(FtpTlsMode::from_protocol_and_opt("ftp", None), FtpTlsMode::None);
+        assert_eq!(
+            FtpTlsMode::from_protocol_and_opt("ftp", Some("none")),
+            FtpTlsMode::None
+        );
+        assert_eq!(
+            FtpTlsMode::from_protocol_and_opt("ftp", Some("implicit")),
+            FtpTlsMode::Implicit
+        );
+        assert_eq!(
+            FtpTlsMode::from_protocol_and_opt("ftp", Some("explicit")),
+            FtpTlsMode::Explicit
+        );
+        assert_eq!(
+            FtpTlsMode::from_protocol_and_opt("ftps", None),
+            FtpTlsMode::Explicit
+        );
     }
-
-    pub fn from_str_opt(raw: Option<&str>) -> Self {
-        match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
-            "netascii" | "ascii" => TftpTransferMode::Netascii,
-            _ => TftpTransferMode::Octet,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TftpConnectionConfig {
-    pub host: String,
-    pub port: u16,
-    #[serde(default)]
-    pub mode: TftpTransferMode,
-    #[serde(default = "default_block_size")]
-    pub block_size: u16,
-}
-
-fn default_block_size() -> u16 {
-    512
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TftpTransferResult {
-    pub bytes: u64,
-    pub elapsed_ms: u64,
-    pub remote_name: String,
-    pub local_path: String,
 }

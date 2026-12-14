@@ -521,10 +521,8 @@ export const EN_MESSAGES = {
   filterLocal: 'Local',
   noFilteredBookmarksHint: 'No sessions match the current filter.',
 
-  // FTP / FTPS / TFTP / DB Protocols & Fields
-  protoFtp: 'FTP',
-  protoFtps: 'FTPS (FTP over TLS)',
-  protoTftp: 'TFTP (Trivial FTP)',
+  // FTP / DB Protocols & Fields
+  protoFtp: 'FTP (FTP / FTPS / FTPES)',
   protoDatabase: 'Database (SQL)',
   fieldDbEngine: 'DB Engine',
   sessionDbEngineDesc: 'Choose PostgreSQL, MySQL, MariaDB, or SQLite.',
@@ -538,29 +536,15 @@ export const EN_MESSAGES = {
   sslDisable: 'Disable',
   sslPrefer: 'Prefer',
   sslRequire: 'Require',
-  fieldFtpTlsMode: 'FTPS TLS Mode',
-  sessionFtpTlsModeDesc: 'Explicit TLS upgrades port 21; Implicit uses TLS on port 990.',
-  ftpTlsExplicit: 'Explicit (AUTH TLS)',
-  ftpTlsImplicit: 'Implicit TLS',
+  fieldFtpTlsMode: 'FTP Sub-Protocol',
+  sessionFtpTlsModeDesc: 'Select plain FTP, FTPS (Implicit TLS, port 990), or FTPES (Explicit TLS, port 21).',
+  ftpTlsNone: 'FTP (Plain)',
+  ftpTlsImplicit: 'FTPS (Implicit TLS)',
+  ftpTlsExplicit: 'FTPES (Explicit TLS)',
   fieldFtpPassive: 'Passive Mode (PASV)',
   sessionFtpPassiveDesc: 'Recommended for NAT and firewall compatibility.',
   fieldFtpIgnoreCert: 'Ignore Certificate Errors',
-  sessionFtpIgnoreCertDesc: 'Allow self-signed or mismatched FTPS certificates.',
-  fieldTftpMode: 'Transfer Mode',
-  sessionTftpModeDesc: 'Select binary (octet) or text (netascii) mode.',
-  fieldTftpBlockSize: 'Block Size',
-  sessionTftpBlockSizeDesc: 'TFTP data packet size (RFC 2348 blksize option).',
-
-  // TFTP Panel
-  tftpRemoteFileLabel: 'Remote Filename',
-  tftpRemoteFilePlaceholder: 'e.g. firmware.bin',
-  tftpSelectedLocalFile: 'Selected Local File',
-  tftpNoLocalSelected: 'None (click a file on the left or pick on Upload)',
-  tftpDownloadBtn: 'Download (RRQ)',
-  tftpUploadBtn: 'Upload (WRQ)',
-  tftpStatelessHint:
-    'TFTP is stateless and does not list directories. Enter a remote filename to download or select a local file to upload.',
-  tftpNoTransfersYet: 'No TFTP transfers in this session yet.',
+  sessionFtpIgnoreCertDesc: 'Allow self-signed or mismatched FTPS/FTPES certificates.',
 
   // Database SQL Workbench
   dbConnected: 'Connected',
@@ -1106,10 +1090,8 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   filterLocal: '로컬',
   noFilteredBookmarksHint: '선택한 필터와 일치하는 세션이 없습니다.',
 
-  // FTP / FTPS / TFTP / DB Protocols & Fields
-  protoFtp: 'FTP',
-  protoFtps: 'FTPS (TLS 암호화 FTP)',
-  protoTftp: 'TFTP (Trivial FTP)',
+  // FTP / DB Protocols & Fields
+  protoFtp: 'FTP (FTP / FTPS / FTPES)',
   protoDatabase: '데이터베이스 (SQL)',
   fieldDbEngine: 'DB 엔진',
   sessionDbEngineDesc: 'PostgreSQL, MySQL, MariaDB 또는 SQLite를 선택하세요.',
@@ -1123,29 +1105,15 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   sslDisable: '사용 안 함 (Disable)',
   sslPrefer: '우선 사용 (Prefer)',
   sslRequire: '필수 (Require)',
-  fieldFtpTlsMode: 'FTPS TLS 모드',
-  sessionFtpTlsModeDesc: 'Explicit(21포트 AUTH TLS) 또는 Implicit(990포트 TLS).',
-  ftpTlsExplicit: 'Explicit (AUTH TLS)',
-  ftpTlsImplicit: 'Implicit TLS',
+  fieldFtpTlsMode: 'FTP 세부 프로토콜',
+  sessionFtpTlsModeDesc: '일반 FTP, FTPS(Implicit TLS, 990포트), FTPES(Explicit TLS, 21포트) 중 선택하세요.',
+  ftpTlsNone: 'FTP (일반)',
+  ftpTlsImplicit: 'FTPS (Implicit TLS)',
+  ftpTlsExplicit: 'FTPES (Explicit TLS)',
   fieldFtpPassive: 'Passive 모드 (PASV)',
   sessionFtpPassiveDesc: '방화벽 및 NAT 환경에서 권장됩니다.',
   fieldFtpIgnoreCert: '인증서 검증 무시',
-  sessionFtpIgnoreCertDesc: '자체 서명된 FTPS 인증서를 허용합니다.',
-  fieldTftpMode: '전송 모드',
-  sessionTftpModeDesc: '바이너리(octet) 또는 텍스트(netascii) 전송 모드.',
-  fieldTftpBlockSize: '블록 크기',
-  sessionTftpBlockSizeDesc: 'TFTP 패킷 블록 크기 (RFC 2348 blksize).',
-
-  // TFTP Panel
-  tftpRemoteFileLabel: '원격 파일 이름',
-  tftpRemoteFilePlaceholder: '예: firmware.bin',
-  tftpSelectedLocalFile: '선택된 로컬 파일',
-  tftpNoLocalSelected: '없음 (왼쪽에서 파일 선택 또는 업로드 시 선택)',
-  tftpDownloadBtn: '다운로드 (RRQ)',
-  tftpUploadBtn: '업로드 (WRQ)',
-  tftpStatelessHint:
-    'TFTP는 디렉토리 목록 조회를 지원하지 않는 비상태 프로토콜입니다. 원격 파일 이름을 입력해 다운로드하거나 로컬 파일을 선택해 업로드하세요.',
-  tftpNoTransfersYet: '아직 이 세션의 TFTP 전송 기록이 없습니다.',
+  sessionFtpIgnoreCertDesc: '자체 서명된 FTPS/FTPES 인증서를 허용합니다.',
 
   // Database SQL Workbench
   dbConnected: '연결됨',

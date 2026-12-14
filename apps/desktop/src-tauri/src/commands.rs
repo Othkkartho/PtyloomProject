@@ -13,8 +13,7 @@ use ptyloom_protocol::{
     AppSettings, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult, BookmarkTree,
     BookmarkUpsertRequest, DbConnectionConfig, DbQueryResult, DbSessionInfo, Folder,
     FtpConnectionConfig, LocalFsEntry, LocalFsInfo, MasterPasswordStatus, SessionConfig, SessionId,
-    SftpEntry, SftpSessionInfo, SshAuth, TerminalSize, TftpConnectionConfig, TftpTransferResult,
-    TreeReorderRequest, WorkspaceState,
+    SftpEntry, SftpSessionInfo, SshAuth, TerminalSize, TreeReorderRequest, WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
 use serde::{Deserialize, Serialize};
@@ -953,64 +952,6 @@ pub async fn test_ftp_connection(
         }
     }
     SessionManager::test_ftp_connection(config)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn create_tftp_session(
-    state: State<'_, AppState>,
-    bookmark_id: String,
-) -> Result<SessionId, String> {
-    ensure_unlocked(&state)?;
-    let cfg = state
-        .storage
-        .build_tftp_config(&bookmark_id)
-        .map_err(|e| e.to_string())?;
-    state
-        .sessions
-        .create_tftp_session(cfg)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn create_tftp_session_direct(
-    state: State<'_, AppState>,
-    config: TftpConnectionConfig,
-) -> Result<SessionId, String> {
-    ensure_unlocked(&state)?;
-    state
-        .sessions
-        .create_tftp_session(config)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn tftp_download(
-    state: State<'_, AppState>,
-    session_id: SessionId,
-    remote_name: String,
-    local_path: String,
-) -> Result<TftpTransferResult, String> {
-    state
-        .sessions
-        .tftp_download(session_id, &remote_name, &PathBuf::from(local_path))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn tftp_upload(
-    state: State<'_, AppState>,
-    session_id: SessionId,
-    local_path: String,
-    remote_name: String,
-) -> Result<TftpTransferResult, String> {
-    state
-        .sessions
-        .tftp_upload(session_id, &PathBuf::from(local_path), &remote_name)
         .await
         .map_err(|e| e.to_string())
 }
