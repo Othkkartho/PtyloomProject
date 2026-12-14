@@ -18,6 +18,7 @@ import {
 import { useI18n } from '../i18n';
 import { getBookmarkBadge, useAppStore } from '../store/useAppStore';
 import {
+  getAvailableProtocolFilters,
   getVisibleFolderIds,
   matchesBookmarkFilter,
   type BookmarkProtocolFilter,
@@ -149,6 +150,20 @@ export const Sidebar: React.FC = () => {
     }
     return false;
   };
+
+  const availableFilters = useMemo(
+    () => getAvailableProtocolFilters(bookmarkTree.bookmarks),
+    [bookmarkTree.bookmarks]
+  );
+
+  useEffect(() => {
+    if (
+      protocolFilter !== 'all' &&
+      !availableFilters.includes(protocolFilter)
+    ) {
+      setProtocolFilter('all');
+    }
+  }, [availableFilters, protocolFilter]);
 
   const hasActiveFilter = protocolFilter !== 'all' || query.trim().length > 0;
 
@@ -567,9 +582,7 @@ export const Sidebar: React.FC = () => {
               size={13}
               style={{ color: 'var(--text-muted)', flexShrink: 0 }}
             />
-          ) : bm.protocol === 'ftp' ||
-            bm.protocol === 'ftps' ||
-            bm.protocol === 'tftp' ? (
+          ) : bm.protocol === 'ftp' || (bm.protocol as string) === 'ftps' ? (
             <FolderOpen
               size={13}
               style={{ color: 'var(--text-muted)', flexShrink: 0 }}
@@ -852,30 +865,38 @@ export const Sidebar: React.FC = () => {
         />
       </div>
 
-      <div className="bookmark-filter-bar" role="tablist">
-        {(
-          [
-            { id: 'all', label: t('filterAll') },
-            { id: 'ssh', label: 'SSH' },
-            { id: 'ftp', label: 'FTP' },
-            { id: 'db', label: 'DB' },
-            { id: 'local_pty', label: t('filterLocal') },
-            { id: 'telnet', label: 'Telnet' },
-            { id: 'serial', label: 'Serial' },
-          ] as Array<{ id: BookmarkProtocolFilter; label: string }>
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`bookmark-filter-pill ${
-              protocolFilter === item.id ? 'active' : ''
-            }`}
-            onClick={() => setProtocolFilter(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      {availableFilters.length > 0 && (
+        <div className="bookmark-filter-bar" role="tablist">
+          {availableFilters.map((filterId) => {
+            const label =
+              filterId === 'all'
+                ? t('filterAll')
+                : filterId === 'ssh'
+                  ? 'SSH'
+                  : filterId === 'ftp'
+                    ? 'FTP'
+                    : filterId === 'db'
+                      ? 'DB'
+                      : filterId === 'local_pty'
+                        ? t('filterLocal')
+                        : filterId === 'telnet'
+                          ? 'Telnet'
+                          : 'Serial';
+            return (
+              <button
+                key={filterId}
+                type="button"
+                className={`bookmark-filter-pill ${
+                  protocolFilter === filterId ? 'active' : ''
+                }`}
+                onClick={() => setProtocolFilter(filterId)}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div
         className={`sidebar-tree ${
