@@ -852,6 +852,33 @@ export const QuickConnectModal: React.FC = () => {
                     </>
                   )}
 
+                  {protocol === 'ftp' && (
+                    <div className="obsidian-setting-row">
+                      <div className="obsidian-setting-info">
+                        <div className="obsidian-setting-name">
+                          {t('fieldFtpTlsMode')}
+                        </div>
+                        <div className="obsidian-setting-desc">
+                          {t('sessionFtpTlsModeDesc')}
+                        </div>
+                      </div>
+                      <div className="obsidian-setting-control">
+                        <select
+                          value={ftpTlsMode}
+                          onChange={(e) => {
+                            const m = e.target.value as FtpTlsMode;
+                            setFtpTlsMode(m);
+                            setPort(m === 'implicit' ? 990 : 21);
+                          }}
+                        >
+                          <option value="none">{t('ftpTlsNone')}</option>
+                          <option value="implicit">{t('ftpTlsImplicit')}</option>
+                          <option value="explicit">{t('ftpTlsExplicit')}</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+
                   {(protocol === 'ssh' ||
                     protocol === 'telnet' ||
                     protocol === 'ftp' ||
@@ -952,30 +979,6 @@ export const QuickConnectModal: React.FC = () => {
 
                   {protocol === 'ftp' && (
                     <>
-                      <div className="obsidian-setting-row">
-                        <div className="obsidian-setting-info">
-                          <div className="obsidian-setting-name">
-                            {t('fieldFtpTlsMode')}
-                          </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionFtpTlsModeDesc')}
-                          </div>
-                        </div>
-                        <div className="obsidian-setting-control">
-                          <select
-                            value={ftpTlsMode}
-                            onChange={(e) => {
-                              const m = e.target.value as FtpTlsMode;
-                              setFtpTlsMode(m);
-                              setPort(m === 'implicit' ? 990 : 21);
-                            }}
-                          >
-                            <option value="none">{t('ftpTlsNone')}</option>
-                            <option value="implicit">{t('ftpTlsImplicit')}</option>
-                            <option value="explicit">{t('ftpTlsExplicit')}</option>
-                          </select>
-                        </div>
-                      </div>
                       <div className="obsidian-setting-row">
                         <div className="obsidian-setting-info">
                           <div className="obsidian-setting-name">
