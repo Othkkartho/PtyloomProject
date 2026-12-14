@@ -1,4 +1,4 @@
-# Ptyloom — 멀티 프로토콜 데스크톱 터미널 에뮬레이터 & 세션 매니저 (`v0.9.0`)
+# Ptyloom — 멀티 프로토콜 데스크톱 터미널 에뮬레이터 & 세션 매니저 (`v0.9.1`)
 
 > 언어: [English (Default)](README.md) | **한국어 (Korean)**
 
@@ -8,21 +8,21 @@ Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `suppaftp` + `sqlx` + `
 
 ---
 
-## 주요 기능 (`v0.9.0`)
+## 주요 기능 (`v0.9.1`)
 
 ### 1. 멀티 프로토콜 세션 관리 및 자격 증명 보안
 - **Local PTY**: Windows PowerShell / CMD, macOS Zsh, Linux Bash 등 네이티브 쉘 (`portable-pty`).
 - **SSH (`russh`, `russh-keys`)**:
   - **인증 방식 없음**, **비밀번호**, **개인키(Passphrase 지원)** 인증, 연결 후 자동 실행 명령어, 세션별/전역 Keepalive, WebGL 셀 메트릭 기반 초기 PTY 크기 동기화(`TIOCSWINSZ`), 포트 포워딩 지원.
-  - **비밀번호 연결 시 입력 및 자동 저장**: 비밀번호 방식의 SSH·FTP/FTPS·DB 북마크에 비밀번호가 비어 있으면 연결 시 입력창을 띄우고, 접속에 성공하면 해당 비밀번호를 암호화해 북마크에 자동 저장합니다.
+  - **비밀번호 연결 시 입력 및 자동 저장**: 비밀번호 방식의 SSH·FTP/FTPS/FTPES·DB 북마크에 비밀번호가 비어 있으면 연결 시 입력창을 띄우고, 접속에 성공하면 해당 비밀번호를 암호화해 북마크에 자동 저장합니다.
   - **간편 SSH 연결 (`Ctrl+Shift+E` / macOS `Cmd+Shift+E`)**: 북마크를 만들지 않고 `user@host[:port]`로 즉시 연결.
-- **FTP / FTPS / TFTP 파일 전송**:
-  - **FTP**, **Explicit/Implicit FTPS**, **TFTP** 연결을 북마크 또는 간편 연결로 메인 탭(`SftpTabView`)에서 바로 열 수 있으며, macOS(NFD) 한글 파일명이 Windows/Linux 환경에서 자모 분리되지 않도록 **Linux 기준 UTF-8 NFC 정규화**를 자동 적용합니다.
+- **FTP / FTPS / FTPES 파일 전송**:
+  - **FTP** 프로토콜 선택 후 세부 프로토콜(**FTP (일반)**, **FTPS (Implicit TLS)**, **FTPES (Explicit TLS)**)을 지정해 북마크 또는 간편 연결로 메인 탭(`SftpTabView`)에서 바로 열 수 있으며, macOS(NFD) 한글 파일명이 Windows/Linux 환경에서 자모 분리되지 않도록 **Linux 기준 UTF-8 NFC 정규화**를 자동 적용합니다.
 - **데이터베이스 SQL 워크벤치 (`DbTabView`)**:
   - **PostgreSQL**, **MySQL**, **MariaDB**, **SQLite** 접속을 지원하며, 상단 SQL 편집기(`Ctrl+Enter` / `Cmd+Enter`) 실행 및 히스토리, 하단 `SELECT` 데이터 테이블(CSV 복사 포함) 또는 `INSERT`/`UPDATE`/DDL 완료 상태·영향받은 행 수·소요 시간(`ms`) 표시를 제공합니다.
 - **Serial (`tokio-serial`)**: 로컬 시리얼 포트(`COM*` / `/dev/tty*`) 자동 열거 및 Baud Rate / Data bits / Parity / Stop bits 설정.
 - **Telnet (`tokio::net`)**: RFC 854 IAC 협상 및 NAWS 창 크기 동기화.
-- **세션 북마크 프로토콜 필터링**: 사이드바에서 **전체 / SSH / FTP / DB / 로컬 / Telnet / Serial** 기준으로 북마크를 즉시 필터링할 수 있습니다.
+- **동적 북마크 프로토콜 필터링**: 사이드바에 저장된 북마크에 실제 존재하는 프로토콜(예: **전체 / SSH / FTP / DB**)만 필터로 표시해 상단 공간을 깔끔하게 유지합니다.
 
 ### 2. 무제한 화면 분할 · 방향키 포커스 이동 · Broadcast
 - **무제한 재귀 화면 분할 & 탭 순서 변경**: 상단 탭 바에서 탭을 드래그해 순서를 바꾸고, 탭·패인 헤더·북마크를 다른 패인 가장자리(상/하/좌/우)에 놓아 제한 없이 화면을 분할하거나 중앙에 놓아 위치를 맞바꿀 수 있습니다.

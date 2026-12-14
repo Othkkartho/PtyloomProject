@@ -8,6 +8,17 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.9.1] - 2026-12-14
+
+### Changed
+- **Dynamic Bookmark Protocol Filter (`bookmarkFilter`, `Sidebar`)**: The bookmark filter bar now renders only the protocols present in saved bookmarks (plus **All** when at least one bookmark exists), reclaiming vertical sidebar space when only a few protocols are configured.
+- **Unified FTP Connection with Sub-Protocols (`FTP` / `FTPS` / `FTPES`) & TFTP Removal**:
+  - Removed `TFTP` protocol support across `ptyloom-protocol`, `ptyloom-storage`, `ptyloom-core`, Tauri commands, and frontend UI.
+  - Consolidated file-transfer sessions under **FTP** in the connection dialog with an inline **FTP Sub-Protocol** selector (**FTP (Plain)**, **FTPS (Implicit TLS)** on port 990, and **FTPES (Explicit TLS)** on port 21) and matching protocol badges in tabs and sidebar.
+
+### Added
+- **WSL2 FTP / FTPS / FTPES Test Environment (`scripts/ftp-test-env`)**: Added a ready-to-run Docker Compose stack (`vsftpd` over Alpine Linux) exposing simultaneous FTP (`:2121`), FTPES (`:2122`), and FTPS (`:2190`) endpoints on `127.0.0.1` with UTF-8 NFC support for cross-mode testing from Windows.
+
 ## [0.9.0] - 2026-12-13
 
 ### Added
