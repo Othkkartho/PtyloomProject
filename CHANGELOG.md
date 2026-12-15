@@ -23,7 +23,8 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 - **Docker SSH / SFTP Test Environment (`scripts/ssh-test-env`)**: Added an Alpine OpenSSH + SFTP container exposed on `127.0.0.1:2222` (`sshtest` / `test00!`) alongside the FTP test containers for local terminal and recursive permission testing.
 
 ### Changed
-- **Connection, CHMOD & Selection UX Refinements (`ChmodModal`, `QuickConnectModal`, `FolderPicker`, `SettingsModal`, `SftpTabView`)**:
+- **Connection, Sidebar, CHMOD & Selection UX Refinements (`Sidebar`, `ChmodModal`, `QuickConnectModal`, `FolderPicker`, `SettingsModal`, `SftpTabView`)**:
+  - Added **Rename Folder** (`폴더 이름 변경`) to the bookmark folder right-click context menu.
   - Redesigned the CHMOD dialog with grouped permission boxes (`Owner`/`Group`/`Public` with unified `Read (R)`/`Write (W)`/`Execute (X)` labels) and `Octal Permissions` input.
   - Restricted row click-selection and HTML5 file-transfer dragging strictly to the **Name** column so dragging inside non-name columns (`Size`, `Filetype`, `Modified`, `Permissions`, `Owner/Group`) smoothly starts rubber-band marquee selection.
   - Replaced the inline folder dropdown with a centered Folder Picker modal dialog, standardized right-hand control widths (`240px`) for crisp start/end edge alignment, shortened `"파일 권한 변경"` to `"권한 변경"`, and removed redundant helper descriptions.

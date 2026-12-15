@@ -31,6 +31,10 @@ import type {
   FolderPosition,
 } from '../types';
 
+type FolderModalState =
+  | { mode: 'create'; parentId: string | null; parentName: string | null }
+  | { mode: 'rename'; folder: Folder };
+
 type ContextMenuState =
   | { kind: 'root'; x: number; y: number }
   | { kind: 'folder'; x: number; y: number; folder: Folder }
@@ -71,17 +75,19 @@ export const Sidebar: React.FC = () => {
     alignLeftward: boolean;
     placeAbove: boolean;
   } | null>(null);
-  const [folderModal, setFolderModal] = useState<{
-    parentId: string | null;
-    parentName: string | null;
-  } | null>(null);
+  const [folderModal, setFolderModal] = useState<FolderModalState | null>(null);
   const [folderNameInput, setFolderNameInput] = useState('');
   const [folderModalError, setFolderModalError] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!folderModal) return;
-    const timer = window.setTimeout(() => folderInputRef.current?.focus(), 20);
+    const timer = window.setTimeout(() => {
+      folderInputRef.current?.focus();
+      if (folderModal.mode === 'rename') {
+        folderInputRef.current?.select();
+      }
+    }, 20);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -276,10 +282,16 @@ export const Sidebar: React.FC = () => {
     const parentName = parentId ? folderMap.get(parentId)?.name ?? null : null;
     setFolderNameInput('');
     setFolderModalError(null);
-    setFolderModal({ parentId, parentName });
+    setFolderModal({ mode: 'create', parentId, parentName });
   };
 
-  const handleConfirmAddFolder = async (e: React.FormEvent) => {
+  const handleRenameFolder = (folder: Folder) => {
+    setFolderNameInput(folder.name);
+    setFolderModalError(null);
+    setFolderModal({ mode: 'rename', folder });
+  };
+
+  const handleConfirmFolderModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!folderModal) return;
     const trimmed = folderNameInput.trim();
@@ -287,9 +299,22 @@ export const Sidebar: React.FC = () => {
       setFolderModalError(t('folderNameRequiredErr'));
       return;
     }
-    const { parentId } = folderModal;
-    const siblingCount = (foldersByParent.get(parentId) ?? []).length;
     try {
+      if (folderModal.mode === 'rename') {
+        if (trimmed === folderModal.folder.name) {
+          setFolderModal(null);
+          return;
+        }
+        await saveFolder({
+          ...folderModal.folder,
+          name: trimmed,
+        });
+        setFolderModal(null);
+        return;
+      }
+
+      const { parentId } = folderModal;
+      const siblingCount = (foldersByParent.get(parentId) ?? []).length;
       await saveFolder({
         id: `fld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         parent_id: parentId,
@@ -1005,6 +1030,17 @@ export const Sidebar: React.FC = () => {
                 <span>{t('addSessionInFolderTooltip')}</span>
               </button>
               <button
+                className="context-menu-item"
+                onClick={() => {
+                  const targetFolder = contextMenu.folder;
+                  setContextMenu(null);
+                  handleRenameFolder(targetFolder);
+                }}
+              >
+                <Pencil size={13} />
+                <span>{t('renameFolder')}</span>
+              </button>
+              <button
                 className="context-menu-item danger"
                 onClick={() => {
                   const targetFolder = contextMenu.folder;
@@ -1115,9 +1151,11 @@ export const Sidebar: React.FC = () => {
             >
               <div className="modal-header">
                 <span>
-                  {folderModal.parentId
-                    ? t('addSubfolderModalTitle')
-                    : t('addFolderModalTitle')}
+                  {folderModal.mode === 'rename'
+                    ? t('renameFolderModalTitle')
+                    : folderModal.parentId
+                      ? t('addSubfolderModalTitle')
+                      : t('addFolderModalTitle')}
                 </span>
                 <button
                   type="button"
@@ -1128,18 +1166,20 @@ export const Sidebar: React.FC = () => {
                   <X size={15} />
                 </button>
               </div>
-              <form onSubmit={(e) => void handleConfirmAddFolder(e)}>
+              <form onSubmit={(e) => void handleConfirmFolderModal(e)}>
                 <div className="modal-body">
-                  {folderModal.parentName && (
+                  {folderModal.mode === 'create' && folderModal.parentName && (
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                       {t('folderParentLabel')}: <strong>{folderModal.parentName}</strong>
                     </div>
                   )}
                   <div className="form-field">
                     <label>
-                      {folderModal.parentId
-                        ? t('promptSubfolderName')
-                        : t('promptFolderName')}
+                      {folderModal.mode === 'rename'
+                        ? t('promptRenameFolder')
+                        : folderModal.parentId
+                          ? t('promptSubfolderName')
+                          : t('promptFolderName')}
                     </label>
                     <input
                       ref={folderInputRef}
