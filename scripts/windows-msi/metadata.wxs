@@ -1,0 +1,17 @@
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <ComponentGroup Id="PtyloomMetadataGroup">
+      <Component Id="PtyloomMetadataComponent" Directory="INSTALLDIR" Guid="*">
+        <RegistryValue
+          Root="HKMU"
+          Key="Software\Othkkartho\Ptyloom"
+          Name="PackageName"
+          Type="string"
+          Value="Othkkartho.Ptyloom"
+          KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <Property Id="PackageName" Value="Othkkartho.Ptyloom" />
+    <Property Id="ARPCOMMENTS" Value="SSH, FTP, and DB connection client" />
+  </Fragment>
+</Wix>

@@ -487,6 +487,10 @@ export class TauriTransport implements AppTransport {
     return invoke<string>('get_app_version');
   }
 
+  async isStoreManagedInstall(): Promise<boolean> {
+    return invoke<boolean>('is_store_managed_install');
+  }
+
   async checkForUpdates(): Promise<UpdateCheckResult> {
     return invoke<UpdateCheckResult>('check_for_updates');
   }

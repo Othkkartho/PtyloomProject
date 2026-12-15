@@ -8,6 +8,15 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.9.4] - 2026-12-16
+
+### Added
+- **Windows `.msi` Installer Packaging for MSIX / Microsoft Store (`tauri.conf.json`, `scripts/build-msi.ps1`, `scripts/windows-msi/Ptyloom.wxs`, `.github/workflows/release.yml`)**:
+  - Configured Tauri v2 Windows bundler metadata (`Othkkartho.Ptyloom` / `Ptyloom` / `Othkkartho`, silent WebView2 bootstrapper) and added `@tauri-apps/cli` + `scripts/build-msi.ps1` to package Windows `x86_64` builds into `.msi` installers ready for Microsoft Store MSIX conversion.
+  - Added a WiX v5 definition (`scripts/windows-msi/Ptyloom.wxs`) for `windows-arm64` `.msi` generation and updated the GitHub Release workflow to publish both `.msi` installers and portable `.zip` archives for Windows `x86_64` and `arm64`.
+- **MSIX / Microsoft Store Auto-Update Suppression (`ptyloom-core::updater`, `UpdateNotification`, `SettingsModal`)**:
+  - Detected MSIX package identity (`GetCurrentPackageFullName`), `WindowsApps` execution paths, and compile-time `store-build` feature / `PTYLOOM_STORE_BUILD` flags to automatically hide the startup update toast, confirmation dialog, and Settings Updates tab/buttons when distributed via Microsoft Store.
+
 ## [0.9.3] - 2026-12-15
 
 ### Fixed

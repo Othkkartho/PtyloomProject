@@ -378,6 +378,7 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::pick_save_path,
             commands::pick_folder_path,
             commands::get_app_version,
+            commands::is_store_managed_install,
             commands::check_for_updates,
             commands::install_app_update,
             commands::read_import_folder_files,

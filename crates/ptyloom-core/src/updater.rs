@@ -61,6 +61,61 @@ pub fn is_newer_version(current: &str, latest_tag: &str) -> Result<bool, String>
     Ok(latest > cur)
 }
 
+/// Classifies the Win32 `GetCurrentPackageFullName` return code into whether the process has MSIX package identity.
+/// `0` (`ERROR_SUCCESS`) and `122` (`ERROR_INSUFFICIENT_BUFFER`) mean packaged; `15700` (`APPMODEL_ERROR_NO_PACKAGE`) means unpackaged.
+pub fn classify_package_full_name_result(status: u32) -> bool {
+    matches!(status, 0 | 122)
+}
+
+/// Returns true when the executable resides inside Windows' protected Store app directory (`WindowsApps`).
+pub fn is_store_install_path(exe_path: &Path) -> bool {
+    exe_path
+        .to_string_lossy()
+        .split(['/', '\\'])
+        .any(|segment| segment.eq_ignore_ascii_case("windowsapps"))
+}
+
+pub fn is_store_managed_install_with(
+    compile_time_store: bool,
+    has_msix_identity: bool,
+    exe_path: Option<&Path>,
+) -> bool {
+    compile_time_store || has_msix_identity || exe_path.is_some_and(is_store_install_path)
+}
+
+#[cfg(target_os = "windows")]
+fn has_msix_package_identity() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentPackageFullName(
+            package_full_name_length: *mut u32,
+            package_full_name: *mut u16,
+        ) -> u32;
+    }
+
+    let mut len: u32 = 0;
+    // SAFETY: Passing NULL buffer with len=0 queries required buffer length safely via Win32 AppModel API.
+    let status = unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) };
+    classify_package_full_name_result(status)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn has_msix_package_identity() -> bool {
+    false
+}
+
+/// Returns true when running inside an MSIX / Microsoft Store package or compiled with `store-build`.
+pub fn is_store_managed_install() -> bool {
+    let compile_time_store = cfg!(feature = "store-build")
+        || matches!(option_env!("PTYLOOM_STORE_BUILD"), Some("1" | "true" | "TRUE"));
+    let exe_path = std::env::current_exe().ok();
+    is_store_managed_install_with(
+        compile_time_store,
+        has_msix_package_identity(),
+        exe_path.as_deref(),
+    )
+}
+
 fn arch_matches(asset_name_lower: &str, target_arch: &str) -> bool {
     if asset_name_lower.contains("universal") && (target_arch == "x86_64" || target_arch == "aarch64") {
         return true;
@@ -819,37 +874,51 @@ mod tests {
             "ptyloom-v0.5.0-linux-x86_64.tar.gz"
         );
 
-        let v092_assets = vec![
+        let v094_assets = vec![
             GithubAsset {
-                name: "ptyloom-v0.9.2-windows-x86_64.zip".into(),
+                name: "ptyloom-v0.9.4-windows-x86_64.msi".into(),
+                browser_download_url: "https://example.com/win-x64.msi".into(),
+            },
+            GithubAsset {
+                name: "ptyloom-v0.9.4-windows-x86_64.zip".into(),
                 browser_download_url: "https://example.com/win-x64.zip".into(),
             },
             GithubAsset {
-                name: "ptyloom-v0.9.2-windows-arm64.zip".into(),
+                name: "ptyloom-v0.9.4-windows-arm64.msi".into(),
+                browser_download_url: "https://example.com/win-arm64.msi".into(),
+            },
+            GithubAsset {
+                name: "ptyloom-v0.9.4-windows-arm64.zip".into(),
                 browser_download_url: "https://example.com/win-arm64.zip".into(),
             },
             GithubAsset {
-                name: "ptyloom-v0.9.2-macos-universal.dmg".into(),
+                name: "ptyloom-v0.9.4-macos-universal.dmg".into(),
                 browser_download_url: "https://example.com/mac-universal.dmg".into(),
             },
         ];
         assert_eq!(
-            select_release_asset(&v092_assets, "windows", "aarch64")
+            select_release_asset(&v094_assets, "windows", "x86_64")
                 .unwrap()
                 .name,
-            "ptyloom-v0.9.2-windows-arm64.zip"
+            "ptyloom-v0.9.4-windows-x86_64.zip"
         );
         assert_eq!(
-            select_release_asset(&v092_assets, "macos", "aarch64")
+            select_release_asset(&v094_assets, "windows", "aarch64")
                 .unwrap()
                 .name,
-            "ptyloom-v0.9.2-macos-universal.dmg"
+            "ptyloom-v0.9.4-windows-arm64.zip"
         );
         assert_eq!(
-            select_release_asset(&v092_assets, "macos", "x86_64")
+            select_release_asset(&v094_assets, "macos", "aarch64")
                 .unwrap()
                 .name,
-            "ptyloom-v0.9.2-macos-universal.dmg"
+            "ptyloom-v0.9.4-macos-universal.dmg"
+        );
+        assert_eq!(
+            select_release_asset(&v094_assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "ptyloom-v0.9.4-macos-universal.dmg"
         );
     }
 
@@ -924,5 +993,42 @@ mod tests {
         );
         assert!(!linux_script.contains("Ptyloom Terminal.app"));
         assert!(linux_script.contains(&format!("nohup {linux_bin_q}")));
+    }
+
+    #[test]
+    fn store_managed_detection_handles_msix_codes_windowsapps_path_and_flags() {
+        assert!(classify_package_full_name_result(0));
+        assert!(classify_package_full_name_result(122));
+        assert!(!classify_package_full_name_result(15700));
+        assert!(!classify_package_full_name_result(5));
+
+        assert!(is_store_install_path(Path::new(
+            r"C:\Program Files\WindowsApps\Othkkartho.Ptyloom_0.9.4.0_x64__abc\ptyloom.exe"
+        )));
+        assert!(is_store_install_path(Path::new(
+            "C:/Program Files/WindowsApps/Othkkartho.Ptyloom/ptyloom.exe"
+        )));
+        assert!(!is_store_install_path(Path::new(
+            r"C:\Program Files\MyWindowsAppsTool\ptyloom.exe"
+        )));
+        assert!(!is_store_install_path(Path::new(
+            r"C:\Program Files\Ptyloom\ptyloom.exe"
+        )));
+        assert!(!is_store_install_path(Path::new(
+            "/Applications/Ptyloom.app/Contents/MacOS/ptyloom-desktop"
+        )));
+
+        assert!(is_store_managed_install_with(true, false, None));
+        assert!(is_store_managed_install_with(false, true, None));
+        assert!(is_store_managed_install_with(
+            false,
+            false,
+            Some(Path::new(r"C:\Program Files\WindowsApps\App\ptyloom.exe"))
+        ));
+        assert!(!is_store_managed_install_with(
+            false,
+            false,
+            Some(Path::new(r"C:\Program Files\Ptyloom\ptyloom.exe"))
+        ));
     }
 }

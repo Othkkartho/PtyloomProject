@@ -556,6 +556,9 @@ export class DemoPreviewTransport implements AppTransport {
   async getAppVersion(): Promise<string> {
     return '0.8.3';
   }
+  async isStoreManagedInstall(): Promise<boolean> {
+    return false;
+  }
   async checkForUpdates(): Promise<UpdateCheckResult> {
     return {
       current_version: '0.8.3',

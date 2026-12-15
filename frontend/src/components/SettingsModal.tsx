@@ -239,6 +239,7 @@ export const SettingsModal: React.FC = () => {
     setMasterPassword,
     disableMasterPassword,
     resetSavedSessions,
+    isStoreManaged,
     availableUpdate,
     setAvailableUpdate,
   } = useAppStore();
@@ -343,6 +344,12 @@ export const SettingsModal: React.FC = () => {
   ]);
 
   useEffect(() => {
+    if (isStoreManaged && activeTab === 'updates') {
+      setActiveTab('general');
+    }
+  }, [isStoreManaged, activeTab]);
+
+  useEffect(() => {
     return () => window.clearTimeout(highlightTimerRef.current);
   }, []);
 
@@ -374,6 +381,22 @@ export const SettingsModal: React.FC = () => {
     [draft.theme, draft.custom_themes]
   );
 
+  const visibleCategories = useMemo(
+    () =>
+      isStoreManaged
+        ? SETTINGS_CATEGORIES.filter((cat) => cat.id !== 'updates')
+        : SETTINGS_CATEGORIES,
+    [isStoreManaged]
+  );
+
+  const visibleSearchItems = useMemo(
+    () =>
+      isStoreManaged
+        ? SETTINGS_SEARCH_ITEMS.filter((item) => item.category !== 'updates')
+        : SETTINGS_SEARCH_ITEMS,
+    [isStoreManaged]
+  );
+
   const groupedSearchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
@@ -382,8 +405,9 @@ export const SettingsModal: React.FC = () => {
       Array<SearchableSettingMeta & { title: string }>
     >();
 
-    for (const item of SETTINGS_SEARCH_ITEMS) {
-      const catMeta = SETTINGS_CATEGORIES.find((c) => c.id === item.category)!;
+    for (const item of visibleSearchItems) {
+      const catMeta = visibleCategories.find((c) => c.id === item.category);
+      if (!catMeta) continue;
       const title = t(item.titleKey);
       const desc = t(item.descKey);
       const catLabel = t(catMeta.labelKey);
@@ -398,13 +422,13 @@ export const SettingsModal: React.FC = () => {
       byCategory.set(item.category, bucket);
     }
 
-    return SETTINGS_CATEGORIES.filter((cat) => byCategory.has(cat.id)).map(
-      (cat) => ({
+    return visibleCategories
+      .filter((cat) => byCategory.has(cat.id))
+      .map((cat) => ({
         category: cat,
         items: byCategory.get(cat.id)!,
-      })
-    );
-  }, [searchQuery, t]);
+      }));
+  }, [searchQuery, t, visibleCategories, visibleSearchItems]);
 
   if (!settingsOpen) return null;
 
@@ -422,7 +446,7 @@ export const SettingsModal: React.FC = () => {
   };
 
   const handleCheckUpdates = async () => {
-    if (updateChecking || updateInstalling) return;
+    if (isStoreManaged || updateChecking || updateInstalling) return;
     setUpdateChecking(true);
     setUpdateError(null);
     try {
@@ -438,6 +462,7 @@ export const SettingsModal: React.FC = () => {
 
   const handleInstallUpdate = async () => {
     if (
+      isStoreManaged ||
       !updateResult?.has_update ||
       !updateResult.download_url ||
       !updateResult.asset_name ||
@@ -608,7 +633,7 @@ export const SettingsModal: React.FC = () => {
                   {t('settingsGroupOptions')}
                 </div>
                 <div className="obsidian-nav-list">
-                  {SETTINGS_CATEGORIES.map((cat) => {
+                  {visibleCategories.map((cat) => {
                     const Icon = cat.icon;
                     return (
                       <button
@@ -1580,7 +1605,7 @@ export const SettingsModal: React.FC = () => {
               </>
             )}
 
-            {activeTab === 'updates' && (
+            {!isStoreManaged && activeTab === 'updates' && (
               <div className="obsidian-settings-group">
                 <div
                   id="setting-item-updates"

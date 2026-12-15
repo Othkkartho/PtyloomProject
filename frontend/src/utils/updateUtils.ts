@@ -5,9 +5,10 @@ import type { UpdateCheckResult } from '../types';
  */
 export function shouldShowUpdateNotification(
   update: UpdateCheckResult | null | undefined,
-  dismissed: boolean
+  dismissed: boolean,
+  isStoreManaged = false
 ): boolean {
-  if (!update || dismissed) return false;
+  if (isStoreManaged || !update || dismissed) return false;
   return Boolean(
     update.has_update && update.download_url && update.asset_name
   );
