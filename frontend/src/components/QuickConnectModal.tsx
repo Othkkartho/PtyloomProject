@@ -630,7 +630,7 @@ export const QuickConnectModal: React.FC = () => {
   return (
     <div className="modal-backdrop">
       <div
-        className="modal-card"
+        className="modal-card session-modal"
         style={{ width: 'min(820px, 95vw)', height: 'min(580px, 88vh)' }}
       >
         <div className="modal-header">
@@ -705,9 +705,6 @@ export const QuickConnectModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldProtocol')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('sessionProtocolDesc')}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <select
@@ -749,9 +746,6 @@ export const QuickConnectModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldSessionName')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('sessionNameDesc')}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <input
@@ -771,14 +765,8 @@ export const QuickConnectModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldSaveFolder')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('sessionFolderDesc')}
-                      </div>
                     </div>
-                    <div
-                      className="obsidian-setting-control"
-                      style={{ width: 220 }}
-                    >
+                    <div className="obsidian-setting-control">
                       <FolderPicker
                         folders={bookmarkTree.folders}
                         value={folderId}
@@ -798,9 +786,6 @@ export const QuickConnectModal: React.FC = () => {
                         <div className="obsidian-setting-info">
                           <div className="obsidian-setting-name">
                             {t('fieldDbEngine')}
-                          </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionDbEngineDesc')}
                           </div>
                         </div>
                         <div className="obsidian-setting-control">
@@ -832,9 +817,6 @@ export const QuickConnectModal: React.FC = () => {
                             <div className="obsidian-setting-name">
                               {t('fieldDbFilePath')}
                             </div>
-                            <div className="obsidian-setting-desc">
-                              {t('sessionDbFilePathDesc')}
-                            </div>
                           </div>
                           <div className="obsidian-setting-control">
                             <input
@@ -857,9 +839,6 @@ export const QuickConnectModal: React.FC = () => {
                       <div className="obsidian-setting-info">
                         <div className="obsidian-setting-name">
                           {t('fieldFtpTlsMode')}
-                        </div>
-                        <div className="obsidian-setting-desc">
-                          {t('sessionFtpTlsModeDesc')}
                         </div>
                       </div>
                       <div className="obsidian-setting-control">
@@ -889,9 +868,6 @@ export const QuickConnectModal: React.FC = () => {
                           <div className="obsidian-setting-name">
                             {t('fieldHost')}
                           </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionHostDesc')}
-                          </div>
                         </div>
                         <div className="obsidian-setting-control">
                           <input
@@ -908,9 +884,6 @@ export const QuickConnectModal: React.FC = () => {
                         <div className="obsidian-setting-info">
                           <div className="obsidian-setting-name">
                             {t('fieldPort')}
-                          </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionPortDesc')}
                           </div>
                         </div>
                         <div className="obsidian-setting-control">
@@ -934,9 +907,6 @@ export const QuickConnectModal: React.FC = () => {
                           <div className="obsidian-setting-name">
                             {t('fieldDbName')}
                           </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionDbNameDesc')}
-                          </div>
                         </div>
                         <div className="obsidian-setting-control">
                           <input
@@ -956,9 +926,6 @@ export const QuickConnectModal: React.FC = () => {
                         <div className="obsidian-setting-info">
                           <div className="obsidian-setting-name">
                             {t('fieldDbSslMode')}
-                          </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionDbSslModeDesc')}
                           </div>
                         </div>
                         <div className="obsidian-setting-control">
@@ -984,9 +951,6 @@ export const QuickConnectModal: React.FC = () => {
                           <div className="obsidian-setting-name">
                             {t('fieldFtpPassive')}
                           </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionFtpPassiveDesc')}
-                          </div>
                         </div>
                         <div className="obsidian-setting-control">
                           <input
@@ -1001,9 +965,6 @@ export const QuickConnectModal: React.FC = () => {
                           <div className="obsidian-setting-info">
                             <div className="obsidian-setting-name">
                               {t('fieldFtpIgnoreCert')}
-                            </div>
-                            <div className="obsidian-setting-desc">
-                              {t('sessionFtpIgnoreCertDesc')}
                             </div>
                           </div>
                           <div className="obsidian-setting-control">
@@ -1025,9 +986,6 @@ export const QuickConnectModal: React.FC = () => {
                           <div className="obsidian-setting-name">
                             {t('fieldShellPath')}
                           </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionShellDesc')}
-                          </div>
                         </div>
                         <div className="obsidian-setting-control">
                           <input
@@ -1042,9 +1000,6 @@ export const QuickConnectModal: React.FC = () => {
                         <div className="obsidian-setting-info">
                           <div className="obsidian-setting-name">
                             {t('fieldWorkingDir')}
-                          </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionCwdDesc')}
                           </div>
                         </div>
                         <div className="obsidian-setting-control">
@@ -1066,9 +1021,6 @@ export const QuickConnectModal: React.FC = () => {
                           <div className="obsidian-setting-name">
                             {t('fieldSerialPort')}
                           </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionSerialPortDesc')}
-                          </div>
                         </div>
                         <div className="obsidian-setting-control">
                           <input
@@ -1089,9 +1041,6 @@ export const QuickConnectModal: React.FC = () => {
                         <div className="obsidian-setting-info">
                           <div className="obsidian-setting-name">
                             {t('fieldBaudRate')}
-                          </div>
-                          <div className="obsidian-setting-desc">
-                            {t('sessionBaudRateDesc')}
                           </div>
                         </div>
                         <div className="obsidian-setting-control">
@@ -1117,9 +1066,6 @@ export const QuickConnectModal: React.FC = () => {
                     <div className="obsidian-setting-name">
                       {t('fieldUsername')}
                     </div>
-                    <div className="obsidian-setting-desc">
-                      {t('sessionUsernameDesc')}
-                    </div>
                   </div>
                   <div className="obsidian-setting-control">
                     <input
@@ -1137,9 +1083,6 @@ export const QuickConnectModal: React.FC = () => {
                   <div className="obsidian-setting-info">
                     <div className="obsidian-setting-name">
                       {t('fieldAuthMethod')}
-                    </div>
-                    <div className="obsidian-setting-desc">
-                      {t('sessionAuthMethodDesc')}
                     </div>
                   </div>
                   <div className="obsidian-setting-control">
@@ -1170,9 +1113,6 @@ export const QuickConnectModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldPrivateKeyPath')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('sessionPrivateKeyPathDesc')}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <input
@@ -1193,9 +1133,6 @@ export const QuickConnectModal: React.FC = () => {
                             ? t('passwordLabelSaveFromPane')
                             : t('passwordLabelEncrypted')
                           : t('passwordLabelPassphrase')}
-                      </div>
-                      <div className="obsidian-setting-desc">
-                        {t('sessionPasswordDesc')}
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
@@ -1235,9 +1172,6 @@ export const QuickConnectModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldEncoding')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('sessionEncodingDesc')}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <select
@@ -1258,18 +1192,15 @@ export const QuickConnectModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldSessionKeepalive')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('sessionKeepaliveGlobalHint', {
-                          secs: settings.keepalive_interval_secs ?? 0,
-                        })}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <input
                         type="number"
                         min={0}
                         max={86400}
-                        placeholder={t('sessionKeepalivePlaceholder')}
+                        placeholder={t('sessionKeepaliveGlobalPlaceholder', {
+                          secs: settings.keepalive_interval_secs ?? 0,
+                        })}
                         value={keepaliveInterval}
                         onChange={(e) => setKeepaliveInterval(e.target.value)}
                       />
@@ -1280,9 +1211,6 @@ export const QuickConnectModal: React.FC = () => {
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">
                         {t('fieldStartupCommand')}
-                      </div>
-                      <div className="obsidian-setting-desc">
-                        {t('sessionStartupCommandDesc')}
                       </div>
                     </div>
                     <textarea

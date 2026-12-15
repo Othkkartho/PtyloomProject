@@ -1,7 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { getBookmarkBadge, useAppStore } from '../store/useAppStore';
-import { parseSshTarget } from '../utils/sshParser';
+import type { QuickConnectProtocol } from '../types';
+import {
+  getQuickConnectDefaults,
+  parseQuickConnectTarget,
+} from '../utils/sshParser';
+
+const QUICK_PROTOCOLS: Array<{ id: QuickConnectProtocol; label: string }> = [
+  { id: 'ssh', label: 'SSH' },
+  { id: 'sftp', label: 'SFTP' },
+  { id: 'ftp', label: 'FTP' },
+  { id: 'ftps', label: 'FTPS' },
+  { id: 'ftpes', label: 'FTPES' },
+];
 
 export const SshPasswordModal: React.FC = () => {
   const { t } = useI18n();
@@ -13,7 +25,10 @@ export const SshPasswordModal: React.FC = () => {
     submitSshPassword,
   } = useAppStore();
 
+  const [quickProtocol, setQuickProtocol] =
+    useState<QuickConnectProtocol>('ssh');
   const [address, setAddress] = useState('');
+  const [ignoreCert, setIgnoreCert] = useState(false);
   const [addressError, setAddressError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [startupCommand, setStartupCommand] = useState('');
@@ -28,7 +43,9 @@ export const SshPasswordModal: React.FC = () => {
     setSubmitError(null);
     setSubmitting(false);
     if (quickSshModal.step === 'address') {
+      setQuickProtocol('ssh');
       setAddress('');
+      setIgnoreCert(false);
       setAddressError(null);
       window.setTimeout(() => addressInputRef.current?.focus(), 20);
     } else {
@@ -53,59 +70,133 @@ export const SshPasswordModal: React.FC = () => {
   if (!quickSshModal) return null;
 
   if (quickSshModal.step === 'address') {
+    const placeholder =
+      quickProtocol === 'sftp'
+        ? t('quickPlaceholderSftp')
+        : quickProtocol === 'ftp'
+          ? t('quickPlaceholderFtp')
+          : quickProtocol === 'ftps'
+            ? t('quickPlaceholderFtps')
+            : quickProtocol === 'ftpes'
+              ? t('quickPlaceholderFtpes')
+              : t('quickPlaceholderSsh');
+
     const handleAddressSubmit = (e: React.FormEvent) => {
       e.preventDefault();
-      const parsed = parseSshTarget(address);
+      const parsed = parseQuickConnectTarget(address, quickProtocol);
       if (!parsed?.host) {
-        setAddressError(t('quickSshInvalidTarget'));
+        setAddressError(t('quickConnectInvalidTarget'));
         return;
       }
+      const effectiveProto = parsed.protocol;
+      const defaults = getQuickConnectDefaults(effectiveProto);
       setAddressError(null);
       proceedQuickSshToPassword({
-        username: parsed.username ?? 'root',
+        username: parsed.username ?? defaults.username,
         host: parsed.host,
-        port: parsed.port ?? 22,
+        port: parsed.port ?? defaults.port,
+        quickProtocol: effectiveProto,
+        ignoreCert:
+          effectiveProto === 'ftps' || effectiveProto === 'ftpes'
+            ? ignoreCert
+            : false,
       });
     };
 
     return (
       <div className="modal-backdrop">
         <form className="ssh-password-card" onSubmit={handleAddressSubmit}>
-          <div style={{ fontWeight: 600, fontSize: 13 }}>
-            {t('quickSshTitle')}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+          >
+            <span style={{ fontWeight: 600, fontSize: 13 }}>
+              {t('quickSshTitle')}
+            </span>
+            <div className="quick-proto-pills">
+              {QUICK_PROTOCOLS.map((proto) => (
+                <button
+                  key={proto.id}
+                  type="button"
+                  className={`mode-chip ${
+                    quickProtocol === proto.id ? 'active' : ''
+                  }`}
+                  onClick={() => {
+                    setQuickProtocol(proto.id);
+                    if (addressError) setAddressError(null);
+                  }}
+                >
+                  {proto.label}
+                </button>
+              ))}
+            </div>
           </div>
+
           <input
             ref={addressInputRef}
             type="text"
             className="ssh-password-input"
-            placeholder={t('quickSshPlaceholder')}
+            placeholder={placeholder}
             value={address}
             onChange={(e) => {
-              setAddress(e.target.value);
+              const nextVal = e.target.value;
+              setAddress(nextVal);
+              const schemeMatch = nextVal
+                .trim()
+                .match(/^(ssh|sftp|ftpes|ftps|ftp)(?::\/\/|\s+)/i);
+              if (schemeMatch) {
+                setQuickProtocol(
+                  schemeMatch[1].toLowerCase() as QuickConnectProtocol
+                );
+              }
               if (addressError) setAddressError(null);
             }}
           />
+
+          {(quickProtocol === 'ftps' || quickProtocol === 'ftpes') && (
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12,
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={ignoreCert}
+                onChange={(e) => setIgnoreCert(e.target.checked)}
+              />
+              <span>{t('fieldFtpIgnoreCert')}</span>
+            </label>
+          )}
+
           {addressError && (
             <div style={{ color: 'var(--danger)', fontSize: 12 }}>
               {addressError}
             </div>
           )}
-          <div className="ssh-password-footer">
-            <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-              {t('quickSshNoBookmarkHint')}
-            </span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={closeQuickSshModal}
-              >
-                {t('cancel')}
-              </button>
-              <button type="submit" className="btn-primary">
-                {t('next')}
-              </button>
-            </div>
+
+          <div
+            className="ssh-password-footer"
+            style={{ justifyContent: 'flex-end', gap: 8 }}
+          >
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={closeQuickSshModal}
+            >
+              {t('cancel')}
+            </button>
+            <button type="submit" className="btn-primary">
+              {t('next')}
+            </button>
           </div>
         </form>
       </div>
@@ -113,12 +204,16 @@ export const SshPasswordModal: React.FC = () => {
   }
 
   const target = quickSshModal.target;
+  const effectiveProto: QuickConnectProtocol = target.quickProtocol ?? 'ssh';
   const targetLabel =
-    target.port === 22 && (!target.bookmark || target.bookmark.protocol === 'ssh')
+    target.port === 22 && !target.bookmark && effectiveProto === 'ssh'
       ? `${target.username}@${target.host}`
       : `${target.username}@${target.host}:${target.port}`;
 
-  const isBookmarkOrReconnect = Boolean(target.reconnectPaneId || target.bookmark);
+  const isBookmarkOrReconnect = Boolean(
+    target.reconnectPaneId || target.bookmark
+  );
+  const showStartupCmd = !isBookmarkOrReconnect && effectiveProto === 'ssh';
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,10 +235,37 @@ export const SshPasswordModal: React.FC = () => {
         className="ssh-password-card"
         onSubmit={(e) => void handlePasswordSubmit(e)}
       >
-        {target.bookmark && (
-          <div style={{ fontWeight: 600, fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span>{t('bookmarkPasswordTitle', { name: target.bookmark.name })}</span>
-            <span className="protocol-badge">{getBookmarkBadge(target.bookmark)}</span>
+        {target.bookmark ? (
+          <div
+            style={{
+              fontWeight: 600,
+              fontSize: 13,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <span>
+              {t('bookmarkPasswordTitle', { name: target.bookmark.name })}
+            </span>
+            <span className="protocol-badge">
+              {getBookmarkBadge(target.bookmark)}
+            </span>
+          </div>
+        ) : (
+          <div
+            style={{
+              fontWeight: 600,
+              fontSize: 13,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <span>{t('quickSshTitle')}</span>
+            <span className="protocol-badge">
+              {effectiveProto.toUpperCase()}
+            </span>
           </div>
         )}
         <input
@@ -157,7 +279,7 @@ export const SshPasswordModal: React.FC = () => {
             if (submitError) setSubmitError(null);
           }}
         />
-        {!isBookmarkOrReconnect && (
+        {showStartupCmd && (
           <input
             type="text"
             placeholder={t('quickSshStartupCmdPlaceholder')}

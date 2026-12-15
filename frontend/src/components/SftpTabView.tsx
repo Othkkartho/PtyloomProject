@@ -32,6 +32,13 @@ import type {
 } from '../types';
 import { resizeAdjacentColumns } from '../utils/columnResize';
 import {
+  computeClickSelection,
+  computeMarqueeSelection,
+  resolveContextMenuTargets,
+  type SelectionRect,
+} from '../utils/fileSelection';
+import { isPrimaryModifier } from '../utils/platform';
+import {
   generateUniqueFileName,
   hasDuplicateEntryName,
   type SftpConflictAction,
@@ -80,14 +87,22 @@ interface DualTransferJob {
 }
 
 type DragPayloadRef =
-  | { side: 'local'; entry: LocalFsEntry }
-  | { side: 'remote'; entry: SftpEntry }
+  | { side: 'local'; entries: LocalFsEntry[] }
+  | { side: 'remote'; entries: SftpEntry[] }
   | null;
 
+interface MarqueeBoxState {
+  side: 'local' | 'remote';
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 type DualContextMenu =
-  | { kind: 'local-entry'; x: number; y: number; entry: LocalFsEntry }
+  | { kind: 'local-entry'; x: number; y: number; entries: LocalFsEntry[] }
   | { kind: 'local-bg'; x: number; y: number }
-  | { kind: 'remote-entry'; x: number; y: number; entry: SftpEntry }
+  | { kind: 'remote-entry'; x: number; y: number; entries: SftpEntry[] }
   | { kind: 'remote-bg'; x: number; y: number }
   | { kind: 'size-unit'; x: number; y: number }
   | { kind: 'queue-row'; x: number; y: number; job: DualTransferJob };
@@ -201,6 +216,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   // Remote state
   const [remoteRoot, setRemoteRoot] = useState('/');
   const [remoteOs, setRemoteOs] = useState<RemoteOsKind>('linux');
+  const [supportsChmod, setSupportsChmod] = useState(true);
   const [remotePath, setRemotePath] = useState('.');
   const [remotePathInput, setRemotePathInput] = useState('.');
   const [remoteEntries, setRemoteEntries] = useState<SftpEntry[]>([]);
@@ -211,6 +227,20 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [remoteSortKey, setRemoteSortKey] = useState<RemoteSortKey | null>(null);
   const [remoteSortDir, setRemoteSortDir] = useState<SortDir | null>(null);
+
+  // Selection & Marquee state
+  const [selectedLocalPaths, setSelectedLocalPaths] = useState<Set<string>>(
+    new Set()
+  );
+  const [localAnchorPath, setLocalAnchorPath] = useState<string | null>(null);
+  const [selectedRemotePaths, setSelectedRemotePaths] = useState<Set<string>>(
+    new Set()
+  );
+  const [remoteAnchorPath, setRemoteAnchorPath] = useState<string | null>(null);
+  const localListBoxRef = useRef<HTMLDivElement | null>(null);
+  const remoteListBoxRef = useRef<HTMLDivElement | null>(null);
+  const [marqueeBox, setMarqueeBox] = useState<MarqueeBoxState | null>(null);
+  const suppressRowClickRef = useRef(false);
 
   // Drag-and-drop state
   const dragRef = useRef<DragPayloadRef>(null);
@@ -287,6 +317,8 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
         setLocalEntries(list);
         setLocalPath(norm);
         setLocalPathInput(norm);
+        setSelectedLocalPaths(new Set());
+        setLocalAnchorPath(null);
         setLocalTreeChildren((prev) => ({
           ...prev,
           [norm]: list.filter((e) => e.is_dir),
@@ -350,6 +382,8 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
         setRemoteEntries(list);
         setRemotePath(targetPath);
         setRemotePathInput(targetPath);
+        setSelectedRemotePaths(new Set());
+        setRemoteAnchorPath(null);
         setRemoteTreeChildren((prev) => ({
           ...prev,
           [targetPath]: list.filter((e) => e.is_dir),
@@ -392,6 +426,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
         const info = await transport.sftpInit(sid);
         if (cancelled) return;
         setRemoteOs(info.remote_os);
+        setSupportsChmod(info.supports_chmod ?? info.remote_os !== 'windows');
         const home = info.home_dir || '/';
         setRemoteRoot(getRemoteRoot(home));
         const initial = info.last_path?.trim() || home;
@@ -465,25 +500,38 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     }
   };
 
-  const enqueueUpload = useCallback(
-    (entry: LocalFsEntry, targetRemoteDir?: string) => {
-      if (tab.sessionId === null || tab.status !== 'connected') return;
+  const enqueueUploads = useCallback(
+    (entries: LocalFsEntry[], targetRemoteDir?: string) => {
+      if (
+        entries.length === 0 ||
+        tab.sessionId === null ||
+        tab.status !== 'connected'
+      ) {
+        return;
+      }
       const destDir = targetRemoteDir ?? remotePathRef.current;
-      const remoteTarget = joinRemotePath(destDir, entry.name);
-      const job: DualTransferJob = {
-        id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      const now = Date.now();
+      const nextJobs: DualTransferJob[] = entries.map((entry, idx) => ({
+        id: `job-${now}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
         direction: 'upload',
         fileName: entry.name,
         localPath: entry.path,
-        remotePath: remoteTarget,
+        remotePath: joinRemotePath(destDir, entry.name),
         isDir: entry.is_dir,
         size: entry.size,
         status: 'queued',
-        timestamp: Date.now(),
-      };
-      setJobs((prev) => [...prev, job]);
+        timestamp: now,
+      }));
+      setJobs((prev) => [...prev, ...nextJobs]);
     },
     [tab.sessionId, tab.status]
+  );
+
+  const enqueueUpload = useCallback(
+    (entry: LocalFsEntry, targetRemoteDir?: string) => {
+      enqueueUploads([entry], targetRemoteDir);
+    },
+    [enqueueUploads]
   );
 
   const enqueueExternalUploads = useCallback(
@@ -509,51 +557,76 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     [tab.sessionId, tab.status]
   );
 
-  const enqueueDownload = useCallback(
-    (entry: SftpEntry, targetLocalDir?: string) => {
-      if (tab.sessionId === null || tab.status !== 'connected') return;
+  const enqueueDownloads = useCallback(
+    (entries: SftpEntry[], targetLocalDir?: string) => {
+      if (
+        entries.length === 0 ||
+        tab.sessionId === null ||
+        tab.status !== 'connected'
+      ) {
+        return;
+      }
       const destDir = targetLocalDir ?? localPathRef.current;
       if (!destDir) return;
-      const localTarget = joinLocalPath(destDir, entry.name, localSep);
+      const now = Date.now();
+      const nextJobs: DualTransferJob[] = entries.map((entry, idx) => ({
+        id: `job-${now}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+        direction: 'download',
+        fileName: entry.name,
+        localPath: joinLocalPath(destDir, entry.name, localSep),
+        remotePath: entry.path,
+        isDir: entry.is_dir,
+        size: entry.size,
+        status: 'queued',
+        timestamp: now,
+      }));
+      setJobs((prev) => [...prev, ...nextJobs]);
+    },
+    [tab.sessionId, tab.status, localSep]
+  );
+
+  const enqueueDownload = useCallback(
+    (entry: SftpEntry, targetLocalDir?: string) => {
+      enqueueDownloads([entry], targetLocalDir);
+    },
+    [enqueueDownloads]
+  );
+
+  const handleDownloadToPicker = async (targets: SftpEntry[]) => {
+    if (tab.sessionId === null || targets.length === 0) return;
+    if (targets.length === 1 && !targets[0].is_dir) {
+      const entry = targets[0];
+      const destPath = await transport.pickSavePath(entry.name, []);
+      if (!destPath) return;
       const job: DualTransferJob = {
         id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         direction: 'download',
         fileName: entry.name,
-        localPath: localTarget,
+        localPath: destPath,
         remotePath: entry.path,
-        isDir: entry.is_dir,
+        isDir: false,
         size: entry.size,
         status: 'queued',
         timestamp: Date.now(),
       };
       setJobs((prev) => [...prev, job]);
-    },
-    [tab.sessionId, tab.status, localSep]
-  );
-
-  const handleDownloadToPicker = async (entry: SftpEntry) => {
-    if (tab.sessionId === null) return;
-    let destPath: string | null = null;
-    if (entry.is_dir) {
-      const folder = await transport.pickFolderPath();
-      if (!folder) return;
-      destPath = joinLocalPath(folder, entry.name, localSep);
-    } else {
-      destPath = await transport.pickSavePath(entry.name, []);
-      if (!destPath) return;
+      return;
     }
-    const job: DualTransferJob = {
-      id: `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    const folder = await transport.pickFolderPath();
+    if (!folder) return;
+    const now = Date.now();
+    const nextJobs: DualTransferJob[] = targets.map((entry, idx) => ({
+      id: `job-${now}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
       direction: 'download',
       fileName: entry.name,
-      localPath: destPath,
+      localPath: joinLocalPath(folder, entry.name, localSep),
       remotePath: entry.path,
       isDir: entry.is_dir,
       size: entry.size,
       status: 'queued',
-      timestamp: Date.now(),
-    };
-    setJobs((prev) => [...prev, job]);
+      timestamp: now,
+    }));
+    setJobs((prev) => [...prev, ...nextJobs]);
   };
 
   const handlePickAndUpload = async () => {
@@ -1082,7 +1155,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
               e.preventDefault();
               e.stopPropagation();
               setTreeDropPath(null);
-              enqueueDownload(dragRef.current.entry, nodePath);
+              enqueueDownloads(dragRef.current.entries, nodePath);
               dragRef.current = null;
             }
           }}
@@ -1151,7 +1224,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             e.stopPropagation();
             setTreeDropPath(null);
             if (dragRef.current?.side === 'local') {
-              enqueueUpload(dragRef.current.entry, nodePath);
+              enqueueUploads(dragRef.current.entries, nodePath);
               dragRef.current = null;
             } else if (e.dataTransfer.files?.length) {
               enqueueExternalUploads(e.dataTransfer.files, nodePath);
@@ -1197,6 +1270,123 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     );
   };
 
+  const attachMultiDragBadge = (
+    e: React.DragEvent,
+    count: number
+  ) => {
+    if (count <= 1) return;
+    const badge = document.createElement('div');
+    badge.textContent = t('sftpSelectedCountTitle', { count });
+    badge.style.cssText =
+      'position:fixed;top:-9999px;left:-9999px;padding:4px 10px;border-radius:6px;' +
+      'background:#292e42;color:#c0caf5;border:1px solid #7aa2f7;font-size:12px;font-weight:600;pointer-events:none;';
+    document.body.appendChild(badge);
+    e.dataTransfer.setDragImage(badge, 12, 12);
+    window.setTimeout(() => badge.remove(), 0);
+  };
+
+  const startListMarquee = (
+    e: React.MouseEvent<HTMLDivElement>,
+    side: 'local' | 'remote',
+    boxEl: HTMLDivElement | null
+  ) => {
+    if (e.button !== 0 || !boxEl) return;
+    const targetEl = e.target as HTMLElement;
+    if (
+      targetEl.closest('thead') ||
+      targetEl.closest('.sftp-col-resizer') ||
+      targetEl.closest('tr[data-selected="true"]')
+    ) {
+      return;
+    }
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const boxRect = boxEl.getBoundingClientRect();
+    const startX = startClientX - boxRect.left + boxEl.scrollLeft;
+    const startY = startClientY - boxRect.top + boxEl.scrollTop;
+    const additive = e.shiftKey || isPrimaryModifier(e);
+    const baseSelection = new Set(
+      side === 'local' ? selectedLocalPaths : selectedRemotePaths
+    );
+    let active = false;
+
+    const getRowRects = (): Array<{ path: string; rect: SelectionRect }> => {
+      const rows = boxEl.querySelectorAll<HTMLTableRowElement>('tr[data-entry-path]');
+      const currentBoxRect = boxEl.getBoundingClientRect();
+      const result: Array<{ path: string; rect: SelectionRect }> = [];
+      rows.forEach((row) => {
+        const entryPath = row.dataset.entryPath;
+        if (!entryPath) return;
+        const r = row.getBoundingClientRect();
+        result.push({
+          path: entryPath,
+          rect: {
+            left: r.left - currentBoxRect.left + boxEl.scrollLeft,
+            top: r.top - currentBoxRect.top + boxEl.scrollTop,
+            right: r.right - currentBoxRect.left + boxEl.scrollLeft,
+            bottom: r.bottom - currentBoxRect.top + boxEl.scrollTop,
+          },
+        });
+      });
+      return result;
+    };
+
+    const onMove = (ev: MouseEvent) => {
+      const dist = Math.hypot(
+        ev.clientX - startClientX,
+        ev.clientY - startClientY
+      );
+      if (!active && dist < 5) return;
+      if (!active) {
+        active = true;
+        window.getSelection()?.removeAllRanges();
+      }
+      const curBoxRect = boxEl.getBoundingClientRect();
+      const curX = ev.clientX - curBoxRect.left + boxEl.scrollLeft;
+      const curY = ev.clientY - curBoxRect.top + boxEl.scrollTop;
+      const left = Math.max(0, Math.min(startX, curX));
+      const top = Math.max(0, Math.min(startY, curY));
+      const right = Math.max(startX, curX);
+      const bottom = Math.max(startY, curY);
+
+      setMarqueeBox({
+        side,
+        left,
+        top,
+        width: Math.max(1, right - left),
+        height: Math.max(1, bottom - top),
+      });
+
+      const nextSet = computeMarqueeSelection(
+        getRowRects(),
+        { left, top, right, bottom },
+        additive,
+        baseSelection
+      );
+      if (side === 'local') {
+        setSelectedLocalPaths(nextSet);
+      } else {
+        setSelectedRemotePaths(nextSet);
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      if (active) {
+        setMarqueeBox(null);
+        suppressRowClickRef.current = true;
+        window.setTimeout(() => {
+          suppressRowClickRef.current = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
   const showRemoteUnixCols = remoteOs !== 'windows';
   const localParent = localPath ? getLocalParentPath(localPath, localSep) : null;
   const remoteParent = getRemoteParentPath(remotePath);
@@ -1212,7 +1402,9 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           <span style={{ color: 'var(--text-muted)' }}>({tab.hostLabel})</span>
           <span className="sftp-dual-status-text">
             {tab.status === 'connecting'
-              ? t('sftpConnectingStatus')
+              ? t('sftpConnectingStatus', {
+                  protocol: transferProtocol.toUpperCase(),
+                })
               : tab.status === 'connected'
                 ? t('sftpConnectedStatus')
                 : tab.status === 'error'
@@ -1326,7 +1518,25 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
 
           {/* Local File List */}
           <div
+            ref={localListBoxRef}
+            tabIndex={0}
             className={`sftp-dual-list-box ${localDropActive ? 'drop-active' : ''}`}
+            onMouseDown={(e) => startListMarquee(e, 'local', localListBoxRef.current)}
+            onClick={(e) => {
+              if (suppressRowClickRef.current) return;
+              if (!(e.target as HTMLElement).closest('tr[data-entry-path]')) {
+                setSelectedLocalPaths(new Set());
+                setLocalAnchorPath(null);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (isPrimaryModifier(e) && e.key.toUpperCase() === 'A') {
+                e.preventDefault();
+                setSelectedLocalPaths(
+                  new Set(sortedLocalEntries.map((item) => item.path))
+                );
+              }
+            }}
             onDragOver={(e) => {
               if (dragRef.current?.side === 'remote') {
                 e.preventDefault();
@@ -1342,7 +1552,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
               setLocalDropActive(false);
               if (dragRef.current?.side === 'remote') {
                 e.preventDefault();
-                enqueueDownload(dragRef.current.entry, localPath);
+                enqueueDownloads(dragRef.current.entries, localPath);
                 dragRef.current = null;
               }
             }}
@@ -1482,15 +1692,45 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     </td>
                   </tr>
                 )}
-                {sortedLocalEntries.map((entry) => (
+                {sortedLocalEntries.map((entry) => {
+                  const isSelected = selectedLocalPaths.has(entry.path);
+                  return (
                   <tr
                     key={entry.path}
-                    className="sftp-row-interactive"
-                    draggable
+                    data-entry-path={entry.path}
+                    data-selected={isSelected ? 'true' : 'false'}
+                    className={`sftp-row-interactive ${
+                      isSelected ? 'sftp-row-selected' : ''
+                    }`}
+                    draggable={isSelected}
+                    onClick={(e) => {
+                      if (suppressRowClickRef.current) return;
+                      const ordered = sortedLocalEntries.map((item) => item.path);
+                      const next = computeClickSelection(
+                        ordered,
+                        selectedLocalPaths,
+                        localAnchorPath,
+                        entry.path,
+                        {
+                          shiftKey: e.shiftKey,
+                          ctrlOrMetaKey: isPrimaryModifier(e),
+                        }
+                      );
+                      setSelectedLocalPaths(next.selected);
+                      setLocalAnchorPath(next.anchor);
+                    }}
                     onDragStart={(e) => {
-                      dragRef.current = { side: 'local', entry };
+                      const entries =
+                        selectedLocalPaths.has(entry.path) &&
+                        selectedLocalPaths.size > 0
+                          ? sortedLocalEntries.filter((item) =>
+                              selectedLocalPaths.has(item.path)
+                            )
+                          : [entry];
+                      dragRef.current = { side: 'local', entries };
                       e.dataTransfer.effectAllowed = 'copy';
                       e.dataTransfer.setData('text/plain', entry.path);
+                      attachMultiDragBadge(e, entries.length);
                     }}
                     onDragEnd={() => {
                       dragRef.current = null;
@@ -1508,11 +1748,18 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
+                      const resolved = resolveContextMenuTargets(
+                        sortedLocalEntries,
+                        selectedLocalPaths,
+                        entry
+                      );
+                      setSelectedLocalPaths(resolved.nextSelected);
+                      setLocalAnchorPath(resolved.nextAnchor);
                       setContextMenu({
                         kind: 'local-entry',
                         x: e.clientX,
                         y: e.clientY,
-                        entry,
+                        entries: resolved.targets,
                       });
                     }}
                   >
@@ -1537,9 +1784,21 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     </td>
                     <td>{formatModified(entry.modified)}</td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
+            {marqueeBox?.side === 'local' && (
+              <div
+                className="sftp-marquee-box"
+                style={{
+                  left: marqueeBox.left,
+                  top: marqueeBox.top,
+                  width: marqueeBox.width,
+                  height: marqueeBox.height,
+                }}
+              />
+            )}
           </div>
 
           <div className="sftp-dual-summary">
@@ -1548,6 +1807,10 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
               dirs: localSummary.dirs,
               size: formatSize(localSummary.totalBytes, sizeUnit),
             })}
+            {selectedLocalPaths.size > 0 &&
+              ` · ${t('sftpSelectedCountTitle', {
+                count: selectedLocalPaths.size,
+              })}`}
           </div>
         </div>
 
@@ -1630,7 +1893,9 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             ) : (
               <div style={{ padding: 10, fontSize: 12, color: 'var(--text-muted)' }}>
                 {tab.status === 'connecting'
-                  ? t('sftpConnectingStatus')
+                  ? t('sftpConnectingStatus', {
+                      protocol: transferProtocol.toUpperCase(),
+                    })
                   : tab.errorMessage || t('sftpClosedStatus')}
               </div>
             )}
@@ -1643,7 +1908,27 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
 
           {/* Remote File List */}
           <div
+            ref={remoteListBoxRef}
+            tabIndex={0}
             className={`sftp-dual-list-box ${remoteDropActive ? 'drop-active' : ''}`}
+            onMouseDown={(e) =>
+              startListMarquee(e, 'remote', remoteListBoxRef.current)
+            }
+            onClick={(e) => {
+              if (suppressRowClickRef.current) return;
+              if (!(e.target as HTMLElement).closest('tr[data-entry-path]')) {
+                setSelectedRemotePaths(new Set());
+                setRemoteAnchorPath(null);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (isPrimaryModifier(e) && e.key.toUpperCase() === 'A') {
+                e.preventDefault();
+                setSelectedRemotePaths(
+                  new Set(sortedRemoteEntries.map((item) => item.path))
+                );
+              }
+            }}
             onDragOver={(e) => {
               if (tab.status !== 'connected') return;
               if (
@@ -1664,7 +1949,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
               if (tab.status !== 'connected') return;
               e.preventDefault();
               if (dragRef.current?.side === 'local') {
-                enqueueUpload(dragRef.current.entry, remotePath);
+                enqueueUploads(dragRef.current.entries, remotePath);
                 dragRef.current = null;
               } else if (e.dataTransfer.files?.length) {
                 enqueueExternalUploads(e.dataTransfer.files, remotePath);
@@ -1853,15 +2138,45 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     </td>
                   </tr>
                 )}
-                {sortedRemoteEntries.map((entry) => (
+                {sortedRemoteEntries.map((entry) => {
+                  const isSelected = selectedRemotePaths.has(entry.path);
+                  return (
                   <tr
                     key={entry.path}
-                    className="sftp-row-interactive"
-                    draggable
+                    data-entry-path={entry.path}
+                    data-selected={isSelected ? 'true' : 'false'}
+                    className={`sftp-row-interactive ${
+                      isSelected ? 'sftp-row-selected' : ''
+                    }`}
+                    draggable={isSelected}
+                    onClick={(e) => {
+                      if (suppressRowClickRef.current) return;
+                      const ordered = sortedRemoteEntries.map((item) => item.path);
+                      const next = computeClickSelection(
+                        ordered,
+                        selectedRemotePaths,
+                        remoteAnchorPath,
+                        entry.path,
+                        {
+                          shiftKey: e.shiftKey,
+                          ctrlOrMetaKey: isPrimaryModifier(e),
+                        }
+                      );
+                      setSelectedRemotePaths(next.selected);
+                      setRemoteAnchorPath(next.anchor);
+                    }}
                     onDragStart={(e) => {
-                      dragRef.current = { side: 'remote', entry };
+                      const entries =
+                        selectedRemotePaths.has(entry.path) &&
+                        selectedRemotePaths.size > 0
+                          ? sortedRemoteEntries.filter((item) =>
+                              selectedRemotePaths.has(item.path)
+                            )
+                          : [entry];
+                      dragRef.current = { side: 'remote', entries };
                       e.dataTransfer.effectAllowed = 'copy';
                       e.dataTransfer.setData('text/plain', entry.path);
+                      attachMultiDragBadge(e, entries.length);
                     }}
                     onDragEnd={() => {
                       dragRef.current = null;
@@ -1879,11 +2194,18 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
+                      const resolved = resolveContextMenuTargets(
+                        sortedRemoteEntries,
+                        selectedRemotePaths,
+                        entry
+                      );
+                      setSelectedRemotePaths(resolved.nextSelected);
+                      setRemoteAnchorPath(resolved.nextAnchor);
                       setContextMenu({
                         kind: 'remote-entry',
                         x: e.clientX,
                         y: e.clientY,
-                        entry,
+                        entries: resolved.targets,
                       });
                     }}
                   >
@@ -1915,9 +2237,21 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                       </>
                     )}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
+            {marqueeBox?.side === 'remote' && (
+              <div
+                className="sftp-marquee-box"
+                style={{
+                  left: marqueeBox.left,
+                  top: marqueeBox.top,
+                  width: marqueeBox.width,
+                  height: marqueeBox.height,
+                }}
+              />
+            )}
           </div>
 
           <div className="sftp-dual-summary">
@@ -1926,6 +2260,10 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
               dirs: remoteSummary.dirs,
               size: formatSize(remoteSummary.totalBytes, sizeUnit),
             })}
+            {selectedRemotePaths.size > 0 &&
+              ` · ${t('sftpSelectedCountTitle', {
+                count: selectedRemotePaths.size,
+              })}`}
           </div>
         </div>
       </div>
@@ -2176,57 +2514,76 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           style={clampMenuPos(contextMenu.x, contextMenu.y)}
           onClick={(e) => e.stopPropagation()}
         >
-          {contextMenu.kind === 'local-entry' && (
-            <>
-              <div className="context-menu-title">{contextMenu.entry.name}</div>
-              {tab.status === 'connected' && (
+          {contextMenu.kind === 'local-entry' && (() => {
+            const targets = contextMenu.entries;
+            const isMulti = targets.length > 1;
+            const single = targets[0];
+            return (
+              <>
+                <div className="context-menu-title">
+                  {isMulti
+                    ? t('sftpSelectedCountTitle', { count: targets.length })
+                    : single.name}
+                </div>
+                {tab.status === 'connected' && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setContextMenu(null);
+                      enqueueUploads(targets);
+                    }}
+                  >
+                    <Upload size={13} />
+                    <span>
+                      {isMulti
+                        ? `${t('sftpUploadToRemote')} (${targets.length})`
+                        : t('sftpUploadToRemote')}
+                    </span>
+                  </button>
+                )}
+                {!isMulti && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setContextMenu(null);
+                      setRenameValue(single.name);
+                      setRenameErr(null);
+                      setRenameModal({
+                        side: 'local',
+                        path: single.path,
+                        name: single.name,
+                      });
+                    }}
+                  >
+                    <Edit3 size={13} />
+                    <span>{t('sftpRename')}</span>
+                  </button>
+                )}
                 <button
-                  className="context-menu-item"
+                  className="context-menu-item danger"
                   onClick={() => {
-                    const entry = contextMenu.entry;
                     setContextMenu(null);
-                    enqueueUpload(entry);
+                    requestDeleteLocalEntry({
+                      path: single.path,
+                      name: single.name,
+                      isDir: single.is_dir,
+                      items: targets.map((item) => ({
+                        path: item.path,
+                        name: item.name,
+                        isDir: item.is_dir,
+                      })),
+                      onDone: () => void loadLocalDir(localPath),
+                    });
                   }}
                 >
-                  <Upload size={13} />
-                  <span>{t('sftpUploadToRemote')}</span>
+                  <Trash2 size={13} />
+                  <span>
+                    {isMulti ? `${t('delete')} (${targets.length})` : t('delete')}
+                  </span>
                 </button>
-              )}
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  const entry = contextMenu.entry;
-                  setContextMenu(null);
-                  setRenameValue(entry.name);
-                  setRenameErr(null);
-                  setRenameModal({
-                    side: 'local',
-                    path: entry.path,
-                    name: entry.name,
-                  });
-                }}
-              >
-                <Edit3 size={13} />
-                <span>{t('sftpRename')}</span>
-              </button>
-              <button
-                className="context-menu-item danger"
-                onClick={() => {
-                  const entry = contextMenu.entry;
-                  setContextMenu(null);
-                  requestDeleteLocalEntry({
-                    path: entry.path,
-                    name: entry.name,
-                    isDir: entry.is_dir,
-                    onDone: () => void loadLocalDir(localPath),
-                  });
-                }}
-              >
-                <Trash2 size={13} />
-                <span>{t('delete')}</span>
-              </button>
-            </>
-          )}
+              </>
+            );
+          })()}
 
           {contextMenu.kind === 'local-bg' && (
             <>
@@ -2255,85 +2612,106 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             </>
           )}
 
-          {contextMenu.kind === 'remote-entry' && (
-            <>
-              <div className="context-menu-title">{contextMenu.entry.name}</div>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  const entry = contextMenu.entry;
-                  setContextMenu(null);
-                  enqueueDownload(entry);
-                }}
-              >
-                <Download size={13} />
-                <span>{t('sftpDownloadToLocal')}</span>
-              </button>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  const entry = contextMenu.entry;
-                  setContextMenu(null);
-                  void handleDownloadToPicker(entry);
-                }}
-              >
-                <Download size={13} />
-                <span>{t('sftpDownloadTo')}</span>
-              </button>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  const entry = contextMenu.entry;
-                  setContextMenu(null);
-                  setRenameValue(entry.name);
-                  setRenameErr(null);
-                  setRenameModal({
-                    side: 'remote',
-                    path: entry.path,
-                    name: entry.name,
-                  });
-                }}
-              >
-                <Edit3 size={13} />
-                <span>{t('sftpRename')}</span>
-              </button>
-              {showRemoteUnixCols && (
+          {contextMenu.kind === 'remote-entry' && (() => {
+            const targets = contextMenu.entries;
+            const isMulti = targets.length > 1;
+            const single = targets[0];
+            return (
+              <>
+                <div className="context-menu-title">
+                  {isMulti
+                    ? t('sftpSelectedCountTitle', { count: targets.length })
+                    : single.name}
+                </div>
                 <button
                   className="context-menu-item"
                   onClick={() => {
-                    const entry = contextMenu.entry;
-                    const initial = (entry.permissions ?? 0o644) & 0o7777;
                     setContextMenu(null);
-                    setChmodTarget(entry);
-                    setChmodMode(initial);
-                    setChmodOctal(initial.toString(8).padStart(4, '0'));
-                    setChmodErr(null);
+                    enqueueDownloads(targets);
                   }}
                 >
-                  <Shield size={13} />
-                  <span>{t('sftpChmod')}</span>
+                  <Download size={13} />
+                  <span>
+                    {isMulti
+                      ? `${t('sftpDownloadToLocal')} (${targets.length})`
+                      : t('sftpDownloadToLocal')}
+                  </span>
                 </button>
-              )}
-              <button
-                className="context-menu-item danger"
-                onClick={() => {
-                  const entry = contextMenu.entry;
-                  setContextMenu(null);
-                  if (tab.sessionId === null) return;
-                  requestDeleteSftpEntry({
-                    sessionId: tab.sessionId,
-                    path: entry.path,
-                    name: entry.name,
-                    isDir: entry.is_dir,
-                    onDone: () => void loadRemoteDir(remotePath),
-                  });
-                }}
-              >
-                <Trash2 size={13} />
-                <span>{t('delete')}</span>
-              </button>
-            </>
-          )}
+                <button
+                  className="context-menu-item"
+                  onClick={() => {
+                    setContextMenu(null);
+                    void handleDownloadToPicker(targets);
+                  }}
+                >
+                  <Download size={13} />
+                  <span>
+                    {isMulti
+                      ? `${t('sftpDownloadToFolder')} (${targets.length})`
+                      : t('sftpDownloadTo')}
+                  </span>
+                </button>
+                {!isMulti && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setContextMenu(null);
+                      setRenameValue(single.name);
+                      setRenameErr(null);
+                      setRenameModal({
+                        side: 'remote',
+                        path: single.path,
+                        name: single.name,
+                      });
+                    }}
+                  >
+                    <Edit3 size={13} />
+                    <span>{t('sftpRename')}</span>
+                  </button>
+                )}
+                {!isMulti && showRemoteUnixCols && supportsChmod && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      const initial = (single.permissions ?? 0o644) & 0o7777;
+                      setContextMenu(null);
+                      setChmodTarget(single);
+                      setChmodMode(initial);
+                      setChmodOctal(initial.toString(8).padStart(4, '0'));
+                      setChmodErr(null);
+                    }}
+                  >
+                    <Shield size={13} />
+                    <span>{t('sftpChmod')}</span>
+                  </button>
+                )}
+                <button
+                  className="context-menu-item danger"
+                  onClick={() => {
+                    setContextMenu(null);
+                    if (tab.sessionId === null) return;
+                    requestDeleteSftpEntry({
+                      sessionId: tab.sessionId,
+                      path: single.path,
+                      name: single.name,
+                      isDir: single.is_dir,
+                      items: targets.map((item) => ({
+                        path: item.path,
+                        name: item.name,
+                        isDir: item.is_dir,
+                      })),
+                      onDone: () => void loadRemoteDir(remotePath),
+                    });
+                  }}
+                >
+                  <Trash2 size={13} />
+                  <span>
+                    {isMulti ? `${t('delete')} (${targets.length})` : t('delete')}
+                  </span>
+                </button>
+              </>
+            );
+          })()}
 
           {contextMenu.kind === 'remote-bg' && tab.status === 'connected' && (
             <>

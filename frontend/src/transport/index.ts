@@ -122,6 +122,7 @@ export interface AppTransport {
     bookmarkId: string,
     passwordOverride?: string | null
   ): Promise<SessionId>;
+  createSftpSessionDirect(config: SessionConfig): Promise<SessionId>;
   createFtpSession(
     bookmarkId: string,
     passwordOverride?: string | null

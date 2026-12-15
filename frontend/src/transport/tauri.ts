@@ -366,6 +366,10 @@ export class TauriTransport implements AppTransport {
     });
   }
 
+  async createSftpSessionDirect(config: SessionConfig): Promise<SessionId> {
+    return invoke<SessionId>('create_sftp_session_direct', { config });
+  }
+
   async createFtpSession(
     bookmarkId: string,
     passwordOverride?: string | null

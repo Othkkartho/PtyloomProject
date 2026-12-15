@@ -9,10 +9,46 @@
   --accent-text: #15161e;
   --broadcast: #ff9e64;
   --danger: #f7768e;
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: rgba(205, 214, 244, 0.22);
+  --scrollbar-thumb-hover: rgba(205, 214, 244, 0.38);
 }
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 html,
@@ -1675,19 +1711,22 @@ textarea:focus {
   border-color: var(--accent);
 }
 
-.folder-picker-popover {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 140;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+.folder-picker-modal {
+  width: min(440px, 92vw);
+  max-height: min(480px, 82vh);
+}
+
+.folder-picker-modal-list {
+  flex: 1;
+  min-height: 180px;
+  max-height: 300px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  gap: 2px;
+  background: var(--bg-base);
 }
 
 .folder-picker-search {
@@ -2015,6 +2054,7 @@ textarea:focus {
   flex-shrink: 0;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -2022,7 +2062,26 @@ textarea:focus {
 .obsidian-setting-control > input[type='number'],
 .obsidian-setting-control > input[type='password'],
 .obsidian-setting-control > select {
-  min-width: 170px;
+  width: 210px;
+  min-width: 210px;
+  max-width: 210px;
+}
+
+.session-modal .obsidian-setting-control > input[type='text'],
+.session-modal .obsidian-setting-control > input[type='number'],
+.session-modal .obsidian-setting-control > input[type='password'],
+.session-modal .obsidian-setting-control > select,
+.session-modal .obsidian-setting-control > .folder-picker {
+  width: 240px;
+  min-width: 240px;
+  max-width: 240px;
+}
+
+.quick-proto-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
 .obsidian-switch {
@@ -2265,11 +2324,13 @@ textarea:focus {
 }
 
 .sftp-dual-list-box {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 80px;
   overflow: auto;
   background: var(--bg-surface);
+  outline: none;
 }
 
 .sftp-dual-list-box.drop-active {
@@ -2280,6 +2341,23 @@ textarea:focus {
 .sftp-row-interactive {
   cursor: pointer;
   user-select: none;
+}
+
+.sftp-row-selected,
+.sftp-table tbody tr.sftp-row-selected {
+  background: rgba(122, 162, 247, 0.22);
+}
+
+.sftp-table tbody tr.sftp-row-selected td {
+  background: transparent;
+}
+
+.sftp-marquee-box {
+  position: absolute;
+  border: 1px solid var(--accent);
+  background: rgba(122, 162, 247, 0.16);
+  pointer-events: none;
+  z-index: 20;
 }
 
 .sftp-dual-summary {

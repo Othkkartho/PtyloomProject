@@ -327,9 +327,6 @@ export const BookmarkTransferModal: React.FC = () => {
 
           {bookmarkTransferModal === 'export' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <p style={{ margin: 0, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                {t('exportDesc')}
-              </p>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <input
                   type="checkbox"

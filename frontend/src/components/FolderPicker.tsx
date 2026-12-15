@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
@@ -6,6 +7,7 @@ import {
   Folder as FolderIcon,
   FolderOpen,
   Search,
+  X,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { Folder } from '../types';
@@ -23,9 +25,9 @@ export const FolderPicker: React.FC<FolderPickerProps> = ({
 }) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const [draftValue, setDraftValue] = useState(value);
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   const folderMap = useMemo(() => {
@@ -89,18 +91,21 @@ export const FolderPicker: React.FC<FolderPickerProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    window.setTimeout(() => searchRef.current?.focus(), 20);
-    const onMouseDown = (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
+    setDraftValue(value);
+    setQuery('');
+    const timer = window.setTimeout(() => searchRef.current?.focus(), 20);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
         setOpen(false);
       }
     };
-    window.addEventListener('mousedown', onMouseDown);
-    return () => window.removeEventListener('mousedown', onMouseDown);
-  }, [open]);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open, value]);
 
   const toggleExpand = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -110,6 +115,11 @@ export const FolderPicker: React.FC<FolderPickerProps> = ({
       else next.add(id);
       return next;
     });
+  };
+
+  const confirmSelection = (id: string) => {
+    onChange(id);
+    setOpen(false);
   };
 
   const renderTree = (
@@ -131,18 +141,16 @@ export const FolderPicker: React.FC<FolderPickerProps> = ({
       );
       const hasChildren = subChildren.length > 0;
       const isExpanded = visibleFolderIds !== null || !collapsed.has(folder.id);
-      const isSelected = value === folder.id;
+      const isSelected = draftValue === folder.id;
 
       return (
         <div key={folder.id}>
           <button
             type="button"
             className={`folder-picker-row ${isSelected ? 'selected' : ''}`}
-            style={{ paddingLeft: 8 + depth * 16 }}
-            onClick={() => {
-              onChange(folder.id);
-              setOpen(false);
-            }}
+            style={{ paddingLeft: 10 + depth * 18 }}
+            onClick={() => setDraftValue(folder.id)}
+            onDoubleClick={() => confirmSelection(folder.id)}
           >
             <span
               className="folder-picker-chevron"
@@ -161,16 +169,24 @@ export const FolderPicker: React.FC<FolderPickerProps> = ({
               )}
             </span>
             {isExpanded ? (
-              <FolderOpen size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+              <FolderOpen
+                size={14}
+                style={{ color: 'var(--accent)', flexShrink: 0 }}
+              />
             ) : (
-              <FolderIcon size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+              <FolderIcon
+                size={14}
+                style={{ color: 'var(--accent)', flexShrink: 0 }}
+              />
             )}
             <span className="row-label" style={{ flex: 1, textAlign: 'left' }}>
               {folder.name}
             </span>
-            {isSelected && <Check size={13} style={{ color: 'var(--accent)' }} />}
+            {isSelected && <Check size={14} style={{ color: 'var(--accent)' }} />}
           </button>
-          {hasChildren && isExpanded && renderTree(folder.id, depth + 1, nextVisited)}
+          {hasChildren &&
+            isExpanded &&
+            renderTree(folder.id, depth + 1, nextVisited)}
         </div>
       );
     });
@@ -181,59 +197,117 @@ export const FolderPicker: React.FC<FolderPickerProps> = ({
   );
 
   return (
-    <div className="folder-picker" ref={containerRef}>
+    <div className="folder-picker">
       <button
         type="button"
         className="folder-picker-trigger"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setOpen(true)}
       >
         <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <FolderOpen size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <FolderOpen
+            size={14}
+            style={{ color: 'var(--accent)', flexShrink: 0 }}
+          />
           <span className="row-label">{selectedPathLabel}</span>
         </span>
-        <ChevronDown size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+        <ChevronDown
+          size={14}
+          style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+        />
       </button>
 
-      {open && (
-        <div className="folder-picker-popover">
-          <div className="folder-picker-search">
-            <Search size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-            <input
-              ref={searchRef}
-              type="text"
-              placeholder={t('searchFolderPlaceholder')}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
+      {open &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            style={{ zIndex: 130 }}
+            onClick={() => setOpen(false)}
+          >
+            <div
+              className="modal-card folder-picker-modal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <span>{t('fieldSaveFolder')}</span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setOpen(false)}
+                >
+                  <X size={15} />
+                </button>
+              </div>
 
-          <div className="folder-picker-list">
-            {!query.trim() && (
-              <button
-                type="button"
-                className={`folder-picker-row ${value === '' ? 'selected' : ''}`}
-                style={{ paddingLeft: 8 }}
-                onClick={() => {
-                  onChange('');
-                  setOpen(false);
-                }}
-              >
-                <FolderIcon size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                <span className="row-label" style={{ flex: 1, textAlign: 'left' }}>
-                  {t('root')}
-                </span>
-                {value === '' && <Check size={13} style={{ color: 'var(--accent)' }} />}
-              </button>
-            )}
+              <div className="folder-picker-search">
+                <Search
+                  size={13}
+                  style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+                />
+                <input
+                  ref={searchRef}
+                  type="text"
+                  placeholder={t('searchFolderPlaceholder')}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
 
-            {rootChildren.length > 0 ? (
-              renderTree(null, 0, new Set())
-            ) : query.trim() ? (
-              <div className="folder-picker-empty">{t('noMatchingFolders')}</div>
-            ) : null}
-          </div>
-        </div>
-      )}
+              <div className="folder-picker-modal-list">
+                {!query.trim() && (
+                  <button
+                    type="button"
+                    className={`folder-picker-row ${
+                      draftValue === '' ? 'selected' : ''
+                    }`}
+                    style={{ paddingLeft: 10 }}
+                    onClick={() => setDraftValue('')}
+                    onDoubleClick={() => confirmSelection('')}
+                  >
+                    <FolderIcon
+                      size={14}
+                      style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+                    />
+                    <span
+                      className="row-label"
+                      style={{ flex: 1, textAlign: 'left' }}
+                    >
+                      {t('root')}
+                    </span>
+                    {draftValue === '' && (
+                      <Check size={14} style={{ color: 'var(--accent)' }} />
+                    )}
+                  </button>
+                )}
+
+                {rootChildren.length > 0 ? (
+                  renderTree(null, 0, new Set())
+                ) : query.trim() ? (
+                  <div className="folder-picker-empty">
+                    {t('noMatchingFolders')}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setOpen(false)}
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => confirmSelection(draftValue)}
+                >
+                  {t('confirm')}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

@@ -56,6 +56,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     const preset = getThemePreset(settings.theme, settings.custom_themes);
     const root = document.documentElement.style;
+    root.colorScheme = preset.isLight ? 'light' : 'dark';
     root.setProperty('--bg-base', preset.ui.bgBase);
     root.setProperty('--bg-surface', preset.ui.bgSurface);
     root.setProperty('--bg-elevated', preset.ui.bgElevated);
@@ -66,6 +67,15 @@ export const App: React.FC = () => {
     root.setProperty('--accent-text', preset.ui.accentText);
     root.setProperty('--broadcast', preset.ui.broadcast);
     root.setProperty('--danger', preset.ui.danger);
+    root.setProperty('--scrollbar-track', 'transparent');
+    root.setProperty(
+      '--scrollbar-thumb',
+      preset.isLight ? 'rgba(31, 35, 40, 0.24)' : 'rgba(205, 214, 244, 0.22)'
+    );
+    root.setProperty(
+      '--scrollbar-thumb-hover',
+      preset.isLight ? 'rgba(31, 35, 40, 0.42)' : 'rgba(205, 214, 244, 0.38)'
+    );
   }, [settings.theme, settings.custom_themes]);
 
   // Native Desktop menu bar & window close events

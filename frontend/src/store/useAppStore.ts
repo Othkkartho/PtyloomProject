@@ -661,12 +661,14 @@ interface AppState {
     path: string;
     name: string;
     isDir: boolean;
+    items?: Array<{ path: string; name: string; isDir: boolean }>;
     onDone: () => void;
   }) => void;
   requestDeleteLocalEntry: (params: {
     path: string;
     name: string;
     isDir: boolean;
+    items?: Array<{ path: string; name: string; isDir: boolean }>;
     onDone: () => void;
   }) => void;
   confirmPendingDelete: () => Promise<void>;
@@ -682,6 +684,7 @@ interface AppState {
   connectBookmarkSftp: (bookmark: Bookmark) => Promise<void>;
   openFtpTab: (bookmark: Bookmark, passwordOverride?: string | null) => Promise<void>;
   openFtpDirectTab: (config: FtpConnectionConfig, title?: string) => Promise<void>;
+  openSftpDirectTab: (config: SessionConfig, title?: string) => Promise<void>;
   openDbTab: (bookmark: Bookmark, passwordOverride?: string | null) => Promise<void>;
   openDbDirectTab: (config: DbConnectionConfig, title?: string) => Promise<void>;
   reconnectSftpTab: (tabId: string) => Promise<void>;
@@ -2163,6 +2166,50 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
 
+      const quickProto = prompt.quickProtocol ?? 'ssh';
+      if (quickProto === 'ftp' || quickProto === 'ftps' || quickProto === 'ftpes') {
+        const tlsMode =
+          quickProto === 'ftps'
+            ? 'implicit'
+            : quickProto === 'ftpes'
+              ? 'explicit'
+              : 'none';
+        const label = `${prompt.username}@${prompt.host}:${prompt.port}`;
+        await get().openFtpDirectTab(
+          {
+            host: prompt.host,
+            port: prompt.port,
+            username: prompt.username,
+            password,
+            tls_mode: tlsMode,
+            passive: true,
+            ignore_cert: prompt.ignoreCert ?? false,
+          },
+          label
+        );
+        return;
+      }
+
+      if (quickProto === 'sftp') {
+        const label =
+          prompt.port === 22
+            ? `${prompt.username}@${prompt.host}`
+            : `${prompt.username}@${prompt.host}:${prompt.port}`;
+        await get().openSftpDirectTab(
+          {
+            protocol: 'ssh',
+            host: prompt.host,
+            port: prompt.port,
+            username: prompt.username,
+            auth: { auth_type: 'password', password },
+            size: { cols: 80, rows: 24 },
+            encoding: 'utf-8',
+          },
+          label
+        );
+        return;
+      }
+
       const label =
         prompt.port === 22
           ? `${prompt.username}@${prompt.host}`
@@ -2260,14 +2307,24 @@ export const useAppStore = create<AppState>((set, get) => {
       } else if (pending.kind === 'folder') {
         await get().removeFolder(pending.id);
       } else if (pending.kind === 'local-fs') {
-        await get().transport.localFsRemove(pending.path, pending.isDir);
+        const items = pending.items ?? [
+          { path: pending.path, name: pending.name, isDir: pending.isDir },
+        ];
+        for (const item of items) {
+          await get().transport.localFsRemove(item.path, item.isDir);
+        }
         pending.onDone();
       } else {
-        await get().transport.sftpRemove(
-          pending.sessionId,
-          pending.path,
-          pending.isDir
-        );
+        const items = pending.items ?? [
+          { path: pending.path, name: pending.name, isDir: pending.isDir },
+        ];
+        for (const item of items) {
+          await get().transport.sftpRemove(
+            pending.sessionId,
+            item.path,
+            item.isDir
+          );
+        }
         pending.onDone();
       }
     },
@@ -2386,6 +2443,61 @@ export const useAppStore = create<AppState>((set, get) => {
       }));
       try {
         const sid = await get().transport.createFtpSessionDirect(config);
+        if (!get().tabs.some((t) => t.id === tabId)) {
+          void get().transport.close(sid);
+          return;
+        }
+        set((s) => ({
+          tabs: s.tabs.map((t): TabItem =>
+            t.id === tabId && isSftpTab(t)
+              ? {
+                  ...t,
+                  sessionId: sid,
+                  status: 'connected' as const,
+                  errorMessage: undefined,
+                }
+              : t
+          ),
+        }));
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          tabs: s.tabs.map((t): TabItem =>
+            t.id === tabId && isSftpTab(t)
+              ? { ...t, sessionId: null, status: 'error' as const, errorMessage: message }
+              : t
+          ),
+        }));
+      }
+    },
+
+    openSftpDirectTab: async (config, title) => {
+      if (config.protocol !== 'ssh') return;
+      const user = config.username?.trim();
+      const hostLabel = user
+        ? `${user}@${config.host}:${config.port}`
+        : `${config.host}:${config.port}`;
+      const tabTitle = title?.trim() || `SFTP ${config.host}`;
+      const tabId = `tab-${uid()}`;
+      const newTab: SftpTabItem = {
+        kind: 'sftp',
+        id: tabId,
+        title: tabTitle,
+        transferProtocol: 'sftp',
+        bookmarkId: null,
+        bookmarkName: tabTitle,
+        hostLabel,
+        sessionId: null,
+        status: 'connecting',
+        directSftpConfig: config,
+      };
+      set((s) => ({
+        tabs: [...s.tabs, newTab],
+        activeTabId: tabId,
+        activePaneId: null,
+      }));
+      try {
+        const sid = await get().transport.createSftpSessionDirect(config);
         if (!get().tabs.some((t) => t.id === tabId)) {
           void get().transport.close(sid);
           return;
@@ -2693,10 +2805,15 @@ export const useAppStore = create<AppState>((set, get) => {
             throw new Error('Missing FTP connection configuration');
           }
         } else {
-          if (!target.bookmarkId) {
-            throw new Error('Missing SFTP bookmark reference');
+          if (target.bookmarkId) {
+            sid = await get().transport.createSftpSession(target.bookmarkId);
+          } else if (target.directSftpConfig) {
+            sid = await get().transport.createSftpSessionDirect(
+              target.directSftpConfig
+            );
+          } else {
+            throw new Error('Missing SFTP configuration');
           }
-          sid = await get().transport.createSftpSession(target.bookmarkId);
         }
         const stillExists = get().tabs.some((t) => t.id === tabId);
         if (!stillExists) {
