@@ -87,13 +87,39 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      - name: Build release binary (Windows)
-        if: runner.os == 'Windows'
+      - name: Build release binary and MSI installer (Windows x86_64)
+        if: matrix.target_name == 'windows-x86_64'
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build --bundles msi --verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build release binary (Windows arm64)
+        if: matrix.target_name == 'windows-arm64'
         run: cargo build --release -p ptyloom-desktop
 
       - name: Build uninstaller binary (Windows)
         if: runner.os == 'Windows'
         run: cargo build --release -p ptyloom-uninstaller
+
+      - name: Build MSI installer (Windows arm64 via WiX v5)
+        if: matrix.target_name == 'windows-arm64'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          dotnet tool install --global wix --version 5.*
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
+          wix build scripts/windows-msi/Ptyloom.wxs `
+            -arch arm64 `
+            -d "Version=$env:VERSION.0" `
+            -d "ExePath=target/release/ptyloom-desktop.exe" `
+            -d "IconPath=apps/desktop/src-tauri/icons/icon.ico" `
+            -o "artifacts/ptyloom-v$($env:VERSION)-windows-arm64.msi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Add macOS Universal Rust targets
         if: runner.os == 'macOS'
@@ -120,7 +146,7 @@ jobs:
           lipo -info target/universal-release/ptyloom-desktop
           lipo -info target/universal-release/uninstaller
 
-      - name: Package Windows zip archive
+      - name: Package Windows zip and MSI assets
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -134,6 +160,14 @@ jobs:
           Copy-Item "target/release/uninstaller.exe" "$stage/uninstaller.exe"
           Copy-Item "README.md", "LICENSE" "$stage/"
           Compress-Archive -Path $stage -DestinationPath "artifacts/$pkg.zip" -Force
+
+          if ($env:TARGET -eq 'windows-x86_64') {
+            $msi = Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+            if (-not $msi) {
+              throw "Expected .msi installer under target/release/bundle/msi"
+            }
+            Copy-Item $msi.FullName -Destination "artifacts/$pkg.msi" -Force
+          }
 
       - name: Package macOS Universal .app DMG
         if: runner.os == 'macOS'
@@ -244,8 +278,8 @@ jobs:
               "---",
               "",
               "## 실행 방법",
-              "- **Windows (`x86_64`)**: `ptyloom-" + tag + "-windows-x86_64.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
-              "- **Windows (`arm64`)**: `ptyloom-" + tag + "-windows-arm64.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
+              "- **Windows (`x86_64`)**: 설치형 `ptyloom-" + tag + "-windows-x86_64.msi` (Microsoft Store MSIX 변환 호환) 또는 포터블 `ptyloom-" + tag + "-windows-x86_64.zip` (`ptyloom.exe`, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
+              "- **Windows (`arm64`)**: 설치형 `ptyloom-" + tag + "-windows-arm64.msi` (Microsoft Store MSIX 변환 호환) 또는 포터블 `ptyloom-" + tag + "-windows-arm64.zip` (`ptyloom.exe`, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
               "- **macOS Universal (`arm64` + `x86_64`, Apple Silicon & Intel)**: `ptyloom-" + tag + "-macos-universal.dmg`를 열어 `Ptyloom Terminal.app`을 Applications로 드래그하여 실행 (Ad-hoc 서명 적용 — 최초 실행 시 경고가 뜨면 **시스템 설정 → 개인정보 보호 및 보안 → \"확인 없이 열기\"**로 실행 허용, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)"
             ].join("\n");
             fs.writeFileSync("release-notes.md", section + "\n" + usage + "\n");

@@ -819,37 +819,51 @@ mod tests {
             "ptyloom-v0.5.0-linux-x86_64.tar.gz"
         );
 
-        let v092_assets = vec![
+        let v094_assets = vec![
             GithubAsset {
-                name: "ptyloom-v0.9.2-windows-x86_64.zip".into(),
+                name: "ptyloom-v0.9.4-windows-x86_64.msi".into(),
+                browser_download_url: "https://example.com/win-x64.msi".into(),
+            },
+            GithubAsset {
+                name: "ptyloom-v0.9.4-windows-x86_64.zip".into(),
                 browser_download_url: "https://example.com/win-x64.zip".into(),
             },
             GithubAsset {
-                name: "ptyloom-v0.9.2-windows-arm64.zip".into(),
+                name: "ptyloom-v0.9.4-windows-arm64.msi".into(),
+                browser_download_url: "https://example.com/win-arm64.msi".into(),
+            },
+            GithubAsset {
+                name: "ptyloom-v0.9.4-windows-arm64.zip".into(),
                 browser_download_url: "https://example.com/win-arm64.zip".into(),
             },
             GithubAsset {
-                name: "ptyloom-v0.9.2-macos-universal.dmg".into(),
+                name: "ptyloom-v0.9.4-macos-universal.dmg".into(),
                 browser_download_url: "https://example.com/mac-universal.dmg".into(),
             },
         ];
         assert_eq!(
-            select_release_asset(&v092_assets, "windows", "aarch64")
+            select_release_asset(&v094_assets, "windows", "x86_64")
                 .unwrap()
                 .name,
-            "ptyloom-v0.9.2-windows-arm64.zip"
+            "ptyloom-v0.9.4-windows-x86_64.zip"
         );
         assert_eq!(
-            select_release_asset(&v092_assets, "macos", "aarch64")
+            select_release_asset(&v094_assets, "windows", "aarch64")
                 .unwrap()
                 .name,
-            "ptyloom-v0.9.2-macos-universal.dmg"
+            "ptyloom-v0.9.4-windows-arm64.zip"
         );
         assert_eq!(
-            select_release_asset(&v092_assets, "macos", "x86_64")
+            select_release_asset(&v094_assets, "macos", "aarch64")
                 .unwrap()
                 .name,
-            "ptyloom-v0.9.2-macos-universal.dmg"
+            "ptyloom-v0.9.4-macos-universal.dmg"
+        );
+        assert_eq!(
+            select_release_asset(&v094_assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "ptyloom-v0.9.4-macos-universal.dmg"
         );
     }
 
