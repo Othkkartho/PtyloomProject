@@ -70,8 +70,9 @@ pub fn classify_package_full_name_result(status: u32) -> bool {
 /// Returns true when the executable resides inside Windows' protected Store app directory (`WindowsApps`).
 pub fn is_store_install_path(exe_path: &Path) -> bool {
     exe_path
-        .components()
-        .any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case("windowsapps"))
+        .to_string_lossy()
+        .split(['/', '\\'])
+        .any(|segment| segment.eq_ignore_ascii_case("windowsapps"))
 }
 
 pub fn is_store_managed_install_with(
@@ -1003,6 +1004,12 @@ mod tests {
 
         assert!(is_store_install_path(Path::new(
             r"C:\Program Files\WindowsApps\Othkkartho.Ptyloom_0.9.4.0_x64__abc\ptyloom.exe"
+        )));
+        assert!(is_store_install_path(Path::new(
+            "C:/Program Files/WindowsApps/Othkkartho.Ptyloom/ptyloom.exe"
+        )));
+        assert!(!is_store_install_path(Path::new(
+            r"C:\Program Files\MyWindowsAppsTool\ptyloom.exe"
         )));
         assert!(!is_store_install_path(Path::new(
             r"C:\Program Files\Ptyloom\ptyloom.exe"
