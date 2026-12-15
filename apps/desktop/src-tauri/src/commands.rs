@@ -2,7 +2,8 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use bytes::Bytes;
 use dashmap::DashMap;
 use ptyloom_core::updater::{
-    check_for_updates as core_check_for_updates, download_and_stage_update, resolve_install_dir,
+    check_for_updates as core_check_for_updates, download_and_stage_update,
+    is_store_managed_install as core_is_store_managed_install, resolve_install_dir,
     spawn_detached_update_applier, UpdateCheckResult,
 };
 use ptyloom_core::local_fs::{
@@ -600,7 +601,24 @@ pub fn get_app_version() -> String {
 }
 
 #[tauri::command]
+pub fn is_store_managed_install() -> bool {
+    core_is_store_managed_install()
+}
+
+#[tauri::command]
 pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    if core_is_store_managed_install() {
+        let ver = env!("CARGO_PKG_VERSION").to_string();
+        return Ok(UpdateCheckResult {
+            current_version: ver.clone(),
+            latest_version: ver,
+            has_update: false,
+            release_url: String::new(),
+            release_notes: String::new(),
+            asset_name: None,
+            download_url: None,
+        });
+    }
     tokio::task::spawn_blocking(|| core_check_for_updates(env!("CARGO_PKG_VERSION")))
         .await
         .map_err(|e| e.to_string())?
@@ -613,6 +631,9 @@ pub async fn install_app_update(
     download_url: String,
     asset_name: String,
 ) -> Result<(), String> {
+    if core_is_store_managed_install() {
+        return Err("In-app updates are managed by Microsoft Store.".into());
+    }
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         let current_exe = std::env::current_exe()
             .map_err(|e| format!("실행 파일 경로를 확인할 수 없습니다: {e}"))?;

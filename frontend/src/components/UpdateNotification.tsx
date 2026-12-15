@@ -7,6 +7,7 @@ import { shouldShowUpdateNotification } from '../utils/updateUtils';
 export const UpdateNotification: React.FC = () => {
   const { t } = useI18n();
   const {
+    isStoreManaged,
     availableUpdate,
     updateNotificationDismissed,
     updateConfirmOpen,
@@ -32,10 +33,11 @@ export const UpdateNotification: React.FC = () => {
 
   const showToast = shouldShowUpdateNotification(
     availableUpdate,
-    updateNotificationDismissed
+    updateNotificationDismissed,
+    isStoreManaged
   );
 
-  if (!showToast && !updateConfirmOpen) {
+  if (isStoreManaged || (!showToast && !updateConfirmOpen)) {
     return null;
   }
 

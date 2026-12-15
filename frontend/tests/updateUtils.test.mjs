@@ -41,5 +41,6 @@ test('shouldShowUpdateNotification shows only when update is downloadable and no
     asset_name: 'ptyloom-windows-x86_64.zip',
   };
   assert.equal(shouldShowUpdateNotification(validUpdate, false), true);
+  assert.equal(shouldShowUpdateNotification(validUpdate, false, true), false);
   assert.equal(shouldShowUpdateNotification(validUpdate, true), false);
 });

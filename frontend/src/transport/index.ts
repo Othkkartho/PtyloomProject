@@ -168,6 +168,7 @@ export interface AppTransport {
   readImportFolderFiles(dirPath: string): Promise<ImportedRawFile[]>;
   readPuttyRegistrySessions(): Promise<string>;
   getAppVersion(): Promise<string>;
+  isStoreManagedInstall(): Promise<boolean>;
   checkForUpdates(): Promise<UpdateCheckResult>;
   installAppUpdate(downloadUrl: string, assetName: string): Promise<void>;
 

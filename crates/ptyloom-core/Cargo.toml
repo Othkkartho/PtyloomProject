@@ -31,3 +31,7 @@ sqlx-core.workspace = true
 sqlx-postgres.workspace = true
 sqlx-mysql.workspace = true
 rusqlite.workspace = true
+
+[features]
+default = []
+store-build = []

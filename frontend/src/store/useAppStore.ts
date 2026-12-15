@@ -693,6 +693,7 @@ interface AppState {
   getActivePane: () => PaneNode | null;
 
   // Startup auto-update notification & confirmation modal
+  isStoreManaged: boolean;
   availableUpdate: UpdateCheckResult | null;
   updateNotificationDismissed: boolean;
   updateConfirmOpen: boolean;
@@ -878,6 +879,7 @@ export const useAppStore = create<AppState>((set, get) => {
     searchPaneId: null,
     draggingItem: null,
 
+    isStoreManaged: false,
     availableUpdate: null,
     updateNotificationDismissed: false,
     updateConfirmOpen: false,
@@ -887,9 +889,10 @@ export const useAppStore = create<AppState>((set, get) => {
     initialize: async () => {
       const { transport } = get();
       try {
-        const [mpStatus, loadedSettings] = await Promise.all([
+        const [mpStatus, loadedSettings, storeManaged] = await Promise.all([
           transport.getMasterPasswordStatus(),
           transport.getSettings(),
+          transport.isStoreManagedInstall().catch(() => false),
         ]);
         const normalized = normalizeSettings(
           loadedSettings,
@@ -899,6 +902,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
         if (mpStatus.enabled && mpStatus.configured && !mpStatus.unlocked) {
           set({
+            isStoreManaged: storeManaged,
             settings: normalized,
             appLockState: 'locked',
             masterPasswordEnabled: true,
@@ -908,6 +912,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
         const hydrated = await hydrateUnlockedWorkspace(transport);
         set({
+          isStoreManaged: storeManaged,
           bookmarkTree: hydrated.bookmarkTree,
           tabs: hydrated.tabs,
           activeTabId: hydrated.activeTabId,
@@ -918,7 +923,9 @@ export const useAppStore = create<AppState>((set, get) => {
           masterPasswordEnabled: mpStatus.enabled && mpStatus.configured,
           workspaceHydrated: true,
         });
-        void get().checkForUpdatesInBackground();
+        if (!storeManaged) {
+          void get().checkForUpdatesInBackground();
+        }
       } catch (err) {
         console.warn('Initial load deferred:', err);
         const fallbackPane = makePane('Local Shell', createLocalPtyConfig());
@@ -2938,6 +2945,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     checkForUpdatesInBackground: async () => {
+      if (get().isStoreManaged) return;
       try {
         const res = await get().transport.checkForUpdates();
         if (res.has_update && res.download_url && res.asset_name) {
@@ -2951,6 +2959,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setAvailableUpdate: (res) => {
+      if (get().isStoreManaged) return;
       if (res && res.has_update && res.download_url && res.asset_name) {
         set({ availableUpdate: res, updateNotificationDismissed: false });
       } else {
@@ -2961,8 +2970,10 @@ export const useAppStore = create<AppState>((set, get) => {
     dismissUpdateNotification: () =>
       set({ updateNotificationDismissed: true }),
 
-    openUpdateConfirm: () =>
-      set({ updateConfirmOpen: true, updateInstallError: null }),
+    openUpdateConfirm: () => {
+      if (get().isStoreManaged) return;
+      set({ updateConfirmOpen: true, updateInstallError: null });
+    },
 
     closeUpdateConfirm: () => {
       if (get().updateInstalling) return;
@@ -2970,6 +2981,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     confirmAndInstallUpdate: async () => {
+      if (get().isStoreManaged) return;
       const upd = get().availableUpdate;
       if (
         !upd?.has_update ||

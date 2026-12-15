@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+store-build = ["ptyloom-core/store-build"]
+
 [lib]
 name = "ptyloom_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
