@@ -1,4 +1,4 @@
-# Ptyloom — Multi-Protocol Desktop Terminal Emulator & Session Manager (`v0.9.1`)
+# Ptyloom — Multi-Protocol Desktop Terminal Emulator & Session Manager (`v0.9.2`)
 
 > Language: **English (Default)** | [한국어 (Korean)](README.ko.md)
 
@@ -8,16 +8,16 @@ Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator a
 
 ---
 
-## Key Features (`v0.9.1`)
+## Key Features (`v0.9.2`)
 
 ### 1. Multi-Protocol Session Management & Credential Safety
 - **Local PTY**: Native OS shells including Windows PowerShell / CMD, macOS Zsh, and Linux Bash (`portable-pty`).
 - **SSH (`russh`, `russh-keys`)**:
   - Supports **None (no authentication)**, **Password**, and **Private Key (passphrase supported)** authentication, post-connect startup commands, per-session or global Keep-Alive intervals, initial WebGL cell-metric PTY size sync (`TIOCSWINSZ`), and port forwarding rules.
   - **Prompt & Auto-Save Password on Connect**: When an SSH, FTP/FTPS/FTPES, or Database bookmark configured for Password authentication has no stored password, connecting prompts at connect time and automatically encrypts and stores the entered password in the bookmark once the connection succeeds.
-  - **Quick SSH Connect (`Ctrl+Shift+E` / `Cmd+Shift+E`)**: Ad-hoc `user@host[:port]` connections without modifying bookmarks.
+  - **Quick Connect (`Ctrl+Shift+E` / `Cmd+Shift+E`)**: Ad-hoc **SSH**, **SFTP**, **FTP**, **FTPS**, and **FTPES** connections (`user@host[:port]` or `scheme://user@host:port`) without modifying bookmarks.
 - **FTP, FTPS & FTPES File Transfers**:
-  - Bookmark or directly connect via **FTP** with sub-protocol selection for **FTP (Plain)**, **FTPS (Implicit TLS)**, or **FTPES (Explicit TLS)** and open directly in a main-workspace transfer tab (`SftpTabView`), with **Linux-standard UTF-8 NFC filename normalization** so macOS NFD Hangul filenames transfer without Jamo separation.
+  - Bookmark or directly connect via **FTP** with sub-protocol selection for **FTP (Plain)**, **FTPS (Implicit TLS)**, or **FTPES (Explicit TLS)** and open directly in a main-workspace transfer tab (`SftpTabView`), with background `NOOP` keep-alive and **Linux-standard UTF-8 NFC filename normalization** so macOS NFD Hangul filenames transfer without Jamo separation.
 - **Database SQL Workbench (`DbTabView`)**:
   - Connect to **PostgreSQL**, **MySQL**, **MariaDB**, or **SQLite** from bookmarks or ad-hoc connections; write and execute SQL (`Ctrl+Enter` / `Cmd+Enter`) in the top editor and inspect tabular query results (`SELECT` + CSV export) or completion status, affected row counts, and execution duration (`ms`) in the bottom result pane.
 - **Serial (`tokio-serial`)**: Auto-enumerates local COM / `ttyUSB` serial ports with configurable baud rate, data bits, parity, and stop bits.
@@ -30,8 +30,8 @@ Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator a
 - **Bottom Broadcast Input (`Ctrl+Shift+M` / `Cmd+Shift+M`)**: Zero-copy (`Bytes::clone`) broadcast across **All Sessions**, **Visible Panes Only**, or **Focused Session Only**.
 - **Workspace & Encoding Persistence**: Restores open tabs, recursive split ratios, Activity Bar dock placements, and per-bookmark locked encodings (`UTF-8`, `EUC-KR`, `Shift_JIS`, `GBK`, etc.) on relaunch, with an active-session close guard.
 
-### 3. Standalone Dual-Pane SFTP Manager & Docked Explorer
-- **Dual-Pane SFTP Window**: Right-click any SSH bookmark and choose **Connect SFTP** to launch a dedicated FileZilla-style two-pane SFTP window featuring Local & Remote directory trees, sticky headers, resizable proportional columns, unit toggling (`B/KB/MB/GB`), chmod/rename/mkdir/delete actions, and a bottom Queued/Failed/Completed transfer queue.
+### 3. Dual-Pane SFTP / FTP Manager & Docked Explorer
+- **Dual-Pane File Transfer Manager**: Right-click any SSH bookmark (**Connect SFTP**) or connect via **FTP/FTPS/FTPES** to work in a FileZilla-style two-pane manager with marquee drag selection, `Shift+Click` / `Ctrl+Click` multi-selection, batch drag-and-drop upload/download, context-menu batch actions, server CHMOD capability detection, and a Queued/Failed/Completed transfer queue.
 - **Duplicate Upload Conflict Prompt**: When uploading a file that already exists at the destination path, Ptyloom prompts you to **Overwrite**, **Save with numbered suffix (`-1`, `-2`, ...)**, or **Skip**, with a checkbox to remember your choice for the active SFTP session.
 - **Docked SFTP Panel & Pop-Out**: Opens at the terminal's detected CWD or remote home (`~`), remembers the last directory per session, and streams heavy uploads cleanly without freezing terminal I/O.
 
@@ -90,7 +90,7 @@ flowchart TB
 
 ```text
 PtyloomProject/
-├── Cargo.toml                  # Cargo workspace root (v0.9.1)
+├── Cargo.toml                  # Cargo workspace root (v0.9.2)
 ├── .github/workflows/          # CI tests/checks and Windows/macOS portable release packaging
 ├── scripts/                    # Desktop icon generation script
 ├── docs/                       # Architecture, streaming, security, user manual, and screenshots
@@ -109,9 +109,9 @@ PtyloomProject/
 ## Quick Start
 
 ### Option 1. Download Release Archive (Recommended)
-Download the portable archive for your OS from GitHub [Releases](../../releases):
-- **Windows (`x86_64`)**: Extract `.zip` and run `ptyloom.exe` (update via startup notification or Settings -> Updates; remove via `uninstaller.exe`).
-- **macOS (`arm64` & `x86_64`)**: Extract `.tar.gz` or `.zip` for Apple Silicon (`arm64`) or Intel (`x86_64`) and open `Ptyloom Terminal.app` (Ad-hoc signed; if Gatekeeper prompts on first launch, allow via **System Settings -> Privacy & Security -> Open Anyway**; update via startup notification or Settings -> Updates; remove via `./uninstaller`).
+Download the portable package for your OS from GitHub [Releases](../../releases):
+- **Windows (`x86_64` & `arm64`)**: Extract `.zip` for your architecture and run `ptyloom.exe` (update via startup notification or Settings -> Updates; remove via `uninstaller.exe`).
+- **macOS Universal (`arm64` + `x86_64`)**: Open `.dmg` and drag `Ptyloom Terminal.app` to Applications (Ad-hoc signed; if Gatekeeper prompts on first launch, allow via **System Settings -> Privacy & Security -> Open Anyway**; update via startup notification or Settings -> Updates; remove via `./uninstaller`).
 - **Linux**: Prebuilt release assets are planned for a future release; Linux users can build from source below.
 
 ### Option 2. Build & Run from Source
