@@ -1,4 +1,4 @@
-# Ptyloom — Multi-Protocol Desktop Terminal Emulator & Session Manager (`v0.9.2`)
+# Ptyloom — Multi-Protocol Desktop Terminal Emulator & Session Manager (`v0.9.4`)
 
 > Language: **English (Default)** | [한국어 (Korean)](README.ko.md)
 
@@ -110,7 +110,7 @@ PtyloomProject/
 
 ### Option 1. Download Release Archive (Recommended)
 Download the portable package for your OS from GitHub [Releases](../../releases):
-- **Windows (`x86_64` & `arm64`)**: Extract `.zip` for your architecture and run `ptyloom.exe` (update via startup notification or Settings -> Updates; remove via `uninstaller.exe`).
+- **Windows (`x86_64` & `arm64`)**: Install using the `.msi` installer (compatible with MSIX Packaging Tool / Microsoft Store conversion) or extract `.zip` and run `ptyloom.exe` (update via startup notification or Settings -> Updates; remove via `uninstaller.exe` or Windows Settings).
 - **macOS Universal (`arm64` + `x86_64`)**: Open `.dmg` and drag `Ptyloom Terminal.app` to Applications (Ad-hoc signed; if Gatekeeper prompts on first launch, allow via **System Settings -> Privacy & Security -> Open Anyway**; update via startup notification or Settings -> Updates; remove via `./uninstaller`).
 - **Linux**: Prebuilt release assets are planned for a future release; Linux users can build from source below.
 
@@ -131,6 +131,11 @@ npm install
 npm run build
 cd ..
 cargo run -p ptyloom-desktop
+```
+
+Build a Windows `.msi` installer locally (for MSIX / Microsoft Store packaging):
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-msi.ps1
 ```
 
 Run tests:

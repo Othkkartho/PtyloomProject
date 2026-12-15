@@ -1,4 +1,4 @@
-# Ptyloom — 멀티 프로토콜 데스크톱 터미널 에뮬레이터 & 세션 매니저 (`v0.9.2`)
+# Ptyloom — 멀티 프로토콜 데스크톱 터미널 에뮬레이터 & 세션 매니저 (`v0.9.4`)
 
 > 언어: [English (Default)](README.md) | **한국어 (Korean)**
 
@@ -66,7 +66,7 @@ Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `suppaftp` + `sqlx` + `
 
 ## 빠른 실행 (Releases)
 
-- **Windows (`x86_64` & `arm64`)**: 아키텍처에 맞는 `.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트: 시작 알림 또는 설정 → 업데이트 / 제거: `uninstaller.exe`)
+- **Windows (`x86_64` & `arm64`)**: `.msi` 설치 파일(Microsoft Store용 MSIX 변환 지원)을 설치하거나 아키텍처에 맞는 `.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트: 시작 알림 또는 설정 → 업데이트 / 제거: `uninstaller.exe` 또는 Windows 설정). Windows 로컬 `.msi` 빌드는 `powershell -ExecutionPolicy Bypass -File scripts/build-msi.ps1`로 실행할 수 있습니다.
 - **macOS Universal (`arm64` + `x86_64`)**: `ptyloom-v...-macos-universal.dmg`를 열어 `Ptyloom Terminal.app`을 Applications로 드래그 후 실행 (Ad-hoc 서명 적용 — 최초 실행 시 **시스템 설정 → 개인정보 보호 및 보안 → "확인 없이 열기"** 허용 / 제거: `./uninstaller`)
 - **Linux**: 추후 릴리즈에서 바이너리 배포 예정 (소스 빌드는 [README.md](README.md) 참조)
 
