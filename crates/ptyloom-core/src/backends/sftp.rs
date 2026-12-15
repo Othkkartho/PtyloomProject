@@ -2,7 +2,7 @@ use crate::backend::SessionError;
 use crate::filename_norm::{
     normalize_local_target_path, normalize_nfc, normalize_remote_path_nfc,
 };
-use ptyloom_protocol::{RemoteOsKind, SessionId, SftpEntry, SftpSessionInfo};
+use ptyloom_protocol::{ChmodRecursiveMode, RemoteOsKind, SessionId, SftpEntry, SftpSessionInfo};
 use russh_sftp::client::fs::File as SftpFile;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::FileAttributes;
@@ -264,7 +264,7 @@ impl SftpClient {
             .map_err(|e| SessionError::Sftp(e.to_string()))
     }
 
-    pub async fn chmod(&self, path: &str, mode: u32) -> Result<(), SessionError> {
+    async fn chmod_single(&self, path: &str, mode: u32) -> Result<(), SessionError> {
         let attrs = FileAttributes {
             permissions: Some(mode & 0o7777),
             ..FileAttributes::empty()
@@ -273,6 +273,75 @@ impl SftpClient {
             .set_metadata(path, attrs)
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))
+    }
+
+    pub async fn chmod(
+        &self,
+        path: &str,
+        mode: u32,
+        recursive_mode: Option<ChmodRecursiveMode>,
+    ) -> Result<(), SessionError> {
+        let Some(rmode) = recursive_mode else {
+            return self.chmod_single(path, mode).await;
+        };
+        self.chmod_recursive_inner(path, mode, rmode).await
+    }
+
+    fn chmod_recursive_inner<'a>(
+        &'a self,
+        path: &'a str,
+        mode: u32,
+        rmode: ChmodRecursiveMode,
+    ) -> Pin<Box<dyn Future<Output = Result<(), SessionError>> + Send + 'a>> {
+        Box::pin(async move {
+            let meta = self
+                .session
+                .symlink_metadata(path)
+                .await
+                .map_err(|e| SessionError::Sftp(e.to_string()))?;
+            if meta.is_symlink() {
+                return Ok(());
+            }
+            if !meta.is_dir() {
+                if matches!(rmode, ChmodRecursiveMode::All | ChmodRecursiveMode::FilesOnly) {
+                    self.chmod_single(path, mode).await?;
+                }
+                return Ok(());
+            }
+
+            // Read children first (post-order traversal) so removing +r/+x from a dir doesn't lock out child access.
+            let read_dir = self
+                .session
+                .read_dir(path)
+                .await
+                .map_err(|e| SessionError::Sftp(e.to_string()))?;
+            let mut children = Vec::new();
+            for item in read_dir {
+                let name = item.file_name();
+                if name == "." || name == ".." {
+                    continue;
+                }
+                let child_meta = item.metadata();
+                if child_meta.is_symlink() {
+                    continue;
+                }
+                let child_path = join_remote_path(path, &name);
+                children.push((child_path, child_meta.is_dir()));
+            }
+
+            for (child_path, child_is_dir) in children {
+                if child_is_dir {
+                    self.chmod_recursive_inner(&child_path, mode, rmode).await?;
+                } else if matches!(rmode, ChmodRecursiveMode::All | ChmodRecursiveMode::FilesOnly) {
+                    self.chmod_single(&child_path, mode).await?;
+                }
+            }
+
+            if matches!(rmode, ChmodRecursiveMode::All | ChmodRecursiveMode::DirsOnly) {
+                self.chmod_single(path, mode).await?;
+            }
+            Ok(())
+        })
     }
 
     pub async fn upload_from_local(
@@ -574,5 +643,87 @@ nobody:x:65534:65534:Kernel Overflow User:/:/sbin/nologin
             resolve_initial_sftp_path(None, None, "/home/alice"),
             "/home/alice"
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live Docker SSH container ptyloom-test-ssh on 127.0.0.1:2222"]
+    async fn live_docker_ssh_sftp_recursive_chmod() {
+        use crate::backend::SessionBackend;
+        use crate::backends::ssh::SshBackend;
+        use ptyloom_protocol::SshAuth;
+
+        let backend = SshBackend::connect_sftp_only(
+            "127.0.0.1".into(),
+            2222,
+            "sshtest".into(),
+            SshAuth::Password {
+                password: "test00!".into(),
+            },
+        )
+        .await
+        .expect("connect to ptyloom-test-ssh");
+
+        let sftp = backend.sftp().await.expect("open sftp");
+        assert!(sftp.session_info().supports_chmod);
+
+        let root = "/home/sshtest/__chmod_live_test";
+        let _ = sftp.remove_recursive(root, true).await;
+        sftp.mkdir(root).await.unwrap();
+        sftp.mkdir("/home/sshtest/__chmod_live_test/sub")
+            .await
+            .unwrap();
+        sftp.write_file("/home/sshtest/__chmod_live_test/a.txt", b"a")
+            .await
+            .unwrap();
+        sftp.write_file("/home/sshtest/__chmod_live_test/sub/b.txt", b"b")
+            .await
+            .unwrap();
+
+        // Reset known baseline perms
+        sftp.chmod(root, 0o755, Some(ChmodRecursiveMode::DirsOnly))
+            .await
+            .unwrap();
+        sftp.chmod(root, 0o644, Some(ChmodRecursiveMode::FilesOnly))
+            .await
+            .unwrap();
+
+        // FilesOnly must leave directory bits untouched
+        sftp.chmod(root, 0o600, Some(ChmodRecursiveMode::FilesOnly))
+            .await
+            .unwrap();
+        let root_entries = sftp.list_dir(root).await.unwrap();
+        let sub_entry = root_entries.iter().find(|e| e.name == "sub").unwrap();
+        let a_entry = root_entries.iter().find(|e| e.name == "a.txt").unwrap();
+        assert_eq!(sub_entry.permissions.unwrap() & 0o777, 0o755);
+        assert_eq!(a_entry.permissions.unwrap() & 0o777, 0o600);
+
+        // DirsOnly must leave file bits untouched
+        sftp.chmod(root, 0o750, Some(ChmodRecursiveMode::DirsOnly))
+            .await
+            .unwrap();
+        let root_entries = sftp.list_dir(root).await.unwrap();
+        let sub_entry = root_entries.iter().find(|e| e.name == "sub").unwrap();
+        let a_entry = root_entries.iter().find(|e| e.name == "a.txt").unwrap();
+        assert_eq!(sub_entry.permissions.unwrap() & 0o777, 0o750);
+        assert_eq!(a_entry.permissions.unwrap() & 0o777, 0o600);
+
+        // All updates both dirs and files
+        sftp.chmod(root, 0o700, Some(ChmodRecursiveMode::All))
+            .await
+            .unwrap();
+        let root_entries = sftp.list_dir(root).await.unwrap();
+        let sub_entries = sftp
+            .list_dir("/home/sshtest/__chmod_live_test/sub")
+            .await
+            .unwrap();
+        let sub_entry = root_entries.iter().find(|e| e.name == "sub").unwrap();
+        let a_entry = root_entries.iter().find(|e| e.name == "a.txt").unwrap();
+        let b_entry = sub_entries.iter().find(|e| e.name == "b.txt").unwrap();
+        assert_eq!(sub_entry.permissions.unwrap() & 0o777, 0o700);
+        assert_eq!(a_entry.permissions.unwrap() & 0o777, 0o700);
+        assert_eq!(b_entry.permissions.unwrap() & 0o777, 0o700);
+
+        let _ = sftp.remove_recursive(root, true).await;
+        backend.close().await.unwrap();
     }
 }

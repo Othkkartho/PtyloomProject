@@ -4,6 +4,7 @@ import type {
   BookmarkExportBundle,
   BookmarkImportResult,
   BookmarkTree,
+  ChmodRecursiveMode,
   DbConnectionConfig,
   DbQueryResult,
   DbSessionInfo,
@@ -88,7 +89,12 @@ export interface AppTransport {
   sftpMkdir(sessionId: SessionId, path: string): Promise<void>;
   sftpRemove(sessionId: SessionId, path: string, isDir: boolean): Promise<void>;
   sftpRename(sessionId: SessionId, fromPath: string, toPath: string): Promise<void>;
-  sftpChmod(sessionId: SessionId, path: string, mode: number): Promise<void>;
+  sftpChmod(
+    sessionId: SessionId,
+    path: string,
+    mode: number,
+    recursiveMode?: ChmodRecursiveMode | null
+  ): Promise<void>;
   openSftpWindow(
     sessionId: SessionId,
     title: string,

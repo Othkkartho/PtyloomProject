@@ -4,7 +4,7 @@ use crate::filename_norm::{
     normalize_local_target_path, normalize_nfc, normalize_remote_path_nfc,
 };
 use ptyloom_protocol::{
-    FtpConnectionConfig, FtpTlsMode, RemoteOsKind, SftpEntry, SftpSessionInfo,
+    ChmodRecursiveMode, FtpConnectionConfig, FtpTlsMode, RemoteOsKind, SftpEntry, SftpSessionInfo,
 };
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -696,18 +696,58 @@ impl FtpClient {
             .map_err(|e| SessionError::Ftp(e.to_string()))
     }
 
-    pub async fn chmod(&self, path: &str, mode: u32) -> Result<(), SessionError> {
-        if !self.supports_chmod {
-            return Err(SessionError::Ftp(
-                "CHMOD is not supported by this FTP server".into(),
-            ));
-        }
+    async fn chmod_single(&self, path: &str, mode: u32) -> Result<(), SessionError> {
         let mut stream = self.stream.lock().await;
         stream
             .site(format!("CHMOD {:o} {}", mode & 0o7777, path))
             .await
             .map(|_| ())
             .map_err(|e| SessionError::Ftp(format!("CHMOD not supported or failed: {e}")))
+    }
+
+    pub async fn chmod(
+        &self,
+        path: &str,
+        mode: u32,
+        recursive_mode: Option<ChmodRecursiveMode>,
+    ) -> Result<(), SessionError> {
+        if !self.supports_chmod {
+            return Err(SessionError::Ftp(
+                "CHMOD is not supported by this FTP server".into(),
+            ));
+        }
+        let Some(rmode) = recursive_mode else {
+            return self.chmod_single(path, mode).await;
+        };
+        let prev_last_path = self.last_path();
+        let res = self.chmod_recursive_inner(path, mode, rmode).await;
+        if let Some(prev) = prev_last_path {
+            self.set_last_path(prev);
+        }
+        res
+    }
+
+    fn chmod_recursive_inner<'a>(
+        &'a self,
+        path: &'a str,
+        mode: u32,
+        rmode: ChmodRecursiveMode,
+    ) -> Pin<Box<dyn Future<Output = Result<(), SessionError>> + Send + 'a>> {
+        Box::pin(async move {
+            // Read children first (post-order) without holding stream lock across list_dir.
+            let children = self.list_dir(path).await?;
+            for child in children {
+                if child.is_dir {
+                    self.chmod_recursive_inner(&child.path, mode, rmode).await?;
+                } else if matches!(rmode, ChmodRecursiveMode::All | ChmodRecursiveMode::FilesOnly) {
+                    self.chmod_single(&child.path, mode).await?;
+                }
+            }
+            if matches!(rmode, ChmodRecursiveMode::All | ChmodRecursiveMode::DirsOnly) {
+                self.chmod_single(path, mode).await?;
+            }
+            Ok(())
+        })
     }
 
     pub fn upload_from_local<'a>(
@@ -999,7 +1039,7 @@ mod tests {
             .expect("mock FileZilla-like FTP connect");
         assert!(!client_no.session_info().supports_chmod);
         let chmod_err = client_no
-            .chmod("/sample.txt", 0o644)
+            .chmod("/sample.txt", 0o644, None)
             .await
             .expect_err("chmod must fail when server lacks CHMOD");
         assert!(chmod_err.to_string().contains("not supported"));
@@ -1033,6 +1073,159 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ftp_recursive_chmod_applies_post_order_by_mode() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
+        let chmod_calls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let recorded_calls = Arc::clone(&chmod_calls);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            let (read_half, mut write_half) = stream.into_split();
+            let mut reader = BufReader::new(read_half);
+            let _ = write_half.write_all(b"220 MockFTP Recursive\r\n").await;
+
+            let mut cwd = "/".to_string();
+            let mut pending_data: Option<tokio::net::TcpListener> = None;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let raw = line.trim().to_string();
+                let upper = raw.to_ascii_uppercase();
+                if upper.starts_with("USER ") {
+                    let _ = write_half.write_all(b"331 Password required\r\n").await;
+                } else if upper.starts_with("PASS ") {
+                    let _ = write_half.write_all(b"230 Login ok\r\n").await;
+                } else if upper == "FEAT" {
+                    let _ = write_half
+                        .write_all(b"211-Features:\r\n EPSV\r\n MLSD\r\n UTF8\r\n211 End\r\n")
+                        .await;
+                } else if upper.starts_with("OPTS ") || upper.starts_with("TYPE ") {
+                    let _ = write_half.write_all(b"200 OK\r\n").await;
+                } else if upper == "PWD" {
+                    let _ = write_half
+                        .write_all(format!("257 \"{cwd}\" is current.\r\n").as_bytes())
+                        .await;
+                } else if upper == "SITE HELP" {
+                    let _ = write_half.write_all(b"214 CHMOD HELP\r\n").await;
+                } else if upper == "EPSV" {
+                    let data_listener =
+                        tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let data_port = data_listener.local_addr().unwrap().port();
+                    pending_data = Some(data_listener);
+                    let _ = write_half
+                        .write_all(
+                            format!("229 Entering Extended Passive Mode (|||{data_port}|)\r\n")
+                                .as_bytes(),
+                        )
+                        .await;
+                } else if let Some(target) = raw.strip_prefix("CWD ").or_else(|| raw.strip_prefix("cwd ")) {
+                    cwd = target.trim().to_string();
+                    let _ = write_half.write_all(b"250 Directory changed.\r\n").await;
+                } else if upper.starts_with("MLSD") {
+                    let Some(data_listener) = pending_data.take() else {
+                        let _ = write_half.write_all(b"425 Use EPSV first\r\n").await;
+                        continue;
+                    };
+                    let _ = write_half.write_all(b"150 Opening data channel.\r\n").await;
+                    let (mut data_conn, _) = data_listener.accept().await.unwrap();
+                    let payload = if cwd == "/rootdir" {
+                        "type=file;size=10;UNIX.mode=0644; a.txt\r\n\
+                         type=dir;UNIX.mode=0755; sub\r\n"
+                    } else if cwd == "/rootdir/sub" {
+                        "type=file;size=20;UNIX.mode=0644; b.txt\r\n"
+                    } else {
+                        ""
+                    };
+                    let _ = data_conn.write_all(payload.as_bytes()).await;
+                    let _ = data_conn.shutdown().await;
+                    drop(data_conn);
+                    let _ = write_half.write_all(b"226 Transfer complete.\r\n").await;
+                } else if let Some(rest) = raw.strip_prefix("SITE ") {
+                    if let Some(args) = rest.strip_prefix("CHMOD ") {
+                        recorded_calls.lock().unwrap().push(args.to_string());
+                    }
+                    let _ = write_half.write_all(b"200 SITE CHMOD ok.\r\n").await;
+                } else if upper == "QUIT" {
+                    let _ = write_half.write_all(b"221 Bye\r\n").await;
+                    break;
+                } else {
+                    let _ = write_half.write_all(b"500 Unknown command\r\n").await;
+                }
+            }
+        });
+
+        let cfg = FtpConnectionConfig {
+            host: addr.ip().to_string(),
+            port: addr.port(),
+            username: "ftptest".into(),
+            password: "pw".into(),
+            tls_mode: FtpTlsMode::None,
+            passive: true,
+            ignore_cert: false,
+        };
+        let client = FtpClient::connect_with_keepalive(&cfg, Duration::ZERO)
+            .await
+            .unwrap();
+        client.set_last_path("/initial".into());
+
+        // 1. Single target (recursive_mode = None)
+        client.chmod("/rootdir", 0o750, None).await.unwrap();
+        assert_eq!(
+            chmod_calls.lock().unwrap().drain(..).collect::<Vec<_>>(),
+            vec!["750 /rootdir"]
+        );
+
+        // 2. Recursive All (children first, sub before rootdir)
+        client
+            .chmod("/rootdir", 0o700, Some(ChmodRecursiveMode::All))
+            .await
+            .unwrap();
+        assert_eq!(
+            chmod_calls.lock().unwrap().drain(..).collect::<Vec<_>>(),
+            vec![
+                "700 /rootdir/sub/b.txt",
+                "700 /rootdir/sub",
+                "700 /rootdir/a.txt",
+                "700 /rootdir",
+            ]
+        );
+        // last_path must be preserved across recursive traversal
+        assert_eq!(client.last_path().as_deref(), Some("/initial"));
+
+        // 3. Recursive FilesOnly
+        client
+            .chmod("/rootdir", 0o640, Some(ChmodRecursiveMode::FilesOnly))
+            .await
+            .unwrap();
+        assert_eq!(
+            chmod_calls.lock().unwrap().drain(..).collect::<Vec<_>>(),
+            vec!["640 /rootdir/sub/b.txt", "640 /rootdir/a.txt"]
+        );
+
+        // 4. Recursive DirsOnly
+        client
+            .chmod("/rootdir", 0o755, Some(ChmodRecursiveMode::DirsOnly))
+            .await
+            .unwrap();
+        assert_eq!(
+            chmod_calls.lock().unwrap().drain(..).collect::<Vec<_>>(),
+            vec!["755 /rootdir/sub", "755 /rootdir"]
+        );
+
+        client.close().await.unwrap();
+    }
+
+    #[tokio::test]
     #[ignore = "requires live WSL2 vsftpd containers on 127.0.0.1:2121 and 127.0.0.1:2123"]
     async fn live_vsftpd_chmod_detection_and_keepalive() {
         let make_cfg = |port: u16| FtpConnectionConfig {
@@ -1057,7 +1250,7 @@ mod tests {
             .await
             .expect("upload test file on :2121");
         chmod_on
-            .chmod("/chmod_probe_test.txt", 0o644)
+            .chmod("/chmod_probe_test.txt", 0o644, None)
             .await
             .expect("chmod should succeed on :2121");
         let _ = chmod_on.remove_recursive("/chmod_probe_test.txt", false).await;
@@ -1071,10 +1264,73 @@ mod tests {
             ":2123 with chmod_enable=NO must report supports_chmod=false"
         );
         let err = chmod_off
-            .chmod("/README.txt", 0o644)
+            .chmod("/README.txt", 0o644, None)
             .await
             .expect_err("chmod must be blocked when supports_chmod is false");
         assert!(err.to_string().contains("not supported"));
         chmod_off.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live WSL2 vsftpd container on 127.0.0.1:2121"]
+    async fn live_docker_ftp_recursive_chmod() {
+        let cfg = FtpConnectionConfig {
+            host: "127.0.0.1".into(),
+            port: 2121,
+            username: "ftptest".into(),
+            password: "test00!".into(),
+            tls_mode: FtpTlsMode::None,
+            passive: true,
+            ignore_cert: false,
+        };
+        let client = FtpClient::connect_with_keepalive(&cfg, Duration::ZERO)
+            .await
+            .expect("connect to ptyloom-test-ftp");
+        assert!(client.session_info().supports_chmod);
+
+        let root = "/__ftp_chmod_live_test";
+        let _ = client.remove_recursive(root, true).await;
+        client.mkdir(root).await.unwrap();
+        client.mkdir("/__ftp_chmod_live_test/sub").await.unwrap();
+        client
+            .write_file("/__ftp_chmod_live_test/a.txt", b"a")
+            .await
+            .unwrap();
+        client
+            .write_file("/__ftp_chmod_live_test/sub/b.txt", b"b")
+            .await
+            .unwrap();
+
+        client
+            .chmod(root, 0o755, Some(ChmodRecursiveMode::DirsOnly))
+            .await
+            .unwrap();
+        client
+            .chmod(root, 0o644, Some(ChmodRecursiveMode::FilesOnly))
+            .await
+            .unwrap();
+
+        // FilesOnly changes only files
+        client
+            .chmod(root, 0o600, Some(ChmodRecursiveMode::FilesOnly))
+            .await
+            .unwrap();
+        let root_entries = client.list_dir(root).await.unwrap();
+        let sub_entry = root_entries.iter().find(|e| e.name == "sub").unwrap();
+        let a_entry = root_entries.iter().find(|e| e.name == "a.txt").unwrap();
+        assert_eq!(sub_entry.permissions.unwrap() & 0o777, 0o755);
+        assert_eq!(a_entry.permissions.unwrap() & 0o777, 0o600);
+
+        // All changes both dirs and files
+        client
+            .chmod(root, 0o750, Some(ChmodRecursiveMode::All))
+            .await
+            .unwrap();
+        let sub_entries = client.list_dir("/__ftp_chmod_live_test/sub").await.unwrap();
+        let b_entry = sub_entries.iter().find(|e| e.name == "b.txt").unwrap();
+        assert_eq!(b_entry.permissions.unwrap() & 0o777, 0o750);
+
+        let _ = client.remove_recursive(root, true).await;
+        client.close().await.unwrap();
     }
 }

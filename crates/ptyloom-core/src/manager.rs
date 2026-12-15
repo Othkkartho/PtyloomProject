@@ -682,11 +682,15 @@ impl SessionManager {
         id: SessionId,
         path: &str,
         mode: u32,
+        recursive_mode: Option<ptyloom_protocol::ChmodRecursiveMode>,
     ) -> Result<(), SessionError> {
         if let Some(ftp) = self.get_ftp(id) {
-            return ftp.chmod(path, mode).await;
+            return ftp.chmod(path, mode, recursive_mode).await;
         }
-        self.get_sftp(id).await?.chmod(path, mode).await
+        self.get_sftp(id)
+            .await?
+            .chmod(path, mode, recursive_mode)
+            .await
     }
 
     pub async fn sftp_download_to_path(

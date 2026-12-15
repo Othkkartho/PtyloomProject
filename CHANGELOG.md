@@ -14,13 +14,18 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 - **Multi-Select & Drag-and-Drop File Transfers (`SftpTabView`, `SftpDrawer`, `fileSelection`)**:
   - Added rubber-band marquee drag selection, `Shift+Click` range selection, `Ctrl+Click` / `Cmd+Click` toggle selection, and `Ctrl+A` / `Cmd+A` select-all across both local and remote panes.
   - Dragging selected items between local and remote panes (list or folder tree) enqueues batch uploads or downloads, and right-click context menus support multi-item upload, download, download-to-folder, and batch delete.
+- **Recursive Directory CHMOD (`ChmodModal`, `ptyloom-core::backends::sftp`, `ftp`)**:
+  - Added directory recursion options when modifying folder permissions (**Apply to subdirectories** with **Apply to all files and directories**, **Apply to files only**, and **Apply to directories only**) executed post-order across both SFTP and FTP sessions.
 - **FTP Session Keep-Alive (`ptyloom-core::backends::ftp`)**: Added a background `NOOP` keep-alive task (`30s` interval) using non-blocking `try_lock` so idle FTP/FTPS/FTPES sessions remain open until explicitly closed without contending with active transfers.
 - **Multi-Protocol Quick Connect (`SshPasswordModal`, `sshParser`)**: Expanded Quick Connect (`Ctrl+Shift+E` / `Cmd+Shift+E`) to support **SSH**, **SFTP**, **FTP**, **FTPS**, and **FTPES** with protocol pills, URL scheme auto-detection, and certificate verification bypass toggle.
 - **macOS Universal `.dmg` & Windows `arm64` Releases (`.github/workflows/release.yml`, `ci.yml`, `ptyloom-core::updater`)**:
   - Combined `aarch64-apple-darwin` and `x86_64-apple-darwin` release builds via `lipo` into a single Universal Binary `.app` packaged inside `.dmg`, and added `windows-11-arm` (`windows-arm64`) to CI and Release assets alongside `.dmg` extraction support in the auto-updater.
+- **Docker SSH / SFTP Test Environment (`scripts/ssh-test-env`)**: Added an Alpine OpenSSH + SFTP container exposed on `127.0.0.1:2222` (`sshtest` / `test00!`) alongside the FTP test containers for local terminal and recursive permission testing.
 
 ### Changed
-- **Connection & Settings UI Refinements (`QuickConnectModal`, `FolderPicker`, `SettingsModal`)**:
+- **Connection, CHMOD & Selection UX Refinements (`ChmodModal`, `QuickConnectModal`, `FolderPicker`, `SettingsModal`, `SftpTabView`)**:
+  - Redesigned the CHMOD dialog with grouped permission boxes (`Owner`/`Group`/`Public` with unified `Read (R)`/`Write (W)`/`Execute (X)` labels) and `Octal Permissions` input.
+  - Restricted row click-selection and HTML5 file-transfer dragging strictly to the **Name** column so dragging inside non-name columns (`Size`, `Filetype`, `Modified`, `Permissions`, `Owner/Group`) smoothly starts rubber-band marquee selection.
   - Replaced the inline folder dropdown with a centered Folder Picker modal dialog, standardized right-hand control widths (`240px`) for crisp start/end edge alignment, shortened `"파일 권한 변경"` to `"권한 변경"`, and removed redundant helper descriptions.
 
 ### Fixed

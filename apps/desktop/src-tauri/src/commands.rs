@@ -521,10 +521,11 @@ pub async fn sftp_chmod(
     session_id: SessionId,
     path: String,
     mode: u32,
+    recursive_mode: Option<ptyloom_protocol::ChmodRecursiveMode>,
 ) -> Result<(), String> {
     state
         .sessions
-        .sftp_chmod(session_id, &path, mode)
+        .sftp_chmod(session_id, &path, mode, recursive_mode)
         .await
         .map_err(|e| e.to_string())
 }

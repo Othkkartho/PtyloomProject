@@ -309,6 +309,7 @@ export interface MasterPasswordStatus {
 }
 
 export type RemoteOsKind = 'linux' | 'windows' | 'macos' | 'unknown';
+export type ChmodRecursiveMode = 'all' | 'files_only' | 'dirs_only';
 
 export interface SftpSessionInfo {
   home_dir: string;

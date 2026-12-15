@@ -43,6 +43,7 @@ import {
   hasDuplicateEntryName,
   type SftpConflictAction,
 } from '../utils/sftpConflict';
+import { ChmodModal } from './ChmodModal';
 import { SftpConflictModal } from './SftpConflictModal';
 import {
   getLocalParentPath,
@@ -278,9 +279,6 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   const [renameErr, setRenameErr] = useState<string | null>(null);
 
   const [chmodTarget, setChmodTarget] = useState<SftpEntry | null>(null);
-  const [chmodMode, setChmodMode] = useState(0o644);
-  const [chmodOctal, setChmodOctal] = useState('0644');
-  const [chmodErr, setChmodErr] = useState<string | null>(null);
 
   const localPathRef = useRef(localPath);
   localPathRef.current = localPath;
@@ -1102,25 +1100,6 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     }
   };
 
-  const handleConfirmChmod = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chmodTarget || tab.sessionId === null) return;
-    try {
-      await transport.sftpChmod(tab.sessionId, chmodTarget.path, chmodMode);
-      setChmodTarget(null);
-      setChmodErr(null);
-      await loadRemoteDir(remotePath);
-    } catch (err: unknown) {
-      setChmodErr(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const togglePermBit = (bit: number) => {
-    const next = chmodMode ^ bit;
-    setChmodMode(next);
-    setChmodOctal((next & 0o7777).toString(8).padStart(4, '0'));
-  };
-
   const renderLocalTreeNode = (
     nodePath: string,
     depth: number,
@@ -1295,7 +1274,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     if (
       targetEl.closest('thead') ||
       targetEl.closest('.sftp-col-resizer') ||
-      targetEl.closest('tr[data-selected="true"]')
+      targetEl.closest('tr[data-selected="true"] td[data-name-cell="true"]')
     ) {
       return;
     }
@@ -1524,7 +1503,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             onMouseDown={(e) => startListMarquee(e, 'local', localListBoxRef.current)}
             onClick={(e) => {
               if (suppressRowClickRef.current) return;
-              if (!(e.target as HTMLElement).closest('tr[data-entry-path]')) {
+              if (!(e.target as HTMLElement).closest('td[data-name-cell="true"]')) {
                 setSelectedLocalPaths(new Set());
                 setLocalAnchorPath(null);
               }
@@ -1702,50 +1681,11 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     className={`sftp-row-interactive ${
                       isSelected ? 'sftp-row-selected' : ''
                     }`}
-                    draggable={isSelected}
-                    onClick={(e) => {
-                      if (suppressRowClickRef.current) return;
-                      const ordered = sortedLocalEntries.map((item) => item.path);
-                      const next = computeClickSelection(
-                        ordered,
-                        selectedLocalPaths,
-                        localAnchorPath,
-                        entry.path,
-                        {
-                          shiftKey: e.shiftKey,
-                          ctrlOrMetaKey: isPrimaryModifier(e),
-                        }
-                      );
-                      setSelectedLocalPaths(next.selected);
-                      setLocalAnchorPath(next.anchor);
-                    }}
-                    onDragStart={(e) => {
-                      const entries =
-                        selectedLocalPaths.has(entry.path) &&
-                        selectedLocalPaths.size > 0
-                          ? sortedLocalEntries.filter((item) =>
-                              selectedLocalPaths.has(item.path)
-                            )
-                          : [entry];
-                      dragRef.current = { side: 'local', entries };
-                      e.dataTransfer.effectAllowed = 'copy';
-                      e.dataTransfer.setData('text/plain', entry.path);
-                      attachMultiDragBadge(e, entries.length);
-                    }}
-                    onDragEnd={() => {
-                      dragRef.current = null;
-                      setLocalDropActive(false);
-                      setRemoteDropActive(false);
-                      setTreeDropPath(null);
-                    }}
-                    onDoubleClick={() => {
-                      if (entry.is_dir) {
-                        void loadLocalDir(entry.path);
-                      } else {
-                        enqueueUpload(entry);
-                      }
-                    }}
                     onContextMenu={(e) => {
+                      const targetEl = e.target as HTMLElement;
+                      if (!isSelected && !targetEl.closest('td[data-name-cell="true"]')) {
+                        return;
+                      }
                       e.preventDefault();
                       e.stopPropagation();
                       const resolved = resolveContextMenuTargets(
@@ -1763,7 +1703,53 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                       });
                     }}
                   >
-                    <td>
+                    <td
+                      data-name-cell="true"
+                      className="sftp-name-td"
+                      draggable={isSelected}
+                      onClick={(e) => {
+                        if (suppressRowClickRef.current) return;
+                        const ordered = sortedLocalEntries.map((item) => item.path);
+                        const next = computeClickSelection(
+                          ordered,
+                          selectedLocalPaths,
+                          localAnchorPath,
+                          entry.path,
+                          {
+                            shiftKey: e.shiftKey,
+                            ctrlOrMetaKey: isPrimaryModifier(e),
+                          }
+                        );
+                        setSelectedLocalPaths(next.selected);
+                        setLocalAnchorPath(next.anchor);
+                      }}
+                      onDragStart={(e) => {
+                        const entries =
+                          selectedLocalPaths.has(entry.path) &&
+                          selectedLocalPaths.size > 0
+                            ? sortedLocalEntries.filter((item) =>
+                                selectedLocalPaths.has(item.path)
+                              )
+                            : [entry];
+                        dragRef.current = { side: 'local', entries };
+                        e.dataTransfer.effectAllowed = 'copy';
+                        e.dataTransfer.setData('text/plain', entry.path);
+                        attachMultiDragBadge(e, entries.length);
+                      }}
+                      onDragEnd={() => {
+                        dragRef.current = null;
+                        setLocalDropActive(false);
+                        setRemoteDropActive(false);
+                        setTreeDropPath(null);
+                      }}
+                      onDoubleClick={() => {
+                        if (entry.is_dir) {
+                          void loadLocalDir(entry.path);
+                        } else {
+                          enqueueUpload(entry);
+                        }
+                      }}
+                    >
                       <div className="sftp-name-cell">
                         {entry.is_dir ? (
                           <Folder
@@ -1916,7 +1902,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             }
             onClick={(e) => {
               if (suppressRowClickRef.current) return;
-              if (!(e.target as HTMLElement).closest('tr[data-entry-path]')) {
+              if (!(e.target as HTMLElement).closest('td[data-name-cell="true"]')) {
                 setSelectedRemotePaths(new Set());
                 setRemoteAnchorPath(null);
               }
@@ -2148,50 +2134,11 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     className={`sftp-row-interactive ${
                       isSelected ? 'sftp-row-selected' : ''
                     }`}
-                    draggable={isSelected}
-                    onClick={(e) => {
-                      if (suppressRowClickRef.current) return;
-                      const ordered = sortedRemoteEntries.map((item) => item.path);
-                      const next = computeClickSelection(
-                        ordered,
-                        selectedRemotePaths,
-                        remoteAnchorPath,
-                        entry.path,
-                        {
-                          shiftKey: e.shiftKey,
-                          ctrlOrMetaKey: isPrimaryModifier(e),
-                        }
-                      );
-                      setSelectedRemotePaths(next.selected);
-                      setRemoteAnchorPath(next.anchor);
-                    }}
-                    onDragStart={(e) => {
-                      const entries =
-                        selectedRemotePaths.has(entry.path) &&
-                        selectedRemotePaths.size > 0
-                          ? sortedRemoteEntries.filter((item) =>
-                              selectedRemotePaths.has(item.path)
-                            )
-                          : [entry];
-                      dragRef.current = { side: 'remote', entries };
-                      e.dataTransfer.effectAllowed = 'copy';
-                      e.dataTransfer.setData('text/plain', entry.path);
-                      attachMultiDragBadge(e, entries.length);
-                    }}
-                    onDragEnd={() => {
-                      dragRef.current = null;
-                      setLocalDropActive(false);
-                      setRemoteDropActive(false);
-                      setTreeDropPath(null);
-                    }}
-                    onDoubleClick={() => {
-                      if (entry.is_dir) {
-                        void loadRemoteDir(entry.path);
-                      } else {
-                        enqueueDownload(entry);
-                      }
-                    }}
                     onContextMenu={(e) => {
+                      const targetEl = e.target as HTMLElement;
+                      if (!isSelected && !targetEl.closest('td[data-name-cell="true"]')) {
+                        return;
+                      }
                       e.preventDefault();
                       e.stopPropagation();
                       const resolved = resolveContextMenuTargets(
@@ -2209,7 +2156,53 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                       });
                     }}
                   >
-                    <td>
+                    <td
+                      data-name-cell="true"
+                      className="sftp-name-td"
+                      draggable={isSelected}
+                      onClick={(e) => {
+                        if (suppressRowClickRef.current) return;
+                        const ordered = sortedRemoteEntries.map((item) => item.path);
+                        const next = computeClickSelection(
+                          ordered,
+                          selectedRemotePaths,
+                          remoteAnchorPath,
+                          entry.path,
+                          {
+                            shiftKey: e.shiftKey,
+                            ctrlOrMetaKey: isPrimaryModifier(e),
+                          }
+                        );
+                        setSelectedRemotePaths(next.selected);
+                        setRemoteAnchorPath(next.anchor);
+                      }}
+                      onDragStart={(e) => {
+                        const entries =
+                          selectedRemotePaths.has(entry.path) &&
+                          selectedRemotePaths.size > 0
+                            ? sortedRemoteEntries.filter((item) =>
+                                selectedRemotePaths.has(item.path)
+                              )
+                            : [entry];
+                        dragRef.current = { side: 'remote', entries };
+                        e.dataTransfer.effectAllowed = 'copy';
+                        e.dataTransfer.setData('text/plain', entry.path);
+                        attachMultiDragBadge(e, entries.length);
+                      }}
+                      onDragEnd={() => {
+                        dragRef.current = null;
+                        setLocalDropActive(false);
+                        setRemoteDropActive(false);
+                        setTreeDropPath(null);
+                      }}
+                      onDoubleClick={() => {
+                        if (entry.is_dir) {
+                          void loadRemoteDir(entry.path);
+                        } else {
+                          enqueueDownload(entry);
+                        }
+                      }}
+                    >
                       <div className="sftp-name-cell">
                         {entry.is_dir ? (
                           <Folder
@@ -2673,12 +2666,8 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                   <button
                     className="context-menu-item"
                     onClick={() => {
-                      const initial = (single.permissions ?? 0o644) & 0o7777;
                       setContextMenu(null);
                       setChmodTarget(single);
-                      setChmodMode(initial);
-                      setChmodOctal(initial.toString(8).padStart(4, '0'));
-                      setChmodErr(null);
                     }}
                   >
                     <Shield size={13} />
@@ -2917,118 +2906,22 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
       )}
 
       {/* Chmod Modal */}
-      {chmodTarget && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setChmodTarget(null)}
-        >
-          <div
-            className="modal-card"
-            style={{ width: 400 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <span>
-                {t('sftpChmodTitle')} — {chmodTarget.name}
-              </span>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setChmodTarget(null)}
-              >
-                <X size={15} />
-              </button>
-            </div>
-            <form onSubmit={(e) => void handleConfirmChmod(e)}>
-              <div className="modal-body">
-                <div className="sftp-chmod-grid">
-                  <div />
-                  <div>{t('sftpPermRead')}</div>
-                  <div>{t('sftpPermWrite')}</div>
-                  <div>{t('sftpPermExec')}</div>
-
-                  <div>{t('sftpPermOwner')}</div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(chmodMode & 0o400)}
-                    onChange={() => togglePermBit(0o400)}
-                  />
-                  <input
-                    type="checkbox"
-                    checked={Boolean(chmodMode & 0o200)}
-                    onChange={() => togglePermBit(0o200)}
-                  />
-                  <input
-                    type="checkbox"
-                    checked={Boolean(chmodMode & 0o100)}
-                    onChange={() => togglePermBit(0o100)}
-                  />
-
-                  <div>{t('sftpPermGroup')}</div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(chmodMode & 0o040)}
-                    onChange={() => togglePermBit(0o040)}
-                  />
-                  <input
-                    type="checkbox"
-                    checked={Boolean(chmodMode & 0o020)}
-                    onChange={() => togglePermBit(0o020)}
-                  />
-                  <input
-                    type="checkbox"
-                    checked={Boolean(chmodMode & 0o010)}
-                    onChange={() => togglePermBit(0o010)}
-                  />
-
-                  <div>{t('sftpPermOther')}</div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(chmodMode & 0o004)}
-                    onChange={() => togglePermBit(0o004)}
-                  />
-                  <input
-                    type="checkbox"
-                    checked={Boolean(chmodMode & 0o002)}
-                    onChange={() => togglePermBit(0o002)}
-                  />
-                  <input
-                    type="checkbox"
-                    checked={Boolean(chmodMode & 0o001)}
-                    onChange={() => togglePermBit(0o001)}
-                  />
-                </div>
-                <div className="form-field">
-                  <label>{t('sftpChmodOctal')}</label>
-                  <input
-                    type="text"
-                    value={chmodOctal}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setChmodOctal(v);
-                      if (/^[0-7]{3,4}$/.test(v)) {
-                        setChmodMode(parseInt(v, 8) & 0o7777);
-                      }
-                    }}
-                  />
-                </div>
-                {chmodErr && <div className="error-text">{chmodErr}</div>}
-              </div>
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setChmodTarget(null)}
-                >
-                  {t('cancel')}
-                </button>
-                <button type="submit" className="btn-primary">
-                  {t('save')}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {chmodTarget && tab.sessionId !== null && (
+        <ChmodModal
+          target={chmodTarget}
+          onClose={() => setChmodTarget(null)}
+          onSubmit={async (mode, recursiveMode) => {
+            if (tab.sessionId === null) return;
+            await transport.sftpChmod(
+              tab.sessionId,
+              chmodTarget.path,
+              mode,
+              recursiveMode
+            );
+            setChmodTarget(null);
+            await loadRemoteDir(remotePath);
+          }}
+        />
       )}
 
       {pendingConflict && (

@@ -105,4 +105,18 @@ test('marquee selection computes intersecting rows and supports additive selecti
     new Set(['/a.txt'])
   );
   assert.deepEqual([...additive], ['/a.txt', '/b.txt']);
+
+  // Marquee drag initiated strictly in right-hand non-name columns still selects full-width rows
+  const fullRows = [
+    { path: '/a.txt', rect: { left: 0, top: 0, right: 600, bottom: 24 } },
+    { path: '/b.txt', rect: { left: 0, top: 24, right: 600, bottom: 48 } },
+    { path: '/c.txt', rect: { left: 0, top: 48, right: 600, bottom: 72 } },
+  ];
+  const rightColMarquee = computeMarqueeSelection(
+    fullRows,
+    { left: 320, top: 5, right: 480, bottom: 52 },
+    false,
+    new Set()
+  );
+  assert.deepEqual([...rightColMarquee], ['/a.txt', '/b.txt', '/c.txt']);
 });

@@ -6,6 +6,7 @@ import type {
   BookmarkExportBundle,
   BookmarkImportResult,
   BookmarkTree,
+  ChmodRecursiveMode,
   DbConnectionConfig,
   DbQueryResult,
   DbSessionInfo,
@@ -259,9 +260,15 @@ export class TauriTransport implements AppTransport {
   async sftpChmod(
     sessionId: SessionId,
     path: string,
-    mode: number
+    mode: number,
+    recursiveMode?: ChmodRecursiveMode | null
   ): Promise<void> {
-    await invoke('sftp_chmod', { sessionId, path, mode });
+    await invoke('sftp_chmod', {
+      sessionId,
+      path,
+      mode,
+      recursiveMode: recursiveMode ?? null,
+    });
   }
 
   async openSftpWindow(
