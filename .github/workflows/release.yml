@@ -120,6 +120,8 @@ jobs:
             -d "IconPath=apps/desktop/src-tauri/icons/icon.ico" `
             -o "artifacts/ptyloom-v$($env:VERSION)-windows-arm64.msi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & scripts/windows-msi/set-msi-summary.ps1 -MsiPath "artifacts/ptyloom-v$($env:VERSION)-windows-arm64.msi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Add macOS Universal Rust targets
         if: runner.os == 'macOS'
@@ -167,6 +169,8 @@ jobs:
               throw "Expected .msi installer under target/release/bundle/msi"
             }
             Copy-Item $msi.FullName -Destination "artifacts/$pkg.msi" -Force
+            & scripts/windows-msi/set-msi-summary.ps1 -MsiPath "artifacts/$pkg.msi"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
       - name: Package macOS Universal .app DMG

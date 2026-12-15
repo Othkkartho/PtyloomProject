@@ -1,26 +1,31 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
-    Name="Ptyloom Terminal"
-    Manufacturer="Ptyloom"
+    Name="Ptyloom"
+    Manufacturer="Othkkartho"
     Version="$(var.Version)"
     UpgradeCode="A9C2D84B-6E3F-4F21-9B17-8A74C1E35209"
     Scope="perMachine">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Ptyloom Terminal is already installed." />
+    <SummaryInformation
+      Description="Ptyloom"
+      Comments="SSH, FTP, and DB connection client" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Ptyloom is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="AppIcon.ico" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="PackageName" Value="Othkkartho.Ptyloom" />
+    <Property Id="ARPCOMMENTS" Value="SSH, FTP, and DB connection client" />
 
-    <Feature Id="MainFeature" Title="Ptyloom Terminal" Level="1">
+    <Feature Id="MainFeature" Title="Ptyloom" Level="1">
       <ComponentGroupRef Id="AppComponents" />
     </Feature>
   </Package>
 
   <Fragment>
     <StandardDirectory Id="ProgramFiles6432Folder">
-      <Directory Id="INSTALLFOLDER" Name="Ptyloom Terminal" />
+      <Directory Id="INSTALLFOLDER" Name="Ptyloom" />
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="ApplicationProgramsFolder" Name="Ptyloom Terminal" />
+      <Directory Id="ApplicationProgramsFolder" Name="Ptyloom" />
     </StandardDirectory>
   </Fragment>
 
@@ -37,15 +42,15 @@
       <Component Id="StartMenuShortcutComponent" Directory="ApplicationProgramsFolder">
         <Shortcut
           Id="StartMenuShortcut"
-          Name="Ptyloom Terminal"
-          Description="Multi-protocol terminal emulator and session manager"
+          Name="Ptyloom"
+          Description="SSH, FTP, and DB connection client"
           Target="[INSTALLFOLDER]ptyloom.exe"
           WorkingDirectory="INSTALLFOLDER"
           Icon="AppIcon.ico" />
         <RemoveFolder Id="CleanAppProgramsFolder" On="uninstall" />
         <RegistryValue
           Root="HKCU"
-          Key="Software\Ptyloom\Ptyloom Terminal"
+          Key="Software\Othkkartho\Ptyloom"
           Name="installed"
           Type="integer"
           Value="1"

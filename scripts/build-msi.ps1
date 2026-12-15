@@ -7,7 +7,7 @@ if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
 }
 $version = $Matches[1]
 
-Write-Host "Building Ptyloom Terminal v$version Windows MSI..."
+Write-Host "Building Ptyloom v$version Windows MSI..."
 
 Push-Location $repoRoot
 try {
@@ -18,6 +18,11 @@ try {
     if (-not (Test-Path $tauriCli)) {
         npm.cmd --prefix frontend install
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
+    $msiDir = Join-Path $repoRoot 'target\release\bundle\msi'
+    if (Test-Path $msiDir) {
+        Get-ChildItem -Path $msiDir -Filter '*.msi' | Remove-Item -Force -ErrorAction SilentlyContinue
     }
 
     npm.cmd --prefix frontend run build
@@ -31,14 +36,13 @@ try {
         Pop-Location
     }
 
-    $msiDir = Join-Path $repoRoot 'target\release\bundle\msi'
-    $builtMsi = Get-ChildItem -Path $msiDir -Filter '*.msi' |
-        Where-Object { $_.Name -notlike 'ptyloom-v*' } |
+    $builtMsi = Get-ChildItem -Path $msiDir -Filter "Ptyloom_${version}_*.msi" |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1
 
     if (-not $builtMsi) {
         $builtMsi = Get-ChildItem -Path $msiDir -Filter '*.msi' |
+            Where-Object { $_.Name -notlike 'ptyloom-v*' } |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
     }
@@ -52,6 +56,9 @@ try {
     if ($builtMsi.FullName -ne $namedPath) {
         Copy-Item -LiteralPath $builtMsi.FullName -Destination $namedPath -Force
     }
+
+    $summaryScript = Join-Path $repoRoot 'scripts\windows-msi\set-msi-summary.ps1'
+    & $summaryScript -MsiPath $namedPath
 
     $info = Get-Item -LiteralPath $namedPath
     Write-Host ("Generated MSI: {0} ({1:N2} MB)" -f $info.FullName, ($info.Length / 1MB))

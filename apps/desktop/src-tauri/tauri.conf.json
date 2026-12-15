@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Ptyloom Terminal",
+  "productName": "Ptyloom",
   "version": "0.9.4",
   "identifier": "dev.ptyloom.terminal",
   "build": {
@@ -26,8 +26,8 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "Ptyloom",
-    "shortDescription": "High-performance multi-protocol terminal emulator and session manager",
+    "publisher": "Othkkartho",
+    "shortDescription": "SSH, FTP, and DB connection client",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -40,7 +40,13 @@
         "silent": true
       },
       "wix": {
-        "language": "en-US"
+        "language": "en-US",
+        "fragmentPaths": [
+          "../../../scripts/windows-msi/metadata.wxs"
+        ],
+        "componentGroupRefs": [
+          "PtyloomMetadataGroup"
+        ]
       }
     }
   }
