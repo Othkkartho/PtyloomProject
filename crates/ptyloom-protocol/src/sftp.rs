@@ -9,12 +9,18 @@ pub enum RemoteOsKind {
     Unknown,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SftpSessionInfo {
     pub home_dir: String,
     pub remote_os: RemoteOsKind,
     #[serde(default)]
     pub last_path: Option<String>,
+    #[serde(default = "default_true")]
+    pub supports_chmod: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -128,6 +128,7 @@ impl SftpClient {
             home_dir: self.home_dir.clone(),
             remote_os: self.remote_os,
             last_path: self.last_path(),
+            supports_chmod: self.remote_os != RemoteOsKind::Windows,
         }
     }
 
@@ -551,6 +552,7 @@ nobody:x:65534:65534:Kernel Overflow User:/:/sbin/nologin
             home_dir: "/home/alice".into(),
             remote_os: RemoteOsKind::Linux,
             last_path: Some("/var/log".into()),
+            supports_chmod: true,
         };
         let json = serde_json::to_string(&info).unwrap();
         let parsed: SftpSessionInfo = serde_json::from_str(&json).unwrap();

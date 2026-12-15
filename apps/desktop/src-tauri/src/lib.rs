@@ -90,9 +90,9 @@ pub fn build_app_menu<R: tauri::Runtime>(
     let quick_ssh_item = MenuItemBuilder::with_id(
         "open_quick_ssh",
         if is_ko {
-            "간편 SSH 연결"
+            "간편 연결"
         } else {
-            "Quick SSH Connect"
+            "Quick Connect"
         },
     )
     .accelerator("CmdOrCtrl+Shift+E")
@@ -361,6 +361,7 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::sftp_upload_chunk_finish,
             commands::sftp_upload_chunk_abort,
             commands::create_sftp_session,
+            commands::create_sftp_session_direct,
             commands::create_ftp_session,
             commands::create_ftp_session_direct,
             commands::test_ftp_connection,

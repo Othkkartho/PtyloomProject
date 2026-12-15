@@ -908,6 +908,19 @@ pub async fn create_sftp_session(
 }
 
 #[tauri::command]
+pub async fn create_sftp_session_direct(
+    state: State<'_, AppState>,
+    config: SessionConfig,
+) -> Result<SessionId, String> {
+    ensure_unlocked(&state)?;
+    state
+        .sessions
+        .create_sftp_session(config)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn create_ftp_session(
     state: State<'_, AppState>,
     bookmark_id: String,

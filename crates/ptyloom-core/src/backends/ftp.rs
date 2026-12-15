@@ -13,17 +13,20 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, RwLock};
+use std::time::Duration;
 use suppaftp::list::{File as FtpListFile, PosixPexQuery};
 use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
 use suppaftp::tokio_rustls::TlsConnector;
 use suppaftp::types::{FileType, Mode};
-use suppaftp::Status;
+use suppaftp::{FtpError, Status};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use tokio::sync::Mutex;
 
 const FTP_STREAM_CHUNK_SIZE: usize = 64 * 1024;
+const FTP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
 static RUSTLS_PROVIDER_INIT: Once = Once::new();
 
@@ -261,15 +264,183 @@ fn parse_list_line(line: &str, parent_dir: &str) -> Option<SftpEntry> {
     })
 }
 
+fn contains_word_ci(haystack: &str, needle: &str) -> bool {
+    haystack
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| token.eq_ignore_ascii_case(needle))
+}
+
+/// Determines whether an FTP server supports `SITE CHMOD` from `FEAT`, `SITE HELP`,
+/// `HELP SITE`, and `SITE CHMOD` probe replies.
+pub fn classify_chmod_probe(
+    feat_keys: &[String],
+    site_help_reply: Option<(u16, &str)>,
+    help_site_reply: Option<(u16, &str)>,
+    site_chmod_reply: Option<(u16, &str)>,
+) -> bool {
+    if feat_keys
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case("CHMOD") || k.eq_ignore_ascii_case("SITE CHMOD"))
+    {
+        return true;
+    }
+
+    if let Some((code, body)) = site_help_reply {
+        if code == 200 || code == 214 {
+            return contains_word_ci(body, "chmod");
+        }
+    }
+
+    if let Some((code, body)) = help_site_reply {
+        if (code == 200 || code == 214) && contains_word_ci(body, "chmod") {
+            return true;
+        }
+    }
+
+    if let Some((code, msg)) = site_chmod_reply {
+        let lower = msg.to_ascii_lowercase();
+        if code == 502
+            || code == 504
+            || lower.contains("unknown")
+            || lower.contains("unrecognized")
+            || lower.contains("not implemented")
+            || lower.contains("not supported")
+            || lower.contains("disabled")
+            || lower.contains("invalid site")
+            || lower.contains("permission denied")
+        {
+            return false;
+        }
+        if lower.contains("chmod")
+            && [
+                "argument",
+                "args",
+                "usage",
+                "syntax",
+                "parameter",
+                "needs",
+                "missing",
+                "format",
+                "requires",
+            ]
+            .iter()
+            .any(|kw| lower.contains(kw))
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+async fn run_probe_command(
+    stream: &mut AsyncRustlsFtpStream,
+    cmd: &str,
+) -> Option<(u16, String)> {
+    match stream
+        .custom_command(cmd, &[Status::Help, Status::CommandOk])
+        .await
+    {
+        Ok(resp) => Some((
+            resp.status.code() as u16,
+            String::from_utf8_lossy(&resp.body).into_owned(),
+        )),
+        Err(FtpError::UnexpectedResponse(resp)) => Some((
+            resp.status.code() as u16,
+            String::from_utf8_lossy(&resp.body).into_owned(),
+        )),
+        Err(_) => None,
+    }
+}
+
+async fn probe_chmod_support(stream: &mut AsyncRustlsFtpStream, feat_keys: &[String]) -> bool {
+    if classify_chmod_probe(feat_keys, None, None, None) {
+        return true;
+    }
+
+    let site_help = run_probe_command(stream, "SITE HELP").await;
+    if let Some((code, ref body)) = site_help {
+        if code == 200 || code == 214 {
+            return classify_chmod_probe(
+                feat_keys,
+                Some((code, body.as_str())),
+                None,
+                None,
+            );
+        }
+    }
+
+    let help_site = run_probe_command(stream, "HELP SITE").await;
+    if let Some((code, ref body)) = help_site {
+        if (code == 200 || code == 214) && contains_word_ci(body, "chmod") {
+            return true;
+        }
+    }
+
+    let site_chmod = run_probe_command(stream, "SITE CHMOD").await;
+    classify_chmod_probe(
+        feat_keys,
+        site_help.as_ref().map(|(c, b)| (*c, b.as_str())),
+        help_site.as_ref().map(|(c, b)| (*c, b.as_str())),
+        site_chmod.as_ref().map(|(c, b)| (*c, b.as_str())),
+    )
+}
+
+fn spawn_ftp_keepalive_task(
+    stream: Arc<Mutex<AsyncRustlsFtpStream>>,
+    stop: Arc<AtomicBool>,
+    interval: Duration,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticker.tick().await;
+
+        loop {
+            ticker.tick().await;
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            // Never contend with active directory listings or file transfers.
+            let Ok(mut guard) = stream.try_lock() else {
+                continue;
+            };
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            if let Err(err) = guard.noop().await {
+                tracing::debug!("FTP keepalive NOOP stopped: {err}");
+                break;
+            }
+        }
+    })
+}
+
 pub struct FtpClient {
     stream: Arc<Mutex<AsyncRustlsFtpStream>>,
     home_dir: String,
     remote_os: RemoteOsKind,
+    supports_chmod: bool,
     last_path: RwLock<Option<String>>,
+    keepalive_stop: Arc<AtomicBool>,
+    keepalive_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl Drop for FtpClient {
+    fn drop(&mut self) {
+        self.keepalive_stop.store(true, Ordering::Release);
+        if let Ok(mut guard) = self.keepalive_task.lock() {
+            if let Some(handle) = guard.take() {
+                handle.abort();
+            }
+        }
+    }
 }
 
 impl FtpClient {
-    async fn open_stream(cfg: &FtpConnectionConfig) -> Result<AsyncRustlsFtpStream, SessionError> {
+    async fn open_stream(
+        cfg: &FtpConnectionConfig,
+    ) -> Result<(AsyncRustlsFtpStream, Vec<String>), SessionError> {
         ensure_rustls_ring_provider();
         let addr = format!("{}:{}", cfg.host.trim(), cfg.port);
 
@@ -326,13 +497,15 @@ impl FtpClient {
             .await
             .map_err(|e| SessionError::Ftp(e.to_string()))?;
 
+        let feat_keys: Vec<String> = stream
+            .feat()
+            .await
+            .map(|features| features.into_keys().collect())
+            .unwrap_or_default();
+
         if cfg.passive {
             // Prefer RFC 2428 EPSV (required over IPv6 and supported by modern IPv4 servers).
-            let use_epsv = stream
-                .feat()
-                .await
-                .map(|features| features.keys().any(|k| k.eq_ignore_ascii_case("EPSV")))
-                .unwrap_or(false);
+            let use_epsv = feat_keys.iter().any(|k| k.eq_ignore_ascii_case("EPSV"));
             stream.set_mode(if use_epsv {
                 Mode::ExtendedPassive
             } else {
@@ -349,24 +522,45 @@ impl FtpClient {
             .await
             .map_err(|e| SessionError::Ftp(e.to_string()))?;
 
-        Ok(stream)
+        Ok((stream, feat_keys))
     }
 
     pub async fn connect(cfg: &FtpConnectionConfig) -> Result<Self, SessionError> {
-        let mut stream = Self::open_stream(cfg).await?;
+        Self::connect_with_keepalive(cfg, FTP_KEEPALIVE_INTERVAL).await
+    }
+
+    pub async fn connect_with_keepalive(
+        cfg: &FtpConnectionConfig,
+        keepalive_interval: Duration,
+    ) -> Result<Self, SessionError> {
+        let (mut stream, feat_keys) = Self::open_stream(cfg).await?;
         let home_dir = stream.pwd().await.unwrap_or_else(|_| "/".to_string());
         let remote_os = detect_remote_os(&home_dir, stream.get_welcome_msg());
+        let supports_chmod = probe_chmod_support(&mut stream, &feat_keys).await;
+
+        let shared_stream = Arc::new(Mutex::new(stream));
+        let keepalive_stop = Arc::new(AtomicBool::new(false));
+        let keepalive_handle = (!keepalive_interval.is_zero()).then(|| {
+            spawn_ftp_keepalive_task(
+                Arc::clone(&shared_stream),
+                Arc::clone(&keepalive_stop),
+                keepalive_interval,
+            )
+        });
 
         Ok(Self {
-            stream: Arc::new(Mutex::new(stream)),
+            stream: shared_stream,
             home_dir,
             remote_os,
+            supports_chmod,
             last_path: RwLock::new(None),
+            keepalive_stop,
+            keepalive_task: std::sync::Mutex::new(keepalive_handle),
         })
     }
 
     pub async fn test_connection(cfg: &FtpConnectionConfig) -> Result<(), SessionError> {
-        let mut stream = Self::open_stream(cfg).await?;
+        let (mut stream, _) = Self::open_stream(cfg).await?;
         let _ = stream.pwd().await;
         let _ = stream.quit().await;
         Ok(())
@@ -389,6 +583,7 @@ impl FtpClient {
             home_dir: self.home_dir.clone(),
             remote_os: self.remote_os,
             last_path: self.last_path(),
+            supports_chmod: self.supports_chmod,
         }
     }
 
@@ -502,6 +697,11 @@ impl FtpClient {
     }
 
     pub async fn chmod(&self, path: &str, mode: u32) -> Result<(), SessionError> {
+        if !self.supports_chmod {
+            return Err(SessionError::Ftp(
+                "CHMOD is not supported by this FTP server".into(),
+            ));
+        }
         let mut stream = self.stream.lock().await;
         stream
             .site(format!("CHMOD {:o} {}", mode & 0o7777, path))
@@ -617,6 +817,12 @@ impl FtpClient {
     }
 
     pub async fn close(&self) -> Result<(), SessionError> {
+        self.keepalive_stop.store(true, Ordering::Release);
+        if let Ok(mut guard) = self.keepalive_task.lock() {
+            if let Some(handle) = guard.take() {
+                handle.abort();
+            }
+        }
         let mut stream = self.stream.lock().await;
         let _ = stream.quit().await;
         Ok(())
@@ -663,5 +869,212 @@ mod tests {
         let dos_entry = parse_list_line(dos, "/").unwrap();
         assert_eq!(dos_entry.name, "Backup");
         assert!(dos_entry.is_dir);
+    }
+
+    #[test]
+    fn classify_chmod_probe_handles_vsftpd_filezilla_and_feat() {
+        assert!(classify_chmod_probe(&["SITE CHMOD".into()], None, None, None));
+        assert!(classify_chmod_probe(
+            &[],
+            Some((214, "CHMOD UMASK HELP")),
+            None,
+            None
+        ));
+        assert!(!classify_chmod_probe(
+            &[],
+            Some((214, "UMASK HELP")),
+            None,
+            None
+        ));
+        assert!(!classify_chmod_probe(
+            &[],
+            Some((500, "Syntax error, command unrecognized.")),
+            Some((214, "Command SITE is supported")),
+            Some((502, "Command not implemented."))
+        ));
+        assert!(classify_chmod_probe(
+            &[],
+            Some((500, "Unknown command")),
+            Some((500, "Unknown command")),
+            Some((500, "SITE CHMOD needs 2 arguments."))
+        ));
+        assert!(!classify_chmod_probe(
+            &[],
+            Some((500, "Unknown command")),
+            Some((500, "Unknown command")),
+            Some((550, "Permission denied."))
+        ));
+    }
+
+    async fn spawn_mock_ftp_server(
+        chmod_supported: bool,
+        noop_count: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> std::net::SocketAddr {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            let (read_half, mut write_half) = stream.into_split();
+            let mut reader = BufReader::new(read_half);
+            let _ = write_half.write_all(b"220 MockFTP Ready\r\n").await;
+
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let cmd = line.trim().to_ascii_uppercase();
+                if cmd.starts_with("USER ") {
+                    let _ = write_half.write_all(b"331 Password required\r\n").await;
+                } else if cmd.starts_with("PASS ") {
+                    let _ = write_half.write_all(b"230 Login successful.\r\n").await;
+                } else if cmd == "FEAT" {
+                    let _ = write_half
+                        .write_all(b"211-Features:\r\n EPSV\r\n UTF8\r\n211 End\r\n")
+                        .await;
+                } else if cmd.starts_with("OPTS ") || cmd.starts_with("TYPE ") {
+                    let _ = write_half.write_all(b"200 OK\r\n").await;
+                } else if cmd == "PWD" {
+                    let _ = write_half
+                        .write_all(b"257 \"/\" is the current directory.\r\n")
+                        .await;
+                } else if cmd == "SITE HELP" {
+                    if chmod_supported {
+                        let _ = write_half.write_all(b"214 CHMOD UMASK HELP\r\n").await;
+                    } else {
+                        let _ = write_half
+                            .write_all(b"502 Command not implemented.\r\n")
+                            .await;
+                    }
+                } else if cmd == "HELP SITE" {
+                    let _ = write_half
+                        .write_all(b"214 Command SITE is supported\r\n")
+                        .await;
+                } else if cmd == "SITE CHMOD" {
+                    if chmod_supported {
+                        let _ = write_half
+                            .write_all(b"500 SITE CHMOD needs 2 arguments.\r\n")
+                            .await;
+                    } else {
+                        let _ = write_half
+                            .write_all(b"500 Syntax error, command unrecognized.\r\n")
+                            .await;
+                    }
+                } else if cmd == "NOOP" {
+                    noop_count.fetch_add(1, Ordering::Relaxed);
+                    let _ = write_half.write_all(b"200 NOOP ok.\r\n").await;
+                } else if cmd == "QUIT" {
+                    let _ = write_half.write_all(b"221 Goodbye.\r\n").await;
+                    break;
+                } else {
+                    let _ = write_half.write_all(b"500 Unknown command\r\n").await;
+                }
+            }
+        });
+
+        addr
+    }
+
+    #[tokio::test]
+    async fn ftp_keepalive_sends_noop_and_detects_chmod_capability() {
+        let noop_count_no = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let addr_no = spawn_mock_ftp_server(false, Arc::clone(&noop_count_no)).await;
+        let cfg_no = FtpConnectionConfig {
+            host: addr_no.ip().to_string(),
+            port: addr_no.port(),
+            username: "test".into(),
+            password: "pw".into(),
+            tls_mode: FtpTlsMode::None,
+            passive: true,
+            ignore_cert: false,
+        };
+        let client_no = FtpClient::connect_with_keepalive(&cfg_no, Duration::from_millis(40))
+            .await
+            .expect("mock FileZilla-like FTP connect");
+        assert!(!client_no.session_info().supports_chmod);
+        let chmod_err = client_no
+            .chmod("/sample.txt", 0o644)
+            .await
+            .expect_err("chmod must fail when server lacks CHMOD");
+        assert!(chmod_err.to_string().contains("not supported"));
+
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        assert!(
+            noop_count_no.load(Ordering::Relaxed) >= 2,
+            "expected keepalive NOOPs while idle"
+        );
+        client_no.close().await.unwrap();
+        let after_close = noop_count_no.load(Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(noop_count_no.load(Ordering::Relaxed), after_close);
+
+        let noop_count_yes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let addr_yes = spawn_mock_ftp_server(true, Arc::clone(&noop_count_yes)).await;
+        let cfg_yes = FtpConnectionConfig {
+            host: addr_yes.ip().to_string(),
+            port: addr_yes.port(),
+            username: "ftptest".into(),
+            password: "pw".into(),
+            tls_mode: FtpTlsMode::None,
+            passive: true,
+            ignore_cert: false,
+        };
+        let client_yes = FtpClient::connect_with_keepalive(&cfg_yes, Duration::ZERO)
+            .await
+            .expect("mock vsftpd-like FTP connect");
+        assert!(client_yes.session_info().supports_chmod);
+        client_yes.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live WSL2 vsftpd containers on 127.0.0.1:2121 and 127.0.0.1:2123"]
+    async fn live_vsftpd_chmod_detection_and_keepalive() {
+        let make_cfg = |port: u16| FtpConnectionConfig {
+            host: "127.0.0.1".into(),
+            port,
+            username: "ftptest".into(),
+            password: "test00!".into(),
+            tls_mode: FtpTlsMode::None,
+            passive: true,
+            ignore_cert: false,
+        };
+
+        let chmod_on = FtpClient::connect_with_keepalive(&make_cfg(2121), Duration::from_secs(2))
+            .await
+            .expect("connect to CHMOD-enabled vsftpd (:2121)");
+        assert!(
+            chmod_on.session_info().supports_chmod,
+            ":2121 should advertise SITE CHMOD"
+        );
+        chmod_on
+            .write_file("/chmod_probe_test.txt", b"hello")
+            .await
+            .expect("upload test file on :2121");
+        chmod_on
+            .chmod("/chmod_probe_test.txt", 0o644)
+            .await
+            .expect("chmod should succeed on :2121");
+        let _ = chmod_on.remove_recursive("/chmod_probe_test.txt", false).await;
+        chmod_on.close().await.unwrap();
+
+        let chmod_off = FtpClient::connect_with_keepalive(&make_cfg(2123), Duration::from_secs(2))
+            .await
+            .expect("connect to CHMOD-disabled vsftpd (:2123)");
+        assert!(
+            !chmod_off.session_info().supports_chmod,
+            ":2123 with chmod_enable=NO must report supports_chmod=false"
+        );
+        let err = chmod_off
+            .chmod("/README.txt", 0o644)
+            .await
+            .expect_err("chmod must be blocked when supports_chmod is false");
+        assert!(err.to_string().contains("not supported"));
+        chmod_off.close().await.unwrap();
     }
 }
