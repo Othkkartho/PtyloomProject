@@ -9,12 +9,26 @@ pub enum RemoteOsKind {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChmodRecursiveMode {
+    All,
+    FilesOnly,
+    DirsOnly,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SftpSessionInfo {
     pub home_dir: String,
     pub remote_os: RemoteOsKind,
     #[serde(default)]
     pub last_path: Option<String>,
+    #[serde(default = "default_true")]
+    pub supports_chmod: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,4 +60,23 @@ pub struct LocalFsEntry {
     pub size: u64,
     pub modified: Option<u64>,
     pub file_type: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chmod_recursive_mode_serde_roundtrip() {
+        for (variant, expected_json) in [
+            (ChmodRecursiveMode::All, "\"all\""),
+            (ChmodRecursiveMode::FilesOnly, "\"files_only\""),
+            (ChmodRecursiveMode::DirsOnly, "\"dirs_only\""),
+        ] {
+            let encoded = serde_json::to_string(&variant).unwrap();
+            assert_eq!(encoded, expected_json);
+            let decoded: ChmodRecursiveMode = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, variant);
+        }
+    }
 }

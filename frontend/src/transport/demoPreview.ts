@@ -398,6 +398,7 @@ export class DemoPreviewTransport implements AppTransport {
       home_dir: '/var/www/app',
       remote_os: 'linux',
       last_path: '/var/www/app',
+      supports_chmod: true,
     };
   }
   async sftpListDir(): Promise<SftpEntry[]> {
@@ -461,6 +462,9 @@ export class DemoPreviewTransport implements AppTransport {
   async sftpUploadChunkFinish(): Promise<void> {}
   async sftpUploadChunkAbort(): Promise<void> {}
   async createSftpSession(): Promise<SessionId> {
+    return 1;
+  }
+  async createSftpSessionDirect(): Promise<SessionId> {
     return 1;
   }
   async createFtpSession(): Promise<SessionId> {

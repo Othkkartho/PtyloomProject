@@ -1241,6 +1241,69 @@ mod tests {
     }
 
     #[test]
+    fn rename_folder_preserves_hierarchy_and_bookmarks() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        for (id, parent, name, sort_order) in [
+            ("d1", None, "Level1", 0),
+            ("d2", Some("d1"), "Level2", 1),
+            ("d3", Some("d2"), "Level3", 2),
+        ] {
+            repo.upsert_folder(&Folder {
+                id: id.into(),
+                parent_id: parent.map(str::to_string),
+                name: name.into(),
+                sort_order,
+            })
+            .unwrap();
+        }
+        repo.upsert_bookmark(
+            &Bookmark {
+                id: "bm-in-d3".into(),
+                folder_id: Some("d3".into()),
+                name: "Deep SSH".into(),
+                protocol: "ssh".into(),
+                host: Some("127.0.0.1".into()),
+                port: Some(2222),
+                username: Some("sshtest".into()),
+                encoding: "utf-8".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+
+        // Rename root and depth-3 folders while keeping parent/sort/children/bookmarks intact
+        repo.upsert_folder(&Folder {
+            id: "d1".into(),
+            parent_id: None,
+            name: "Level1 Renamed".into(),
+            sort_order: 0,
+        })
+        .unwrap();
+        repo.upsert_folder(&Folder {
+            id: "d3".into(),
+            parent_id: Some("d2".into()),
+            name: "Level3 Renamed".into(),
+            sort_order: 2,
+        })
+        .unwrap();
+
+        let tree = repo.list_tree().unwrap();
+        let d1 = tree.folders.iter().find(|f| f.id == "d1").unwrap();
+        let d2 = tree.folders.iter().find(|f| f.id == "d2").unwrap();
+        let d3 = tree.folders.iter().find(|f| f.id == "d3").unwrap();
+        assert_eq!(d1.name, "Level1 Renamed");
+        assert_eq!(d1.parent_id, None);
+        assert_eq!(d2.parent_id.as_deref(), Some("d1"));
+        assert_eq!(d3.name, "Level3 Renamed");
+        assert_eq!(d3.parent_id.as_deref(), Some("d2"));
+        assert_eq!(d3.sort_order, 2);
+
+        let bm = tree.bookmarks.iter().find(|b| b.id == "bm-in-d3").unwrap();
+        assert_eq!(bm.folder_id.as_deref(), Some("d3"));
+    }
+
+    #[test]
     fn reorder_tree_moves_and_rejects_cycles() {
         use ptyloom_protocol::{BookmarkPosition, FolderPosition};
 

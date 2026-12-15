@@ -21,10 +21,16 @@ import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import { resizeAdjacentColumns } from '../utils/columnResize';
 import {
+  computeClickSelection,
+  resolveContextMenuTargets,
+} from '../utils/fileSelection';
+import { isPrimaryModifier } from '../utils/platform';
+import {
   generateUniqueFileName,
   hasDuplicateEntryName,
   type SftpConflictAction,
 } from '../utils/sftpConflict';
+import { ChmodModal } from './ChmodModal';
 import { SftpConflictModal } from './SftpConflictModal';
 import type {
   LocalUploadFile,
@@ -53,7 +59,7 @@ type SortDir = 'asc' | 'desc';
 type HistoryFilter = 'all' | 'pending' | 'success' | 'failed';
 
 type SftpContextMenu =
-  | { kind: 'entry'; x: number; y: number; entry: SftpEntry }
+  | { kind: 'entry'; x: number; y: number; entries: SftpEntry[] }
   | { kind: 'size-unit'; x: number; y: number }
   | { kind: 'history'; x: number; y: number };
 
@@ -157,7 +163,10 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
   const [path, setPath] = useState('.');
   const [homeDir, setHomeDir] = useState('.');
   const [remoteOs, setRemoteOs] = useState<RemoteOsKind>('linux');
+  const [supportsChmod, setSupportsChmod] = useState(true);
   const [entries, setEntries] = useState<SftpEntry[]>([]);
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+  const [anchorPath, setAnchorPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -183,9 +192,6 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
   const [renameErr, setRenameErr] = useState<string | null>(null);
 
   const [chmodTarget, setChmodTarget] = useState<SftpEntry | null>(null);
-  const [chmodMode, setChmodMode] = useState(0o644);
-  const [chmodOctal, setChmodOctal] = useState('0644');
-  const [chmodErr, setChmodErr] = useState<string | null>(null);
 
   const sessionConflictPolicyRef = useRef<SftpConflictAction | null>(null);
   const [pendingConflict, setPendingConflict] = useState<{
@@ -300,6 +306,8 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
         const list = await transport.sftpListDir(sshSessionId, nextTarget);
         setEntries(list);
         setPath(nextTarget);
+        setSelectedPaths(new Set());
+        setAnchorPath(null);
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -321,6 +329,7 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
         const baseHome = info.home_dir || '.';
         setHomeDir(baseHome);
         setRemoteOs(info.remote_os);
+        setSupportsChmod(info.supports_chmod ?? info.remote_os !== 'windows');
 
         const candidate =
           info.last_path?.trim() ||
@@ -603,6 +612,46 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
     }
   };
 
+  const handleDownloadMultiple = async (targets: SftpEntry[]) => {
+    if (sshSessionId === null || targets.length === 0) return;
+    if (targets.length === 1) {
+      await handleDownloadEntry(targets[0]);
+      return;
+    }
+    const folder = await transport.pickFolderPath();
+    if (!folder) return;
+    const sep = folder.includes('\\') ? '\\' : '/';
+    const cleanFolder = folder.replace(/[\\/]+$/, '');
+    for (const entry of targets) {
+      const localPath = `${cleanFolder}${sep}${entry.name}`;
+      const txId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      addTransfer({
+        id: txId,
+        direction: 'download',
+        fileName: entry.name,
+        remotePath: entry.path,
+        localPath,
+        size: entry.size,
+        status: 'pending',
+        timestamp: Date.now(),
+      });
+      try {
+        const bytesWritten = await transport.sftpDownloadToPath(
+          sshSessionId,
+          entry.path,
+          localPath,
+          entry.is_dir
+        );
+        updateTransfer(txId, { status: 'success', size: bytesWritten });
+      } catch (err: unknown) {
+        updateTransfer(txId, {
+          status: 'failed',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  };
+
   const goParent = () => {
     if (path === '.' || path === '/') return;
     if (/^[A-Za-z]:[\\/]?$/.test(path)) return;
@@ -662,19 +711,6 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
       await refresh(path);
     } catch (err: unknown) {
       setRenameErr(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleConfirmChmod = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chmodTarget || sshSessionId === null) return;
-    try {
-      await transport.sftpChmod(sshSessionId, chmodTarget.path, chmodMode);
-      setChmodTarget(null);
-      setChmodErr(null);
-      await refresh(path);
-    } catch (err: unknown) {
-      setChmodErr(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -778,12 +814,6 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
     ) : (
       <ArrowDown size={11} style={{ flexShrink: 0 }} />
     );
-  };
-
-  const togglePermBit = (bit: number) => {
-    const next = chmodMode ^ bit;
-    setChmodMode(next);
-    setChmodOctal((next & 0o7777).toString(8).padStart(4, '0'));
   };
 
   return (
@@ -1088,21 +1118,54 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
                     </tr>
                   )}
                   {!loading &&
-                    sortedEntries.map((entry) => (
-                      <tr
-                        key={entry.path}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setContextMenu({
-                            kind: 'entry',
-                            x: e.clientX,
-                            y: e.clientY,
-                            entry,
-                          });
-                        }}
-                      >
-                        <td>
+                    sortedEntries.map((entry) => {
+                      const isSelected = selectedPaths.has(entry.path);
+                      return (
+                        <tr
+                          key={entry.path}
+                          data-selected={isSelected ? 'true' : 'false'}
+                          className={isSelected ? 'sftp-row-selected' : undefined}
+                          onContextMenu={(e) => {
+                            const targetEl = e.target as HTMLElement;
+                            if (!isSelected && !targetEl.closest('td[data-name-cell="true"]')) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const resolved = resolveContextMenuTargets(
+                              sortedEntries,
+                              selectedPaths,
+                              entry
+                            );
+                            setSelectedPaths(resolved.nextSelected);
+                            setAnchorPath(resolved.nextAnchor);
+                            setContextMenu({
+                              kind: 'entry',
+                              x: e.clientX,
+                              y: e.clientY,
+                              entries: resolved.targets,
+                            });
+                          }}
+                        >
+                        <td
+                          data-name-cell="true"
+                          className="sftp-name-td"
+                          onClick={(e) => {
+                            const ordered = sortedEntries.map((item) => item.path);
+                            const next = computeClickSelection(
+                              ordered,
+                              selectedPaths,
+                              anchorPath,
+                              entry.path,
+                              {
+                                shiftKey: e.shiftKey,
+                                ctrlOrMetaKey: isPrimaryModifier(e),
+                              }
+                            );
+                            setSelectedPaths(next.selected);
+                            setAnchorPath(next.anchor);
+                          }}
+                        >
                           <div
                             className="row-main"
                             onDoubleClick={() =>
@@ -1145,7 +1208,8 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
                           </>
                         )}
                       </tr>
-                    ))}
+                      );
+                    })}
                 </tbody>
               </table>
             </div>
@@ -1262,71 +1326,83 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
           style={clampMenuPos(contextMenu.x, contextMenu.y)}
           onClick={(e) => e.stopPropagation()}
         >
-          {contextMenu.kind === 'entry' && sshSessionId !== null && (
-            <>
-              <div className="context-menu-title">{contextMenu.entry.name}</div>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  const target = contextMenu.entry;
-                  setContextMenu(null);
-                  void handleDownloadEntry(target);
-                }}
-              >
-                <Download size={13} />
-                <span>{t('sftpDownloadTooltip')}</span>
-              </button>
-              <button
-                className="context-menu-item"
-                onClick={() => {
-                  const target = contextMenu.entry;
-                  setContextMenu(null);
-                  setRenameTarget(target);
-                  setRenameValue(target.name);
-                  setRenameErr(null);
-                }}
-              >
-                <Edit3 size={13} />
-                <span>{t('sftpRename')}</span>
-              </button>
-              {showUnixCols && (
+          {contextMenu.kind === 'entry' && sshSessionId !== null && (() => {
+            const targets = contextMenu.entries;
+            const isMulti = targets.length > 1;
+            const single = targets[0];
+            return (
+              <>
+                <div className="context-menu-title">
+                  {isMulti
+                    ? t('sftpSelectedCountTitle', { count: targets.length })
+                    : single.name}
+                </div>
                 <button
                   className="context-menu-item"
                   onClick={() => {
-                    const target = contextMenu.entry;
-                    const mode =
-                      (target.permissions ?? (target.is_dir ? 0o755 : 0o644)) &
-                      0o7777;
                     setContextMenu(null);
-                    setChmodTarget(target);
-                    setChmodMode(mode);
-                    setChmodOctal(mode.toString(8).padStart(4, '0'));
-                    setChmodErr(null);
+                    void handleDownloadMultiple(targets);
                   }}
                 >
-                  <Shield size={13} />
-                  <span>{t('sftpChmod')}</span>
+                  <Download size={13} />
+                  <span>
+                    {isMulti
+                      ? `${t('sftpDownloadTooltip')} (${targets.length})`
+                      : t('sftpDownloadTooltip')}
+                  </span>
                 </button>
-              )}
-              <button
-                className="context-menu-item danger"
-                onClick={() => {
-                  const target = contextMenu.entry;
-                  setContextMenu(null);
-                  requestDeleteSftpEntry({
-                    sessionId: sshSessionId,
-                    path: target.path,
-                    name: target.name,
-                    isDir: target.is_dir,
-                    onDone: () => void refresh(path),
-                  });
-                }}
-              >
-                <Trash2 size={13} />
-                <span>{t('delete')}</span>
-              </button>
-            </>
-          )}
+                {!isMulti && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setContextMenu(null);
+                      setRenameTarget(single);
+                      setRenameValue(single.name);
+                      setRenameErr(null);
+                    }}
+                  >
+                    <Edit3 size={13} />
+                    <span>{t('sftpRename')}</span>
+                  </button>
+                )}
+                {!isMulti && showUnixCols && supportsChmod && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      setContextMenu(null);
+                      setChmodTarget(single);
+                    }}
+                  >
+                    <Shield size={13} />
+                    <span>{t('sftpChmod')}</span>
+                  </button>
+                )}
+                <button
+                  className="context-menu-item danger"
+                  onClick={() => {
+                    setContextMenu(null);
+                    requestDeleteSftpEntry({
+                      sessionId: sshSessionId,
+                      path: single.path,
+                      name: single.name,
+                      isDir: single.is_dir,
+                      items: targets.map((item) => ({
+                        path: item.path,
+                        name: item.name,
+                        isDir: item.is_dir,
+                      })),
+                      onDone: () => void refresh(path),
+                    });
+                  }}
+                >
+                  <Trash2 size={13} />
+                  <span>
+                    {isMulti ? `${t('delete')} (${targets.length})` : t('delete')}
+                  </span>
+                </button>
+              </>
+            );
+          })()}
 
           {contextMenu.kind === 'size-unit' && (
             <>
@@ -1472,89 +1548,22 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
         </div>
       )}
 
-      {chmodTarget && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setChmodTarget(null)}
-        >
-          <form
-            className="ssh-password-card"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={(e) => void handleConfirmChmod(e)}
-          >
-            <div className="modal-header" style={{ padding: '0 0 8px' }}>
-              <span>
-                {t('sftpChmodTitle')}: {chmodTarget.name}
-              </span>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setChmodTarget(null)}
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            <div className="chmod-grid">
-              <div />
-              <div className="chmod-head">{t('sftpPermRead')}</div>
-              <div className="chmod-head">{t('sftpPermWrite')}</div>
-              <div className="chmod-head">{t('sftpPermExec')}</div>
-
-              {[
-                { label: t('sftpPermOwner'), bits: [0o400, 0o200, 0o100] },
-                { label: t('sftpPermGroup'), bits: [0o040, 0o020, 0o010] },
-                { label: t('sftpPermOther'), bits: [0o004, 0o002, 0o001] },
-              ].map((row) => (
-                <React.Fragment key={row.label}>
-                  <div className="chmod-row-label">{row.label}</div>
-                  {row.bits.map((bit) => (
-                    <label key={bit} className="chmod-cell">
-                      <input
-                        type="checkbox"
-                        checked={(chmodMode & bit) !== 0}
-                        onChange={() => togglePermBit(bit)}
-                      />
-                    </label>
-                  ))}
-                </React.Fragment>
-              ))}
-            </div>
-
-            <div className="form-field">
-              <label>{t('sftpChmodOctal')}</label>
-              <input
-                type="text"
-                value={chmodOctal}
-                maxLength={4}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setChmodOctal(val);
-                  if (/^[0-7]{3,4}$/.test(val)) {
-                    setChmodMode(parseInt(val, 8) & 0o7777);
-                  }
-                }}
-              />
-            </div>
-
-            {chmodErr && <div className="modal-error-banner">{chmodErr}</div>}
-            <div
-              className="ssh-password-footer"
-              style={{ justifyContent: 'flex-end', gap: 8 }}
-            >
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setChmodTarget(null)}
-              >
-                {t('cancel')}
-              </button>
-              <button type="submit" className="btn-primary">
-                {t('confirm')}
-              </button>
-            </div>
-          </form>
-        </div>
+      {chmodTarget && sshSessionId !== null && (
+        <ChmodModal
+          target={chmodTarget}
+          onClose={() => setChmodTarget(null)}
+          onSubmit={async (mode, recursiveMode) => {
+            if (sshSessionId === null) return;
+            await transport.sftpChmod(
+              sshSessionId,
+              chmodTarget.path,
+              mode,
+              recursiveMode
+            );
+            setChmodTarget(null);
+            await refresh(path);
+          }}
+        />
       )}
 
       {pendingConflict && (

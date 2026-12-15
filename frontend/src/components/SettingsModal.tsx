@@ -688,9 +688,6 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldLanguage')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('fieldLanguageDesc')}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <select
@@ -720,9 +717,6 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldCloseBehavior')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('fieldCloseBehaviorDesc')}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <select
@@ -751,9 +745,6 @@ export const SettingsModal: React.FC = () => {
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">
                         {t('fieldKeepaliveInterval')}
-                      </div>
-                      <div className="obsidian-setting-desc">
-                        {t('fieldKeepaliveIntervalDesc')}
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
@@ -791,9 +782,6 @@ export const SettingsModal: React.FC = () => {
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">
                         {t('resetDefaultsRowTitle')}
-                      </div>
-                      <div className="obsidian-setting-desc">
-                        {t('resetDefaultsRowDesc')}
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
@@ -838,9 +826,6 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-info">
                         <div className="obsidian-setting-name">
                           {t('fieldFont')}
-                        </div>
-                        <div className="obsidian-setting-desc">
-                          {t('fieldFontDesc')}
                         </div>
                       </div>
                       <div
@@ -888,9 +873,6 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldFontSize')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('fieldFontSizeDesc')}
-                      </div>
                     </div>
                     <div
                       className="obsidian-setting-control"
@@ -922,9 +904,6 @@ export const SettingsModal: React.FC = () => {
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">
                         {t('optLigatures')}
-                      </div>
-                      <div className="obsidian-setting-desc">
-                        {t('optLigaturesDesc')}
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
@@ -958,9 +937,6 @@ export const SettingsModal: React.FC = () => {
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">
                         {t('builtInTemplatesLabel')}
-                      </div>
-                      <div className="obsidian-setting-desc">
-                        {t('fieldColorTemplatesDesc')}
                       </div>
                     </div>
                     <div className="theme-grid">
@@ -1228,9 +1204,6 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldCursorStyle')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('fieldCursorStyleDesc')}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <select
@@ -1262,9 +1235,6 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('optCursorBlink')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('optCursorBlinkDesc')}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <button
@@ -1293,9 +1263,6 @@ export const SettingsModal: React.FC = () => {
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">
                         {t('fieldScrollback')}
-                      </div>
-                      <div className="obsidian-setting-desc">
-                        {t('fieldScrollbackDesc')}
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
@@ -1332,9 +1299,6 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('optCopyOnSelect')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('optCopyOnSelectHint')}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <button
@@ -1365,9 +1329,6 @@ export const SettingsModal: React.FC = () => {
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">
                         {t('optRightClickPaste')}
-                      </div>
-                      <div className="obsidian-setting-desc">
-                        {t('optRightClickPasteHint')}
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
@@ -1413,9 +1374,6 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-info">
                         <div className="obsidian-setting-name">
                           {t('masterPwLabel')}
-                        </div>
-                        <div className="obsidian-setting-desc">
-                          {t('masterPwDesc')}
                         </div>
                       </div>
                       <div className="obsidian-setting-control">
@@ -1643,10 +1601,7 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('updateCurrentVersionLabel')}: v
                         {updateResult?.current_version ??
-                          (appVersion || '0.6.0')}
-                      </div>
-                      <div className="obsidian-setting-desc">
-                        {t('updateSectionDesc')}
+                          (appVersion || '0.9.2')}
                       </div>
                     </div>
                     <button

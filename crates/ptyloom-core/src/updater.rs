@@ -62,6 +62,9 @@ pub fn is_newer_version(current: &str, latest_tag: &str) -> Result<bool, String>
 }
 
 fn arch_matches(asset_name_lower: &str, target_arch: &str) -> bool {
+    if asset_name_lower.contains("universal") && (target_arch == "x86_64" || target_arch == "aarch64") {
+        return true;
+    }
     match target_arch {
         "x86_64" => asset_name_lower.contains("x86_64") || asset_name_lower.contains("amd64"),
         "aarch64" => asset_name_lower.contains("arm64") || asset_name_lower.contains("aarch64"),
@@ -97,6 +100,18 @@ pub fn select_release_asset<'a>(
                     n.contains("macos") || n.contains("darwin")
                 })
                 .collect();
+            let dmg_universal = candidates.iter().copied().find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with(".dmg") && n.contains("universal")
+            });
+            let dmg_arch = candidates.iter().copied().find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with(".dmg") && arch_matches(&n, target_arch)
+            });
+            let dmg_any = candidates
+                .iter()
+                .copied()
+                .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"));
             let tar_arch = candidates.iter().copied().find(|a| {
                 let n = a.name.to_ascii_lowercase();
                 (n.ends_with(".tar.gz") || n.ends_with(".tgz")) && arch_matches(&n, target_arch)
@@ -113,7 +128,13 @@ pub fn select_release_asset<'a>(
                 .iter()
                 .copied()
                 .find(|a| a.name.to_ascii_lowercase().ends_with(".zip"));
-            tar_arch.or(zip_arch).or(tar_any).or(zip_any)
+            dmg_universal
+                .or(dmg_arch)
+                .or(dmg_any)
+                .or(tar_arch)
+                .or(zip_arch)
+                .or(tar_any)
+                .or(zip_any)
         }
         "linux" => {
             let candidates: Vec<&GithubAsset> = assets
@@ -438,6 +459,57 @@ fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    if lower.ends_with(".dmg") {
+        let mount_dir = dest.parent().unwrap_or(dest).join("dmg_mount");
+        let _ = fs::remove_dir_all(&mount_dir);
+        fs::create_dir_all(&mount_dir)
+            .map_err(|e| format!("Failed to create DMG mount point: {e}"))?;
+
+        let attach_out = Command::new("hdiutil")
+            .args([
+                "attach",
+                "-nobrowse",
+                "-readonly",
+                "-mountpoint",
+                &mount_dir.to_string_lossy(),
+                &archive.to_string_lossy(),
+            ])
+            .output()
+            .map_err(|e| format!("Failed to invoke hdiutil attach: {e}"))?;
+        if !attach_out.status.success() {
+            let _ = fs::remove_dir_all(&mount_dir);
+            return Err("Failed to mount DMG update image.".into());
+        }
+
+        let copy_res = (|| -> Result<(), String> {
+            let entries = fs::read_dir(&mount_dir)
+                .map_err(|e| format!("Failed to read mounted DMG contents: {e}"))?;
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if name.to_string_lossy() == "Applications" {
+                    continue;
+                }
+                let src = entry.path();
+                let dst = dest.join(&name);
+                let cp_out = Command::new("cp")
+                    .args(["-Rf", &src.to_string_lossy(), &dst.to_string_lossy()])
+                    .output()
+                    .map_err(|e| format!("Failed to copy from DMG: {e}"))?;
+                if !cp_out.status.success() {
+                    return Err(format!("Failed to copy {} from DMG", src.display()));
+                }
+            }
+            Ok(())
+        })();
+
+        let _ = Command::new("hdiutil")
+            .args(["detach", &mount_dir.to_string_lossy(), "-force"])
+            .output();
+        let _ = fs::remove_dir_all(&mount_dir);
+        return copy_res;
+    }
+
     Err(format!("Unsupported archive format: {}", archive.display()))
 }
 
@@ -745,6 +817,39 @@ mod tests {
                 .unwrap()
                 .name,
             "ptyloom-v0.5.0-linux-x86_64.tar.gz"
+        );
+
+        let v092_assets = vec![
+            GithubAsset {
+                name: "ptyloom-v0.9.2-windows-x86_64.zip".into(),
+                browser_download_url: "https://example.com/win-x64.zip".into(),
+            },
+            GithubAsset {
+                name: "ptyloom-v0.9.2-windows-arm64.zip".into(),
+                browser_download_url: "https://example.com/win-arm64.zip".into(),
+            },
+            GithubAsset {
+                name: "ptyloom-v0.9.2-macos-universal.dmg".into(),
+                browser_download_url: "https://example.com/mac-universal.dmg".into(),
+            },
+        ];
+        assert_eq!(
+            select_release_asset(&v092_assets, "windows", "aarch64")
+                .unwrap()
+                .name,
+            "ptyloom-v0.9.2-windows-arm64.zip"
+        );
+        assert_eq!(
+            select_release_asset(&v092_assets, "macos", "aarch64")
+                .unwrap()
+                .name,
+            "ptyloom-v0.9.2-macos-universal.dmg"
+        );
+        assert_eq!(
+            select_release_asset(&v092_assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "ptyloom-v0.9.2-macos-universal.dmg"
         );
     }
 

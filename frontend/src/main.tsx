@@ -12,6 +12,19 @@ const isDualSftpMode = mode === 'sftp-dual';
 const sftpSessionId = Number(params.get('sessionId'));
 const windowId = params.get('windowId');
 
+// Suppress the default browser/WebView2 context menu on non-editable areas.
+window.addEventListener('contextmenu', (e) => {
+  if (e.defaultPrevented) return;
+  const target = e.target as HTMLElement | null;
+  if (!target) return;
+  const editable = target.closest(
+    'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea:not(.xterm-helper-textarea), [contenteditable="true"]'
+  );
+  if (!editable) {
+    e.preventDefault();
+  }
+});
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     {isDualSftpMode && windowId ? (

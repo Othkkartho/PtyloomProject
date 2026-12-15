@@ -9,10 +9,46 @@
   --accent-text: #15161e;
   --broadcast: #ff9e64;
   --danger: #f7768e;
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: rgba(205, 214, 244, 0.22);
+  --scrollbar-thumb-hover: rgba(205, 214, 244, 0.38);
 }
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 html,
@@ -1091,32 +1127,118 @@ textarea:focus {
   border-color: var(--danger);
 }
 
-.chmod-grid {
-  display: grid;
-  grid-template-columns: 1fr repeat(3, 68px);
-  gap: 6px 8px;
-  align-items: center;
-  padding: 8px 10px;
-  border-radius: 8px;
+.chmod-group-box {
+  margin: 0;
+  padding: 6px 12px 10px;
+  border-radius: 6px;
   border: 1px solid var(--border-color);
   background: var(--bg-base);
 }
 
-.chmod-head {
-  font-size: 11px;
-  color: var(--text-muted);
-  text-align: center;
-}
-
-.chmod-row-label {
+.chmod-group-legend {
+  padding: 0 6px;
   font-size: 12px;
   font-weight: 600;
+  color: var(--text-primary);
 }
 
-.chmod-cell {
+.chmod-checkbox-row {
   display: flex;
-  justify-content: center;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.chmod-check-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
   cursor: pointer;
+  user-select: none;
+}
+
+.chmod-check-item input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.chmod-octal-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.chmod-octal-row label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.chmod-octal-row input {
+  width: 110px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: monospace;
+  font-size: 13px;
+}
+
+.chmod-octal-row input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.chmod-recurse-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+}
+
+.chmod-recurse-toggle {
+  font-weight: 500;
+}
+
+.chmod-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-left: 20px;
+  transition: opacity 0.15s;
+}
+
+.chmod-radio-group.is-disabled {
+  opacity: 0.48;
+}
+
+.chmod-radio-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.chmod-radio-group.is-disabled .chmod-radio-item {
+  cursor: not-allowed;
+}
+
+.chmod-radio-item input[type='radio'] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: inherit;
 }
 
 /* Modals */
@@ -1675,19 +1797,22 @@ textarea:focus {
   border-color: var(--accent);
 }
 
-.folder-picker-popover {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 140;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+.folder-picker-modal {
+  width: min(440px, 92vw);
+  max-height: min(480px, 82vh);
+}
+
+.folder-picker-modal-list {
+  flex: 1;
+  min-height: 180px;
+  max-height: 300px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  gap: 2px;
+  background: var(--bg-base);
 }
 
 .folder-picker-search {
@@ -2015,6 +2140,7 @@ textarea:focus {
   flex-shrink: 0;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -2022,7 +2148,26 @@ textarea:focus {
 .obsidian-setting-control > input[type='number'],
 .obsidian-setting-control > input[type='password'],
 .obsidian-setting-control > select {
-  min-width: 170px;
+  width: 210px;
+  min-width: 210px;
+  max-width: 210px;
+}
+
+.session-modal .obsidian-setting-control > input[type='text'],
+.session-modal .obsidian-setting-control > input[type='number'],
+.session-modal .obsidian-setting-control > input[type='password'],
+.session-modal .obsidian-setting-control > select,
+.session-modal .obsidian-setting-control > .folder-picker {
+  width: 240px;
+  min-width: 240px;
+  max-width: 240px;
+}
+
+.quick-proto-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
 .obsidian-switch {
@@ -2265,11 +2410,13 @@ textarea:focus {
 }
 
 .sftp-dual-list-box {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 80px;
   overflow: auto;
   background: var(--bg-surface);
+  outline: none;
 }
 
 .sftp-dual-list-box.drop-active {
@@ -2278,8 +2425,42 @@ textarea:focus {
 }
 
 .sftp-row-interactive {
-  cursor: pointer;
   user-select: none;
+}
+
+.sftp-dual-list-box .sftp-table tbody td {
+  cursor: default;
+  user-select: none;
+}
+
+.sftp-table tbody td.sftp-name-td,
+.sftp-table tbody td[data-name-cell='true'] {
+  cursor: pointer;
+}
+
+.sftp-dual-list-box .sftp-table tbody tr[data-selected='true'] td[data-name-cell='true'] {
+  cursor: grab;
+}
+
+.sftp-table tbody td:not([data-name-cell='true']) {
+  cursor: default;
+}
+
+.sftp-row-selected,
+.sftp-table tbody tr.sftp-row-selected {
+  background: rgba(122, 162, 247, 0.22);
+}
+
+.sftp-table tbody tr.sftp-row-selected td {
+  background: transparent;
+}
+
+.sftp-marquee-box {
+  position: absolute;
+  border: 1px solid var(--accent);
+  background: rgba(122, 162, 247, 0.16);
+  pointer-events: none;
+  z-index: 20;
 }
 
 .sftp-dual-summary {

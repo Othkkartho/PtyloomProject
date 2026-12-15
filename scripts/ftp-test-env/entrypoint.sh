@@ -6,6 +6,7 @@ FTP_PORT="${FTP_PORT:-21}"
 PASV_MIN_PORT="${PASV_MIN_PORT:-21100}"
 PASV_MAX_PORT="${PASV_MAX_PORT:-21110}"
 PASV_ADDRESS="${PASV_ADDRESS:-127.0.0.1}"
+CHMOD_ENABLE="${CHMOD_ENABLE:-YES}"
 
 if [ ! -f /etc/vsftpd/vsftpd.pem ]; then
   openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
@@ -49,6 +50,7 @@ background=NO
 userlist_enable=YES
 userlist_deny=NO
 userlist_file=/etc/vsftpd.userlist
+chmod_enable=${CHMOD_ENABLE}
 EOF
 
 case "${FTP_MODE}" in

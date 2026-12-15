@@ -521,10 +521,11 @@ pub async fn sftp_chmod(
     session_id: SessionId,
     path: String,
     mode: u32,
+    recursive_mode: Option<ptyloom_protocol::ChmodRecursiveMode>,
 ) -> Result<(), String> {
     state
         .sessions
-        .sftp_chmod(session_id, &path, mode)
+        .sftp_chmod(session_id, &path, mode, recursive_mode)
         .await
         .map_err(|e| e.to_string())
 }
@@ -903,6 +904,19 @@ pub async fn create_sftp_session(
     state
         .sessions
         .create_sftp_session(cfg)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_sftp_session_direct(
+    state: State<'_, AppState>,
+    config: SessionConfig,
+) -> Result<SessionId, String> {
+    ensure_unlocked(&state)?;
+    state
+        .sessions
+        .create_sftp_session(config)
         .await
         .map_err(|e| e.to_string())
 }

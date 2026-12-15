@@ -1,0 +1,11 @@
+services:
+  ssh:
+    build:
+      context: .
+    container_name: ptyloom-test-ssh
+    environment:
+      SSH_USER: sshtest
+      SSH_PASSWORD: test00!
+    ports:
+      - "127.0.0.1:2222:22"
+    restart: unless-stopped

@@ -1,4 +1,4 @@
-# Ptyloom — 멀티 프로토콜 데스크톱 터미널 에뮬레이터 & 세션 매니저 (`v0.9.1`)
+# Ptyloom — 멀티 프로토콜 데스크톱 터미널 에뮬레이터 & 세션 매니저 (`v0.9.2`)
 
 > 언어: [English (Default)](README.md) | **한국어 (Korean)**
 
@@ -8,16 +8,16 @@ Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `suppaftp` + `sqlx` + `
 
 ---
 
-## 주요 기능 (`v0.9.1`)
+## 주요 기능 (`v0.9.2`)
 
 ### 1. 멀티 프로토콜 세션 관리 및 자격 증명 보안
 - **Local PTY**: Windows PowerShell / CMD, macOS Zsh, Linux Bash 등 네이티브 쉘 (`portable-pty`).
 - **SSH (`russh`, `russh-keys`)**:
   - **인증 방식 없음**, **비밀번호**, **개인키(Passphrase 지원)** 인증, 연결 후 자동 실행 명령어, 세션별/전역 Keepalive, WebGL 셀 메트릭 기반 초기 PTY 크기 동기화(`TIOCSWINSZ`), 포트 포워딩 지원.
   - **비밀번호 연결 시 입력 및 자동 저장**: 비밀번호 방식의 SSH·FTP/FTPS/FTPES·DB 북마크에 비밀번호가 비어 있으면 연결 시 입력창을 띄우고, 접속에 성공하면 해당 비밀번호를 암호화해 북마크에 자동 저장합니다.
-  - **간편 SSH 연결 (`Ctrl+Shift+E` / macOS `Cmd+Shift+E`)**: 북마크를 만들지 않고 `user@host[:port]`로 즉시 연결.
+  - **간편 연결 (`Ctrl+Shift+E` / macOS `Cmd+Shift+E`)**: 북마크를 만들지 않고 **SSH / SFTP / FTP / FTPS / FTPES** 즉시 연결 (`user@host[:port]` 또는 `scheme://user@host:port`).
 - **FTP / FTPS / FTPES 파일 전송**:
-  - **FTP** 프로토콜 선택 후 세부 프로토콜(**FTP (일반)**, **FTPS (Implicit TLS)**, **FTPES (Explicit TLS)**)을 지정해 북마크 또는 간편 연결로 메인 탭(`SftpTabView`)에서 바로 열 수 있으며, macOS(NFD) 한글 파일명이 Windows/Linux 환경에서 자모 분리되지 않도록 **Linux 기준 UTF-8 NFC 정규화**를 자동 적용합니다.
+  - **FTP** 프로토콜 선택 후 세부 프로토콜(**FTP (일반)**, **FTPS (Implicit TLS)**, **FTPES (Explicit TLS)**)을 지정해 북마크 또는 간편 연결로 메인 탭(`SftpTabView`)에서 바로 열 수 있으며, 유휴 세션 유지(`NOOP` keepalive) 및 **Linux 기준 UTF-8 NFC 정규화**를 자동 적용합니다.
 - **데이터베이스 SQL 워크벤치 (`DbTabView`)**:
   - **PostgreSQL**, **MySQL**, **MariaDB**, **SQLite** 접속을 지원하며, 상단 SQL 편집기(`Ctrl+Enter` / `Cmd+Enter`) 실행 및 히스토리, 하단 `SELECT` 데이터 테이블(CSV 복사 포함) 또는 `INSERT`/`UPDATE`/DDL 완료 상태·영향받은 행 수·소요 시간(`ms`) 표시를 제공합니다.
 - **Serial (`tokio-serial`)**: 로컬 시리얼 포트(`COM*` / `/dev/tty*`) 자동 열거 및 Baud Rate / Data bits / Parity / Stop bits 설정.
@@ -30,8 +30,9 @@ Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `suppaftp` + `sqlx` + `
 - **하단 Broadcast 입력 (`Ctrl+Shift+M` / `Cmd+Shift+M`)**: **전체 세션 / 현재 화면 세션 / 선택된 세션** 3가지 모드로 Zero-Copy(`Bytes::clone`) 전송.
 - **워크스페이스 & 인코딩 유지**: 탭, 분할 비율, 패널 배치, 북마크별 고정 인코딩(`UTF-8`, `EUC-KR` 등)이 재실행 후에도 유지되며, 활성 세션이 있을 때 창 종료 확인창을 표시합니다.
 
-### 3. FileZilla 스타일 듀얼 팬 SFTP 창 & 중복 파일 처리
-- **독립 듀얼 팬 SFTP 창**: 세션 북마크에서 SSH 항목을 우클릭해 **SFTP 연결**을 선택하면, 좌측 로컬(트리+파일) / 우측 원격(트리+파일) / 하단 대기·실패·완료 전송 큐를 갖춘 독립 SFTP 창이 열립니다.
+### 3. 듀얼 팬 SFTP / FTP 파일 관리자 & 다중 선택·드래그 전송
+- **듀얼 팬 파일 관리자**: SSH 북마크 우클릭(**SFTP 연결**) 또는 **FTP/FTPS/FTPES** 연결 시 좌측 로컬·우측 원격·하단 전송 큐 창이 열리며, **드래그 영역 선택(Marquee)**, **`Shift+클릭` 범위 선택**, **`Ctrl/Cmd+클릭` 다중 선택**, 다중 항목 드래그 업로드/다운로드 및 우클릭 일괄 전송·삭제를 지원합니다.
+- **FTP CHMOD 지원 자동 감지**: 서버 접속 시 `SITE CHMOD` 지원 여부를 자동 판별해 미지원 서버에서는 **권한 변경** 메뉴를 자동으로 숨깁니다.
 - **고정 헤더 & 컬럼 비율 조절**: 스크롤 시 컬럼 헤더가 상단에 고정되며 구분선 드래그로 각 컬럼 너비를 자유롭게 조절할 수 있습니다.
 - **업로드 중복 파일 확인 및 세션 기억**: 원격 경로에 같은 이름의 파일이 있으면 **덮어쓰기**, **다른 이름으로 저장(`-1`, `-2` 자동 부여)**, **건너뛰기**를 묻고, 아래 체크박스를 선택하면 현재 SFTP 세션 동안 동일 선택이 자동 적용됩니다.
 
@@ -65,8 +66,8 @@ Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `suppaftp` + `sqlx` + `
 
 ## 빠른 실행 (Releases)
 
-- **Windows (`x86_64`)**: `.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트: 시작 알림 또는 설정 → 업데이트 / 제거: `uninstaller.exe`)
-- **macOS (`arm64` & `x86_64`)**: Apple Silicon(`arm64`) 또는 Intel(`x86_64`)용 `.tar.gz` 또는 `.zip` 압축 해제 후 `Ptyloom Terminal.app` 실행 (Ad-hoc 서명 적용 — 최초 실행 시 **시스템 설정 → 개인정보 보호 및 보안 → "확인 없이 열기"** 허용 / 제거: `./uninstaller`)
+- **Windows (`x86_64` & `arm64`)**: 아키텍처에 맞는 `.zip` 압축 해제 후 `ptyloom.exe` 실행 (업데이트: 시작 알림 또는 설정 → 업데이트 / 제거: `uninstaller.exe`)
+- **macOS Universal (`arm64` + `x86_64`)**: `ptyloom-v...-macos-universal.dmg`를 열어 `Ptyloom Terminal.app`을 Applications로 드래그 후 실행 (Ad-hoc 서명 적용 — 최초 실행 시 **시스템 설정 → 개인정보 보호 및 보안 → "확인 없이 열기"** 허용 / 제거: `./uninstaller`)
 - **Linux**: 추후 릴리즈에서 바이너리 배포 예정 (소스 빌드는 [README.md](README.md) 참조)
 
 ---

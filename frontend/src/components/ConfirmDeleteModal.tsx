@@ -60,18 +60,28 @@ export const ConfirmDeleteModal: React.FC = () => {
           )}
           {pendingDelete.kind === 'sftp' && (
             <p style={{ margin: 0, lineHeight: 1.55 }}>
-              {t('confirmDeleteSftpMsg', {
-                kind: pendingDelete.isDir ? t('remoteFolder') : t('remoteFile'),
-                name: pendingDelete.name,
-              })}
+              {pendingDelete.items && pendingDelete.items.length > 1
+                ? t('confirmDeleteSftpMultiMsg', {
+                    count: pendingDelete.items.length,
+                  })
+                : t('confirmDeleteSftpMsg', {
+                    kind: pendingDelete.isDir
+                      ? t('remoteFolder')
+                      : t('remoteFile'),
+                    name: pendingDelete.name,
+                  })}
             </p>
           )}
           {pendingDelete.kind === 'local-fs' && (
             <p style={{ margin: 0, lineHeight: 1.55 }}>
-              {t('confirmDeleteLocalMsg', {
-                kind: pendingDelete.isDir ? t('localFolder') : t('localFile'),
-                name: pendingDelete.name,
-              })}
+              {pendingDelete.items && pendingDelete.items.length > 1
+                ? t('confirmDeleteLocalMultiMsg', {
+                    count: pendingDelete.items.length,
+                  })
+                : t('confirmDeleteLocalMsg', {
+                    kind: pendingDelete.isDir ? t('localFolder') : t('localFile'),
+                    name: pendingDelete.name,
+                  })}
             </p>
           )}
         </div>

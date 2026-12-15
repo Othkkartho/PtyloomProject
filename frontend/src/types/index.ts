@@ -309,11 +309,13 @@ export interface MasterPasswordStatus {
 }
 
 export type RemoteOsKind = 'linux' | 'windows' | 'macos' | 'unknown';
+export type ChmodRecursiveMode = 'all' | 'files_only' | 'dirs_only';
 
 export interface SftpSessionInfo {
   home_dir: string;
   remote_os: RemoteOsKind;
   last_path?: string | null;
+  supports_chmod?: boolean;
 }
 
 export interface LocalUploadFile {
@@ -406,10 +408,14 @@ export type DragPayload =
   | { kind: 'folder'; folder: Folder }
   | { kind: 'dock-view'; viewId: DockViewId };
 
+export type QuickConnectProtocol = 'ssh' | 'sftp' | 'ftp' | 'ftps' | 'ftpes';
+
 export interface QuickSshPromptState {
   host: string;
   port: number;
   username: string;
+  quickProtocol?: QuickConnectProtocol;
+  ignoreCert?: boolean;
   reconnectPaneId?: string;
   bookmark?: Bookmark;
   connectMode?: 'terminal' | 'sftp' | 'drop-split';
@@ -454,6 +460,7 @@ export type PendingDeleteState =
       path: string;
       name: string;
       isDir: boolean;
+      items?: Array<{ path: string; name: string; isDir: boolean }>;
       onDone: () => void;
     }
   | {
@@ -461,6 +468,7 @@ export type PendingDeleteState =
       path: string;
       name: string;
       isDir: boolean;
+      items?: Array<{ path: string; name: string; isDir: boolean }>;
       onDone: () => void;
     };
 
@@ -518,6 +526,7 @@ export interface SftpTabItem {
   status: 'connecting' | 'connected' | 'closed' | 'error';
   errorMessage?: string;
   directFtpConfig?: FtpConnectionConfig | null;
+  directSftpConfig?: SessionConfig | null;
 }
 
 export interface DbTabItem {
