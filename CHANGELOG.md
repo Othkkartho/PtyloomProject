@@ -8,6 +8,12 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.9.3] - 2026-12-15
+
+### Fixed
+- **Prevent Windows Console (`cmd`) Window on Startup (`apps/desktop/src-tauri/src/main.rs`)**: Configured `#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]` so both debug and release desktop builds use the `WINDOWS_GUI` subsystem (`2`) instead of `WINDOWS_CUI` (`3`), preventing an extra `cmd`/console window from opening alongside the app.
+- **PE Subsystem Regression Test (`apps/desktop/src-tauri/tests/windows_subsystem.rs`)**: Added a PE header check verifying the built Windows desktop executable targets `IMAGE_SUBSYSTEM_WINDOWS_GUI`.
+
 ## [0.9.2] - 2026-12-15
 
 ### Added
