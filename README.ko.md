@@ -2,7 +2,7 @@
 
 > 언어: [English (Default)](README.md) | **한국어 (Korean)**
 
-Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `suppaftp` + `tokio-serial`) 기반 고성능 코어 엔진과 **Tauri v2** 데스크톱 앱으로 구동되는 멀티 프로토콜 터미널 에뮬레이터 및 세션 매니저입니다.
+Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `suppaftp`) 기반 고성능 코어 엔진과 **Tauri v2** 데스크톱 앱으로 구동되는 멀티 프로토콜 터미널 에뮬레이터 및 세션 매니저입니다.
 
 ![Ptyloom 분할 화면 워크스페이스 및 시작 시 자동 업데이트 알림](docs/images/01-workspace-split-update.png)
 
@@ -18,7 +18,6 @@ Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `suppaftp` + `tokio-ser
   - **간편 연결 (`Ctrl+Shift+E` / macOS `Cmd+Shift+E`)**: 북마크를 만들지 않고 **SSH / SFTP / FTP / FTPS / FTPES** 즉시 연결 (`user@host[:port]` 또는 `scheme://user@host:port`).
 - **FTP / FTPS / FTPES 파일 전송**:
   - **FTP** 프로토콜 선택 후 세부 프로토콜(**FTP (일반)**, **FTPS (Implicit TLS)**, **FTPES (Explicit TLS)**)을 지정해 북마크 또는 간편 연결로 메인 탭(`SftpTabView`)에서 바로 열 수 있으며, 유휴 세션 유지(`NOOP` keepalive) 및 **Linux 기준 UTF-8 NFC 정규화**를 자동 적용합니다.
-- **Serial (`tokio-serial`)**: 로컬 시리얼 포트(`COM*` / `/dev/tty*`) 자동 열거 및 Baud Rate / Data bits / Parity / Stop bits 설정.
 - **Telnet (`tokio::net`)**: RFC 854 IAC 협상 및 NAWS 창 크기 동기화.
 - **동적 북마크 프로토콜 필터링**: 사이드바에 저장된 북마크에 실제 존재하는 프로토콜(예: **전체 / SSH / FTP**)만 필터로 표시해 상단 공간을 깔끔하게 유지합니다.
 
@@ -45,7 +44,7 @@ Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `suppaftp` + `tokio-ser
 
 ### 5. 시작 시 자동 업데이트 알림 & 커스터마이징
 - **자동 업데이트 알림 & 원클릭 확인**: 앱 시작(잠금 해제) 시 GitHub Releases에서 새 버전을 자동 확인해 우측 하단에 **`업데이트가 가능합니다`** 알림을 띄우고, 클릭 시 설정에 들어가지 않고 바로 **`업데이트 하시겠습니까?`** 확인창에서 업데이트를 실행할 수 있습니다.
-- **터미널 설정 (`Ctrl+,` / `Cmd+,`)**: 검색 지원 **일반 / 외형 / 터미널 / 보안 / 업데이트** 탭, OS 시스템 폰트 및 폰트 크기 검색 콤보박스, 기본 4종 + 커스텀 4종 색깔 템플릿, 내장 사용자 매뉴얼(`F1`)을 제공합니다.
+- **터미널 설정 (`Ctrl+,` / `Cmd+,`)**: 검색 지원 **일반 / 외형 / 터미널 / 보안 / 업데이트** 탭, OS 시스템 폰트(등록된 다국어 폰트명 우선 표시) 및 폰트 크기 검색 콤보박스, 기본 6종(Light 3종 + Dark 3종) + 커스텀 6종 색깔 템플릿, 내장 사용자 매뉴얼(`F1`)을 제공합니다.
 
 | 시작 업데이트 확인창 | 외형 설정 및 폰트 크기 콤보박스 |
 |---|---|

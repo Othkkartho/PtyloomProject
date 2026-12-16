@@ -2,7 +2,7 @@
 
 > Language: **English (Default)** | [한국어 (Korean)](README.ko.md)
 
-Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator and session manager powered by a **Rust** core engine (`tokio`, `portable-pty`, `russh`, `russh-sftp`, `suppaftp`, `tokio-serial`) and **Tauri v2** desktop shell.
+Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator and session manager powered by a **Rust** core engine (`tokio`, `portable-pty`, `russh`, `russh-sftp`, `suppaftp`) and **Tauri v2** desktop shell.
 
 ![Ptyloom Multi-Pane Workspace and Startup Update Notification](docs/images/01-workspace-split-update.png)
 
@@ -18,7 +18,6 @@ Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator a
   - **Quick Connect (`Ctrl+Shift+E` / `Cmd+Shift+E`)**: Ad-hoc **SSH**, **SFTP**, **FTP**, **FTPS**, and **FTPES** connections (`user@host[:port]` or `scheme://user@host:port`) without modifying bookmarks.
 - **FTP, FTPS & FTPES File Transfers**:
   - Bookmark or directly connect via **FTP** with sub-protocol selection for **FTP (Plain)**, **FTPS (Implicit TLS)**, or **FTPES (Explicit TLS)** and open directly in a main-workspace transfer tab (`SftpTabView`), with background `NOOP` keep-alive and **Linux-standard UTF-8 NFC filename normalization** so macOS NFD Hangul filenames transfer without Jamo separation.
-- **Serial (`tokio-serial`)**: Auto-enumerates local COM / `ttyUSB` serial ports with configurable baud rate, data bits, parity, and stop bits.
 - **Telnet (`tokio::net`)**: RFC 854 IAC negotiation and NAWS window resize synchronization.
 - **Dynamic Bookmark Protocol Filtering**: Filter session bookmarks in the sidebar by keyword and by the protocols actually present in your saved bookmarks (showing **`All`** plus active protocol pills).
 
@@ -44,7 +43,7 @@ Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator a
 
 ### 5. Customization, In-App Auto-Update & Startup Notification
 - **Startup Update Check & One-Click Prompt**: Automatically checks GitHub Releases on unlock and shows a clickable bottom-right badge (`Update available: vX.Y.Z`) when a release is ready—click to open the **Do you want to update?** confirmation dialog directly without entering Settings.
-- **Obsidian-Style Settings (`Ctrl+,` / `Cmd+,`)**: Searchable **General**, **Appearance**, **Terminal**, **Security**, and **Updates** categories, searchable OS font and font-size comboboxes, 4 built-in themes (**GitHub Light**, **Pure White**, **Tokyo Night**, **Dracula**) + up to **4 Custom Color Templates**, and built-in **User Manual (`F1`)**.
+- **Obsidian-Style Settings (`Ctrl+,` / `Cmd+,`)**: Searchable **General**, **Appearance**, **Terminal**, **Security**, and **Updates** categories, searchable OS font (with OS-registered localized names) and font-size comboboxes, 6 built-in themes (**GitHub Light**, **Pure White**, **Catppuccin Latte**, **Tokyo Night**, **Dracula**, **Nord**) + up to **6 Custom Color Templates**, and built-in **User Manual (`F1`)**.
 
 | Startup Update Confirmation | Settings Appearance & Font Combobox |
 |---|---|
@@ -94,7 +93,7 @@ PtyloomProject/
 ├── docs/                       # Architecture, streaming, security, user manual, and screenshots
 ├── crates/
 │   ├── ptyloom-protocol/       # Shared DTOs, session/bookmark/settings/workspace models
-│   ├── ptyloom-core/           # SessionManager, Coalescer, fonts, local_fs, updater, PTY/SSH/SFTP/Serial/Telnet
+│   ├── ptyloom-core/           # SessionManager, Coalescer, fonts, local_fs, updater, PTY/SSH/SFTP/FTP/Telnet
 │   └── ptyloom-storage/        # SQLite bookmarks/settings/workspace/known_hosts + Keyring AES-256-GCM Vault
 ├── apps/
 │   ├── desktop/                # Tauri v2 desktop host (main window, standalone SFTP windows, native menu)
