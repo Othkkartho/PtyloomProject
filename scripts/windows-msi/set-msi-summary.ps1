@@ -31,7 +31,7 @@ try {
         2 = 'Othkkartho.Ptyloom'                  # Title
         3 = 'Ptyloom'                             # Subject / Display Name
         4 = 'Othkkartho'                          # Author / Publisher
-        6 = 'SSH, FTP, and DB connection client'  # Comments / Description
+        6 = 'SSH and FTP connection client'  # Comments / Description
     }
 
     foreach ($entry in $summaryValues.GetEnumerator()) {

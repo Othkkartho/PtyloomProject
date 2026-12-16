@@ -12,6 +12,6 @@
       </Component>
     </ComponentGroup>
     <Property Id="PackageName" Value="Othkkartho.Ptyloom" />
-    <Property Id="ARPCOMMENTS" Value="SSH, FTP, and DB connection client" />
+    <Property Id="ARPCOMMENTS" Value="SSH and FTP connection client" />
   </Fragment>
 </Wix>

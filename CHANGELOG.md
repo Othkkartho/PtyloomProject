@@ -8,6 +8,15 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.9.5] - 2026-12-16
+
+### Removed
+- **Database Connection & SQL Workbench**: Completely removed database session support (PostgreSQL, MySQL/MariaDB, SQLite), `DbTabView`, SQL query execution/result views, `sqlx-*` workspace crates, Tauri database commands, and DB bookmark filter/quick-connect options so Ptyloom stays focused on terminal and file-transfer protocols.
+- **Legacy Database Bookmark Filtering**: `ptyloom-storage` now filters out any legacy `db`/`database` bookmarks when loading bookmark trees and rejects creating or importing new database bookmarks.
+
+### Changed
+- **Package & App Metadata (`0.9.5`)**: Bumped workspace, desktop, and frontend versions to `0.9.5` and updated Windows MSI metadata description to `SSH and FTP connection client`.
+
 ## [0.9.4] - 2026-12-16
 
 ### Added

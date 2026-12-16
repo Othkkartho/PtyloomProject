@@ -7,13 +7,13 @@
     Scope="perMachine">
     <SummaryInformation
       Description="Ptyloom"
-      Comments="SSH, FTP, and DB connection client" />
+      Comments="SSH and FTP connection client" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of Ptyloom is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="AppIcon.ico" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
     <Property Id="PackageName" Value="Othkkartho.Ptyloom" />
-    <Property Id="ARPCOMMENTS" Value="SSH, FTP, and DB connection client" />
+    <Property Id="ARPCOMMENTS" Value="SSH and FTP connection client" />
 
     <Feature Id="MainFeature" Title="Ptyloom" Level="1">
       <ComponentGroupRef Id="AppComponents" />
@@ -43,7 +43,7 @@
         <Shortcut
           Id="StartMenuShortcut"
           Name="Ptyloom"
-          Description="SSH, FTP, and DB connection client"
+          Description="SSH and FTP connection client"
           Target="[INSTALLFOLDER]ptyloom.exe"
           WorkingDirectory="INSTALLFOLDER"
           Icon="AppIcon.ico" />
