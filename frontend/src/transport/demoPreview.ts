@@ -102,18 +102,6 @@ const DEMO_BOOKMARKS: Bookmark[] = [
     port_forwards: [],
     notes: '',
   },
-  {
-    id: 'bm-serial',
-    folder_id: null,
-    name: 'Switch Console (COM3)',
-    protocol: 'serial',
-    serial_port: 'COM3',
-    baud_rate: 115200,
-    encoding: 'utf-8',
-    sort_order: 1,
-    port_forwards: [],
-    notes: '',
-  },
 ];
 
 const DEMO_LOCAL_ENTRIES: LocalFsEntry[] = [
@@ -372,20 +360,18 @@ export class DemoPreviewTransport implements AppTransport {
   }
   async setMasterPassword(): Promise<void> {}
   async disableMasterPassword(): Promise<void> {}
-  async listSerialPorts(): Promise<string[]> {
-    return ['COM3', 'COM4'];
-  }
-  async listSystemFonts(): Promise<string[]> {
+  async listSystemFonts(): Promise<import('../types').SystemFontInfo[]> {
     return [
-      'Cascadia Code',
-      'Consolas',
-      'D2Coding',
-      'Fira Code',
-      'JetBrains Mono',
-      'JetBrainsMono Nerd Font',
-      'Menlo',
-      'Monaco',
-      'monospace',
+      { family: 'Cascadia Code' },
+      { family: 'Consolas' },
+      { family: 'D2Coding' },
+      { family: 'Fira Code' },
+      { family: 'JetBrains Mono' },
+      { family: 'JetBrainsMono Nerd Font' },
+      { family: 'Malgun Gothic', localized_names: { ko: '맑은 고딕', en: 'Malgun Gothic' } },
+      { family: 'Menlo' },
+      { family: 'Monaco' },
+      { family: 'monospace' },
     ];
   }
   async confirmAppExit(): Promise<void> {}

@@ -896,9 +896,7 @@ export const Sidebar: React.FC = () => {
                     ? 'FTP'
                     : filterId === 'local_pty'
                       ? t('filterLocal')
-                      : filterId === 'telnet'
-                        ? 'Telnet'
-                        : 'Serial';
+                      : 'Telnet';
             return (
               <button
                 key={filterId}

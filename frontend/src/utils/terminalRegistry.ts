@@ -43,11 +43,6 @@ export interface AttachCallbacks {
 
 const registry = new Map<string, RegistryEntry>();
 
-let liveInteractionSettings = {
-  copyOnSelect: true,
-  rightClickPaste: true,
-};
-
 async function copyTextToClipboard(text: string): Promise<void> {
   if (!text) return;
   try {
@@ -137,11 +132,6 @@ export function ensureAndAttachTerminal(
   settings: AppSettings,
   callbacks: AttachCallbacks
 ): void {
-  liveInteractionSettings = {
-    copyOnSelect: settings.copy_on_select ?? true,
-    rightClickPaste: settings.right_click_paste ?? true,
-  };
-
   const existing = registry.get(paneId);
   if (existing && !existing.disposed) {
     if (existing.hostEl.parentElement !== container) {
@@ -233,10 +223,10 @@ export function ensureAndAttachTerminal(
   };
 
   const onMouseUp = () => {
-    if (!liveInteractionSettings.copyOnSelect || entry.disposed) return;
+    if (entry.disposed) return;
     // Defer one tick so xterm finalizes double/triple-click selection
     window.setTimeout(() => {
-      if (entry.disposed || !liveInteractionSettings.copyOnSelect) return;
+      if (entry.disposed) return;
       const selected = entry.term.getSelection();
       if (selected) {
         void copyTextToClipboard(selected);
@@ -245,7 +235,7 @@ export function ensureAndAttachTerminal(
   };
 
   const onContextMenu = (e: MouseEvent) => {
-    if (!liveInteractionSettings.rightClickPaste || entry.disposed) return;
+    if (entry.disposed) return;
     e.preventDefault();
     if (!navigator.clipboard?.readText) return;
     void navigator.clipboard
@@ -304,8 +294,7 @@ export function ensureAndAttachTerminal(
     cols: Math.max(2, term.cols),
     rows: Math.max(2, term.rows),
   };
-  const effectiveConfig: SessionConfig =
-    config.protocol === 'serial' ? config : { ...config, size: initialSize };
+  const effectiveConfig: SessionConfig = { ...config, size: initialSize };
 
   transport
     .createSession(
@@ -428,10 +417,6 @@ export function exportTerminalLog(paneId: string): string | null {
 }
 
 export function applySettingsToAllTerminals(settings: AppSettings): void {
-  liveInteractionSettings = {
-    copyOnSelect: settings.copy_on_select ?? true,
-    rightClickPaste: settings.right_click_paste ?? true,
-  };
   const theme = getThemePreset(settings.theme, settings.custom_themes);
   registry.forEach((entry, paneId) => {
     if (entry.disposed) return;

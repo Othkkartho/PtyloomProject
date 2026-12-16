@@ -1,7 +1,15 @@
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SystemFontInfo {
+    pub family: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localized_names: BTreeMap<String, String>,
+}
 
 const MAX_SCAN_DEPTH: usize = 4;
 const MAX_NUM_TABLES: u16 = 256;
@@ -59,7 +67,7 @@ fn decode_name_bytes(platform_id: u16, encoding_id: u16, bytes: &[u8]) -> Option
     Some(trimmed.to_string())
 }
 
-fn parse_name_table(data: &[u8]) -> Option<String> {
+fn parse_name_table(data: &[u8]) -> Option<SystemFontInfo> {
     if data.len() < 6 {
         return None;
     }
@@ -71,6 +79,8 @@ fn parse_name_table(data: &[u8]) -> Option<String> {
 
     let mut best_id16: Option<(u8, String)> = None;
     let mut best_id1: Option<(u8, String)> = None;
+    let mut loc_id16: BTreeMap<&'static str, String> = BTreeMap::new();
+    let mut loc_id1: BTreeMap<&'static str, String> = BTreeMap::new();
 
     for i in 0..count {
         let rec_start = 6 + i * 12;
@@ -110,14 +120,43 @@ fn parse_name_table(data: &[u8]) -> Option<String> {
             &mut best_id1
         };
         if target.as_ref().is_none_or(|(p, _)| priority > *p) {
-            *target = Some((priority, text));
+            *target = Some((priority, text.clone()));
+        }
+
+        if platform_id == 3 {
+            let lang_code = match language_id {
+                0x0412 => Some("ko"),
+                0x0409 | 0x0809 => Some("en"),
+                _ => None,
+            };
+            if let Some(code) = lang_code {
+                let loc_map = if name_id == 16 {
+                    &mut loc_id16
+                } else {
+                    &mut loc_id1
+                };
+                loc_map.entry(code).or_insert(text);
+            }
         }
     }
 
-    best_id16.or(best_id1).map(|(_, name)| name)
+    let family = best_id16.or(best_id1).map(|(_, name)| name)?;
+    let mut localized_names = BTreeMap::new();
+    for code in ["ko", "en"] {
+        if let Some(name) = loc_id16.get(code).or_else(|| loc_id1.get(code)) {
+            if !name.trim().is_empty() {
+                localized_names.insert(code.to_string(), name.clone());
+            }
+        }
+    }
+
+    Some(SystemFontInfo {
+        family,
+        localized_names,
+    })
 }
 
-fn parse_sfnt_face<R: Read + Seek>(reader: &mut R, offset: u64) -> Option<String> {
+fn parse_sfnt_face<R: Read + Seek>(reader: &mut R, offset: u64) -> Option<SystemFontInfo> {
     reader.seek(SeekFrom::Start(offset)).ok()?;
     let mut tag = [0u8; 4];
     reader.read_exact(&mut tag).ok()?;
@@ -158,8 +197,8 @@ fn parse_sfnt_face<R: Read + Seek>(reader: &mut R, offset: u64) -> Option<String
     parse_name_table(&buf)
 }
 
-/// Extracts font family names from an OpenType/TrueType/TTC stream.
-pub fn extract_font_families_from_reader<R: Read + Seek>(reader: &mut R) -> Vec<String> {
+/// Extracts font family metadata (canonical and localized names) from an OpenType/TrueType/TTC stream.
+pub fn extract_font_infos_from_reader<R: Read + Seek>(reader: &mut R) -> Vec<SystemFontInfo> {
     if reader.seek(SeekFrom::Start(0)).is_err() {
         return Vec::new();
     }
@@ -183,25 +222,41 @@ pub fn extract_font_families_from_reader<R: Read + Seek>(reader: &mut R) -> Vec<
             };
             offsets.push(off as u64);
         }
-        let mut families = Vec::new();
+        let mut infos = Vec::new();
         for off in offsets {
-            if let Some(name) = parse_sfnt_face(reader, off) {
-                families.push(name);
+            if let Some(info) = parse_sfnt_face(reader, off) {
+                infos.push(info);
             }
         }
-        return families;
+        return infos;
     }
 
     parse_sfnt_face(reader, 0).into_iter().collect()
 }
 
-/// Extracts font family names from a font file path.
-pub fn extract_font_families_from_file(path: &Path) -> Vec<String> {
+/// Extracts font family names from an OpenType/TrueType/TTC stream.
+pub fn extract_font_families_from_reader<R: Read + Seek>(reader: &mut R) -> Vec<String> {
+    extract_font_infos_from_reader(reader)
+        .into_iter()
+        .map(|f| f.family)
+        .collect()
+}
+
+/// Extracts font family metadata from a font file path.
+pub fn extract_font_infos_from_file(path: &Path) -> Vec<SystemFontInfo> {
     let Ok(file) = File::open(path) else {
         return Vec::new();
     };
     let mut reader = BufReader::new(file);
-    extract_font_families_from_reader(&mut reader)
+    extract_font_infos_from_reader(&mut reader)
+}
+
+/// Extracts font family names from a font file path.
+pub fn extract_font_families_from_file(path: &Path) -> Vec<String> {
+    extract_font_infos_from_file(path)
+        .into_iter()
+        .map(|f| f.family)
+        .collect()
 }
 
 fn platform_font_dirs() -> Vec<PathBuf> {
@@ -246,7 +301,12 @@ fn platform_font_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn scan_font_dir(dir: &Path, depth: usize, visited_dirs: &mut HashSet<PathBuf>, out: &mut BTreeMap<String, String>) {
+fn scan_font_dir(
+    dir: &Path,
+    depth: usize,
+    visited_dirs: &mut HashSet<PathBuf>,
+    out: &mut BTreeMap<String, SystemFontInfo>,
+) {
     if depth > MAX_SCAN_DEPTH || !dir.is_dir() {
         return;
     }
@@ -270,15 +330,24 @@ fn scan_font_dir(dir: &Path, depth: usize, visited_dirs: &mut HashSet<PathBuf>, 
         };
         let lower_ext = ext.to_ascii_lowercase();
         if matches!(lower_ext.as_str(), "ttf" | "otf" | "ttc") {
-            for family in extract_font_families_from_file(&path) {
-                out.entry(family.to_lowercase()).or_insert(family);
+            for info in extract_font_infos_from_file(&path) {
+                out.entry(info.family.to_lowercase())
+                    .and_modify(|existing| {
+                        for (lang, loc_name) in &info.localized_names {
+                            existing
+                                .localized_names
+                                .entry(lang.clone())
+                                .or_insert_with(|| loc_name.clone());
+                        }
+                    })
+                    .or_insert(info);
             }
         }
     }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn linux_fc_list_fallback(out: &mut BTreeMap<String, String>) {
+fn linux_fc_list_fallback(out: &mut BTreeMap<String, SystemFontInfo>) {
     let Ok(output) = std::process::Command::new("fc-list")
         .args([":", "family"])
         .output()
@@ -293,15 +362,18 @@ fn linux_fc_list_fallback(out: &mut BTreeMap<String, String>) {
         for part in line.split(',') {
             let name = part.trim();
             if !name.is_empty() && !name.starts_with('.') && !name.starts_with('@') {
-                out.entry(name.to_lowercase()).or_insert_with(|| name.to_string());
+                out.entry(name.to_lowercase()).or_insert_with(|| SystemFontInfo {
+                    family: name.to_string(),
+                    localized_names: BTreeMap::new(),
+                });
             }
         }
     }
 }
 
-/// Discovers installed OS system font families, sorted alphabetically.
-pub fn list_system_fonts() -> Vec<String> {
-    let mut found: BTreeMap<String, String> = BTreeMap::new();
+/// Discovers installed OS system font families with optional OS-registered localized names.
+pub fn list_system_fonts() -> Vec<SystemFontInfo> {
+    let mut found: BTreeMap<String, SystemFontInfo> = BTreeMap::new();
     let mut visited_dirs = HashSet::new();
 
     for dir in platform_font_dirs() {
@@ -314,7 +386,13 @@ pub fn list_system_fonts() -> Vec<String> {
     }
 
     if found.is_empty() {
-        return FALLBACK_FONTS.iter().map(|s| (*s).to_string()).collect();
+        return FALLBACK_FONTS
+            .iter()
+            .map(|s| SystemFontInfo {
+                family: (*s).to_string(),
+                localized_names: BTreeMap::new(),
+            })
+            .collect();
     }
 
     found.into_values().collect()
@@ -412,5 +490,33 @@ mod tests {
         let mut cursor = Cursor::new(ttc);
         let families = extract_font_families_from_reader(&mut cursor);
         assert_eq!(families, vec!["Cascadia Mono", "Menlo"]);
+    }
+
+    #[test]
+    fn localized_font_name_extracts_korean_when_registered() {
+        let name_table = build_name_table(&[
+            (3, 1, 0x0409, 1, encode_utf16_be("Malgun Gothic")),
+            (3, 1, 0x0412, 1, encode_utf16_be("맑은 고딕")),
+        ]);
+        let sfnt = build_minimal_sfnt(&name_table, 0);
+        let mut cursor = Cursor::new(sfnt);
+        let infos = extract_font_infos_from_reader(&mut cursor);
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].family, "Malgun Gothic");
+        assert_eq!(
+            infos[0].localized_names.get("ko").map(String::as_str),
+            Some("맑은 고딕")
+        );
+        assert_eq!(
+            infos[0].localized_names.get("en").map(String::as_str),
+            Some("Malgun Gothic")
+        );
+
+        let en_only = build_name_table(&[(3, 1, 0x0409, 1, encode_utf16_be("Consolas"))]);
+        let sfnt_en = build_minimal_sfnt(&en_only, 0);
+        let mut cursor_en = Cursor::new(sfnt_en);
+        let infos_en = extract_font_infos_from_reader(&mut cursor_en);
+        assert_eq!(infos_en[0].family, "Consolas");
+        assert!(infos_en[0].localized_names.get("ko").is_none());
     }
 }

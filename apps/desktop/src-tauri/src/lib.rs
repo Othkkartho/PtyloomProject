@@ -336,7 +336,6 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::verify_master_password,
             commands::set_master_password,
             commands::disable_master_password,
-            commands::list_serial_ports,
             commands::list_system_fonts,
             commands::confirm_app_exit,
             commands::sftp_list_dir,

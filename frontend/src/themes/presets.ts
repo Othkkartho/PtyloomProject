@@ -20,7 +20,7 @@ export interface ThemePreset {
   xterm: ITheme;
 }
 
-export const MAX_CUSTOM_TEMPLATES = 4;
+export const MAX_CUSTOM_TEMPLATES = 6;
 
 export const THEME_PRESETS: ThemePreset[] = [
   {
@@ -102,6 +102,45 @@ export const THEME_PRESETS: ThemePreset[] = [
     },
   },
   {
+    id: 'catppuccin-latte',
+    name: 'Catppuccin Latte',
+    isLight: true,
+    ui: {
+      bgBase: '#eff1f5',
+      bgSurface: '#e6e9ef',
+      bgElevated: '#ffffff',
+      border: '#ccd0da',
+      textPrimary: '#4c4f69',
+      textMuted: '#6c6f85',
+      accent: '#1e66f5',
+      accentText: '#ffffff',
+      broadcast: '#fe640b',
+      danger: '#d20f39',
+    },
+    xterm: {
+      background: '#eff1f5',
+      foreground: '#4c4f69',
+      cursor: '#dc8a78',
+      selectionBackground: '#acb0be',
+      black: '#5c5f77',
+      red: '#d20f39',
+      green: '#40a02b',
+      yellow: '#df8e1d',
+      blue: '#1e66f5',
+      magenta: '#8839ef',
+      cyan: '#179299',
+      white: '#acb0be',
+      brightBlack: '#6c6f85',
+      brightRed: '#d20f39',
+      brightGreen: '#40a02b',
+      brightYellow: '#df8e1d',
+      brightBlue: '#1e66f5',
+      brightMagenta: '#8839ef',
+      brightCyan: '#179299',
+      brightWhite: '#bcc0cc',
+    },
+  },
+  {
     id: 'tokyo-night',
     name: 'Tokyo Night',
     ui: {
@@ -175,6 +214,44 @@ export const THEME_PRESETS: ThemePreset[] = [
       brightMagenta: '#ff92df',
       brightCyan: '#a4ffff',
       brightWhite: '#ffffff',
+    },
+  },
+  {
+    id: 'nord',
+    name: 'Nord',
+    ui: {
+      bgBase: '#242933',
+      bgSurface: '#2e3440',
+      bgElevated: '#3b4252',
+      border: '#4c566a',
+      textPrimary: '#eceff4',
+      textMuted: '#88c0d0',
+      accent: '#88c0d0',
+      accentText: '#2e3440',
+      broadcast: '#d08770',
+      danger: '#bf616a',
+    },
+    xterm: {
+      background: '#2e3440',
+      foreground: '#d8dee9',
+      cursor: '#eceff4',
+      selectionBackground: '#4c566a',
+      black: '#3b4252',
+      red: '#bf616a',
+      green: '#a3be8c',
+      yellow: '#ebcb8b',
+      blue: '#81a1c1',
+      magenta: '#b48ead',
+      cyan: '#88c0d0',
+      white: '#e5e9f0',
+      brightBlack: '#4c566a',
+      brightRed: '#bf616a',
+      brightGreen: '#a3be8c',
+      brightYellow: '#ebcb8b',
+      brightBlue: '#81a1c1',
+      brightMagenta: '#b48ead',
+      brightCyan: '#8fbcbb',
+      brightWhite: '#eceff4',
     },
   },
 ];
@@ -261,11 +338,13 @@ export function getThemePreset(
   const builtIn = THEME_PRESETS.find((t) => t.id === themeId);
   if (builtIn) return builtIn;
 
-  // Map legacy v0.3.0 light themes to GitHub Light, others to Tokyo Night
-  if (
-    themeId === 'solarized-light' ||
-    themeId === 'catppuccin-latte-white'
-  ) {
+  // Map legacy v0.3.0 light themes to built-in light presets, others to Tokyo Night
+  if (themeId === 'catppuccin-latte-white') {
+    return (
+      THEME_PRESETS.find((t) => t.id === 'catppuccin-latte') ?? THEME_PRESETS[0]
+    );
+  }
+  if (themeId === 'solarized-light') {
     return THEME_PRESETS[0];
   }
   return THEME_PRESETS.find((t) => t.id === 'tokyo-night') ?? THEME_PRESETS[0];

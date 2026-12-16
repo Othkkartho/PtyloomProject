@@ -61,7 +61,7 @@ pub struct AppState {
     pub unlocked: AtomicBool,
     pub allow_close: AtomicBool,
     pub frontend_ready: AtomicBool,
-    pub cached_fonts: tokio::sync::OnceCell<Vec<String>>,
+    pub cached_fonts: tokio::sync::OnceCell<Vec<ptyloom_core::SystemFontInfo>>,
     pub sftp_windows: DashMap<SessionId, SftpWindowMeta>,
     pub dual_sftp_windows: DashMap<String, DualSftpWindowMeta>,
 }
@@ -397,12 +397,9 @@ pub fn disable_master_password(
 }
 
 #[tauri::command]
-pub fn list_serial_ports(state: State<'_, AppState>) -> Vec<String> {
-    state.sessions.list_serial_ports()
-}
-
-#[tauri::command]
-pub async fn list_system_fonts(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+pub async fn list_system_fonts(
+    state: State<'_, AppState>,
+) -> Result<Vec<ptyloom_core::SystemFontInfo>, String> {
     let fonts = state
         .cached_fonts
         .get_or_try_init(|| async {

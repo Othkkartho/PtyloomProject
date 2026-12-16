@@ -2,9 +2,13 @@ export type SessionId = number;
 export type ProtocolType =
   | 'local_pty'
   | 'ssh'
-  | 'serial'
   | 'telnet'
   | 'ftp';
+
+export interface SystemFontInfo {
+  family: string;
+  localized_names?: Record<string, string>;
+}
 
 export type FtpTlsMode = 'none' | 'explicit' | 'implicit';
 
@@ -52,17 +56,6 @@ export type SessionConfig =
       keepalive_interval_secs?: number | null;
     }
   | {
-      protocol: 'serial';
-      port_name: string;
-      baud_rate: number;
-      data_bits?: number;
-      parity?: 'none' | 'odd' | 'even';
-      stop_bits?: number;
-      encoding?: string;
-      startup_command?: string | null;
-      keepalive_interval_secs?: number | null;
-    }
-  | {
       protocol: 'telnet';
       host: string;
       port: number;
@@ -98,8 +91,6 @@ export interface Bookmark {
   username?: string | null;
   shell?: string | null;
   cwd?: string | null;
-  serial_port?: string | null;
-  baud_rate?: number | null;
   auth_type?: SshAuthType | null;
   key_path?: string | null;
   credential_id?: string | null;
@@ -223,8 +214,6 @@ export interface SavedPaneNode {
   key_path?: string | null;
   shell?: string | null;
   cwd?: string | null;
-  serial_port?: string | null;
-  baud_rate?: number | null;
   encoding: string;
   startup_command?: string | null;
   keepalive_interval_secs?: number | null;
@@ -394,8 +383,6 @@ export interface SaveFromPaneDraft {
   username?: string;
   shell?: string;
   cwd?: string;
-  serial_port?: string;
-  baud_rate?: number;
   encoding?: string;
   startup_command?: string;
   keepalive_interval_secs?: number;

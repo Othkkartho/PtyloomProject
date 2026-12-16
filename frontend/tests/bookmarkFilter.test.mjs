@@ -74,11 +74,12 @@ test('getAvailableProtocolFilters returns only protocols present in bookmarks pl
   );
   assert.deepEqual(
     getAvailableProtocolFilters([
-      { protocol: 'serial' },
+      { protocol: 'telnet' },
       { protocol: 'ftps' },
       { protocol: 'ssh' },
+      { protocol: 'serial' },
     ]),
-    ['all', 'ssh', 'ftp', 'serial']
+    ['all', 'ssh', 'ftp', 'telnet']
   );
 });
 

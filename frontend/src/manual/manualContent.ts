@@ -38,7 +38,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
     title: '2. Multi-Protocol & Quick SSH',
     badge: 'Protocols',
     summary:
-      'Connect quickly using Quick SSH or create structured bookmarks across Local PTY, SSH/SFTP, Serial, and Telnet.',
+      'Connect quickly using Quick Connect or create structured bookmarks across Local PTY, SSH/SFTP, FTP/FTPS/FTPES, and Telnet.',
     blocks: [
       {
         heading: 'Quick SSH Connect (user@host)',
@@ -57,7 +57,6 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
         body: [
           'Local PTY: Windows (PowerShell/CMD), macOS (Zsh), Linux (Bash) or custom shell and working directory.',
           'SSH: Supports None (no authentication), Password (prompts on connect if left blank and automatically saves the password to the bookmark once connected), and Private Key (optional passphrase) authentication with keepalive.',
-          'Serial: Auto-enumerates COM / ttyUSB ports with configurable baud rate.',
           'Telnet: Supports RFC 854 IAC negotiation and NAWS window resizing.',
         ],
       },
@@ -75,7 +74,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
         body: [
           'Drag tabs directly along the top tab bar to reorder them, or drag any tab, terminal header, or bookmark onto another pane edge (left/right/top/bottom) to split recursively without pane limits (or center to swap). Drop a pane header onto the top tab bar to detach into a new tab.',
           'Switch focus freely between split panes using Ctrl+Up / Down / Left / Right (Cmd+Arrow on macOS).',
-          'Mouse Interaction (configurable in Terminal Settings -> General): Auto-copy selected text on drag release, and right-click to paste from the clipboard.',
+          'Mouse Interaction: Automatically copies selected terminal text on drag release, and right-clicking inside a terminal pastes from the clipboard.',
         ],
       },
       {
@@ -143,8 +142,8 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
         heading: 'Searchable Categories (General · Appearance · Terminal · Security · Updates)',
         body: [
           'Use the top-left search box in Terminal Settings (Ctrl+,) to search across all categories and jump directly to any setting.',
-          'General & Terminal: Choose UI Language (English / 한국어), Close Behavior, global Keep-Alive interval (inherited by sessions without an override), Cursor style/blink, Scrollback, and Mouse Interaction.',
-          'Appearance: Filter installed OS fonts and font size, toggle ligatures, choose from 4 built-in Color Templates (GitHub Light, Pure White, Tokyo Night, Dracula), or create up to 4 Custom Templates.',
+          'General & Terminal: Choose UI Language (English / 한국어), Close Behavior, global Keep-Alive interval (inherited by sessions without an override), Cursor style/blink, and Scrollback.',
+          'Appearance: Filter installed OS fonts (showing OS-registered localized names when available) and font size, choose from 6 built-in Color Templates (GitHub Light, Pure White, Catppuccin Latte, Tokyo Night, Dracula, Nord), or create up to 6 Custom Templates.',
           'Security & Updates: Ptyloom checks for updates automatically on startup and shows a clickable bottom-right badge when a new release is ready (click to confirm and install directly). You can also manage Master Password lock, reset sessions, or check updates manually in Settings.',
         ],
       },
@@ -224,7 +223,6 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         body: [
           'Local PTY: Windows(PowerShell/CMD), macOS(Zsh), Linux(Bash) 기본 쉘 또는 사용자 지정 쉘/작업 폴더.',
           'SSH: 인증 방식 없음, 비밀번호(미입력 시 연결 시점 입력창 표시 후 연결 성공 시 북마크 자동 저장), 개인키(Passphrase 포함) 인증과 Keepalive 지원.',
-          'Serial: 연결된 COM / ttyUSB 포트를 자동 열거하고 Baud Rate를 지정해 접속.',
           'Telnet: RFC 854 IAC 협상 및 NAWS 창 크기 동기화 지원.',
         ],
       },
@@ -241,7 +239,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         body: [
           '상단 탭 바에서 탭을 드래그해 순서를 자유롭게 재배치할 수 있으며, 탭이나 터미널 헤더, 북마크를 다른 패인 가장자리에 놓으면 개수 제한 없이 계속 화면을 분할할 수 있습니다.',
           'Ctrl+방향키(상/하/좌/우, macOS: Cmd+방향키)로 분할된 세션 창 사이를 자유롭게 이동해 포커스를 전환할 수 있습니다.',
-          '터미널 설정 → 일반 탭의 [마우스 인터랙션]에서 드래그 선택 시 자동 복사 및 우클릭 붙여넣기를 각각 ON/OFF 할 수 있습니다.',
+          '마우스 인터랙션: 터미널에서 텍스트를 드래그 선택하면 자동으로 클립보드에 복사되며, 우클릭 시 클립보드 내용을 즉시 붙여넣습니다.',
         ],
       },
       {
@@ -304,8 +302,8 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         heading: '검색 지원 카테고리 (일반 · 외형 · 터미널 · 보안 · 업데이트)',
         body: [
           '터미널 설정(Ctrl+,) 좌측 상단 검색창에 키워드를 입력하면 일치하는 설정 항목으로 즉시 필터링되며, 클릭 시 해당 옵션으로 바로 이동합니다.',
-          '일반 & 터미널: 언어(English / 한국어), 종료 확인, 전역 세션 유지(Keep-Alive) 주기(세션 설정 우선, 미지정 시 전역 설정 상속), 커서, 스크롤백, 마우스 인터랙션을 설정합니다.',
-          '외형: OS 설치 폰트·크기 검색 선택, 합자(Ligatures), 기본 4종 템플릿(GitHub Light, Pure White, Tokyo Night, Dracula) 및 최대 4개의 커스텀 색깔 템플릿을 관리합니다.',
+          '일반 & 터미널: 언어(English / 한국어), 종료 확인, 전역 세션 유지(Keep-Alive) 주기(세션 설정 우선, 미지정 시 전역 설정 상속), 커서 스타일(미리보기 포함)/깜빡임, 스크롤백을 설정합니다.',
+          '외형: OS 설치 폰트(시스템에 등록된 다국어 이름 우선 표시)·크기 검색 선택, 기본 6종 템플릿(GitHub Light 3종 + Dark 3종: GitHub Light, Pure White, Catppuccin Latte, Tokyo Night, Dracula, Nord) 및 최대 6개의 커스텀 색깔 템플릿을 관리합니다.',
           '보안 & 업데이트: 프로그램 시작 시 자동으로 새 버전을 확인하며, 업데이트가 있을 경우 우측 하단 알림을 클릭해 설정에 들어가지 않고 즉시 업데이트할 수 있습니다. 설정의 보안·업데이트 탭에서 마스터 패스워드·세션 초기화·수동 확인도 지원합니다 (앱 제거는 uninstaller 사용).',
         ],
       },

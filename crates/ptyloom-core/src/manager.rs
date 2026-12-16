@@ -2,7 +2,6 @@ use crate::backend::{SessionBackend, SessionError};
 use crate::backends::{
     ftp::FtpClient,
     pty::PtyBackend,
-    serial::{list_serial_ports, SerialBackend},
     sftp::{stream_download_to_local, stream_upload_from_path, ActiveChunkedUpload, SftpClient},
     ssh::SshBackend,
     telnet::TelnetBackend,
@@ -234,11 +233,6 @@ impl SessionManager {
                 let b = SshBackend::connect(host, port, username, auth, size, raw_tx).await?;
                 ("ssh".into(), lbl, Arc::new(b))
             }
-            SessionConfig::Serial(cfg) => {
-                let lbl = format!("{} ({})", cfg.port_name, cfg.baud_rate);
-                let b = SerialBackend::open(cfg, raw_tx)?;
-                ("serial".into(), lbl, Arc::new(b))
-            }
             SessionConfig::Telnet(cfg) => {
                 let lbl = format!("{}:{}", cfg.host, cfg.port);
                 let b = TelnetBackend::connect(cfg, raw_tx).await?;
@@ -396,16 +390,6 @@ impl SessionManager {
                         .map(|_| ())
                         .map_err(|e| SessionError::Telnet(e.to_string()))
                 }
-                SessionConfig::Serial(cfg) => {
-                    if cfg.port_name.trim().is_empty() {
-                        return Err(SessionError::Serial("시리얼 포트를 입력해 주세요.".into()));
-                    }
-                    use tokio_serial::SerialPortBuilderExt;
-                    let _stream = tokio_serial::new(&cfg.port_name, cfg.baud_rate)
-                        .open_native_async()
-                        .map_err(|e| SessionError::Serial(e.to_string()))?;
-                    Ok(())
-                }
                 SessionConfig::LocalPty { shell, cwd, size, .. } => {
                     if let Some(ref dir) = cwd {
                         if !dir.trim().is_empty() && !std::path::Path::new(dir.trim()).is_dir() {
@@ -430,10 +414,6 @@ impl SessionManager {
 
     pub fn list_sessions(&self) -> Vec<SessionInfo> {
         self.sessions.iter().map(|e| e.info.clone()).collect()
-    }
-
-    pub fn list_serial_ports(&self) -> Vec<String> {
-        list_serial_ports()
     }
 
     pub async fn write(&self, id: SessionId, data: Bytes) -> Result<(), SessionError> {

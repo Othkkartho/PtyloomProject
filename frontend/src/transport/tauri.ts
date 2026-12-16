@@ -183,12 +183,8 @@ export class TauriTransport implements AppTransport {
     await invoke('disable_master_password', { currentPassword });
   }
 
-  async listSerialPorts(): Promise<string[]> {
-    return invoke<string[]>('list_serial_ports');
-  }
-
-  async listSystemFonts(): Promise<string[]> {
-    return invoke<string[]>('list_system_fonts');
+  async listSystemFonts(): Promise<import('../types').SystemFontInfo[]> {
+    return invoke<import('../types').SystemFontInfo[]>('list_system_fonts');
   }
 
   async confirmAppExit(): Promise<void> {

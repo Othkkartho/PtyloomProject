@@ -1450,7 +1450,7 @@ textarea:focus {
 
 .theme-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -1896,9 +1896,109 @@ textarea:focus {
 }
 
 .searchable-combobox-popover {
-  min-width: 100%;
-  left: 0;
-  right: 0;
+  position: fixed;
+  z-index: 300;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cursor-style-options {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cursor-style-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.cursor-style-option:hover {
+  background: var(--bg-surface);
+}
+
+.cursor-style-option.active {
+  border-color: var(--accent);
+  background: rgba(122, 162, 247, 0.14);
+  color: var(--accent);
+}
+
+.cursor-preview-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  font-family: monospace;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.cursor-preview-char {
+  position: relative;
+  z-index: 1;
+  color: var(--text-muted);
+}
+
+.cursor-preview-glyph {
+  position: absolute;
+  pointer-events: none;
+}
+
+.cursor-preview-glyph.is-block {
+  inset: 2px 4px;
+  background: var(--accent);
+  opacity: 0.72;
+  border-radius: 1px;
+}
+
+.cursor-preview-glyph.is-underline {
+  left: 3px;
+  right: 3px;
+  bottom: 2px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+}
+
+.cursor-preview-glyph.is-bar {
+  left: 4px;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+}
+
+.cursor-preview-box.blink .cursor-preview-glyph {
+  animation: cursorPreviewBlink 1.1s steps(1, end) infinite;
+}
+
+@keyframes cursorPreviewBlink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0.15;
+  }
 }
 
 .folder-picker-row.highlighted {

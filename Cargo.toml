@@ -52,7 +52,6 @@ russh = { version = "0.66", default-features = false, features = [
     "hash-sha1",
 ] }
 russh-sftp = "4.0"
-tokio-serial = "5.5"
 encoding_rs = "0.8"
 suppaftp = { version = "13.1", default-features = false, features = ["tokio", "tokio-rustls-ring", "deprecated"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

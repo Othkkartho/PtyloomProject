@@ -55,6 +55,7 @@ import type {
   SftpTabItem,
   SplitDirection,
   SplitNode,
+  SystemFontInfo,
   TabItem,
   TerminalTabItem,
   TreeReorderRequest,
@@ -215,14 +216,14 @@ function normalizeSettings(
     ...loaded,
     language: loaded.language === 'ko' ? 'ko' : 'en',
     confirm_on_close: loaded.confirm_on_close ?? true,
-    copy_on_select: loaded.copy_on_select ?? true,
-    right_click_paste: loaded.right_click_paste ?? true,
+    copy_on_select: true,
+    right_click_paste: true,
     keepalive_interval_secs: Math.max(
       0,
       Number(loaded.keepalive_interval_secs ?? 0) || 0
     ),
     custom_themes: Array.isArray(loaded.custom_themes)
-      ? loaded.custom_themes.slice(0, 4)
+      ? loaded.custom_themes.slice(0, 6)
       : [],
     master_password_enabled: mpEnabled,
   };
@@ -248,9 +249,6 @@ function serializePane(pane: PaneNode): SavedPaneNode {
   } else if (cfg.protocol === 'telnet') {
     base.host = cfg.host;
     base.port = cfg.port;
-  } else if (cfg.protocol === 'serial') {
-    base.serial_port = cfg.port_name;
-    base.baud_rate = cfg.baud_rate;
   } else {
     base.shell = cfg.shell ?? null;
     base.cwd = cfg.cwd ?? null;
@@ -448,22 +446,6 @@ async function restoreSplitNode(
     );
   }
 
-  if (saved.protocol === 'serial') {
-    return makePane(
-      saved.title,
-      {
-        protocol: 'serial',
-        port_name: saved.serial_port || '',
-        baud_rate: saved.baud_rate || 115200,
-        encoding,
-        startup_command,
-        keepalive_interval_secs,
-      },
-      null,
-      { id: paneId }
-    );
-  }
-
   if (saved.protocol === 'telnet') {
     return makePane(
       saved.title,
@@ -515,7 +497,7 @@ interface AppState {
   workspaceHydrated: boolean;
 
   // System fonts cache
-  systemFonts: string[];
+  systemFonts: SystemFontInfo[];
   systemFontsLoading: boolean;
 
   // VS Code-style Dock & ActivityBar layout state
@@ -987,15 +969,15 @@ export const useAppStore = create<AppState>((set, get) => {
       } catch {
         set({
           systemFonts: [
-            'Cascadia Code',
-            'Consolas',
-            'Courier New',
-            'DejaVu Sans Mono',
-            'Fira Code',
-            'JetBrains Mono',
-            'Menlo',
-            'Monaco',
-            'monospace',
+            { family: 'Cascadia Code' },
+            { family: 'Consolas' },
+            { family: 'Courier New' },
+            { family: 'DejaVu Sans Mono' },
+            { family: 'Fira Code' },
+            { family: 'JetBrains Mono' },
+            { family: 'Menlo' },
+            { family: 'Monaco' },
+            { family: 'monospace' },
           ],
           systemFontsLoading: false,
         });
@@ -1966,17 +1948,6 @@ export const useAppStore = create<AppState>((set, get) => {
           startup_command,
           keepalive_interval_secs,
         };
-      } else if (pane.config.protocol === 'serial') {
-        draft = {
-          sourcePaneId: pane.id,
-          protocol: 'serial',
-          name: pane.config.port_name,
-          serial_port: pane.config.port_name,
-          baud_rate: pane.config.baud_rate,
-          encoding,
-          startup_command,
-          keepalive_interval_secs,
-        };
       } else {
         draft = {
           sourcePaneId: pane.id,
@@ -2789,8 +2760,6 @@ export function getProtocolBadge(protocol: ProtocolType | string): string {
       return 'PTY';
     case 'ssh':
       return 'SSH';
-    case 'serial':
-      return 'SERIAL';
     case 'telnet':
       return 'TELNET';
     case 'ftp':

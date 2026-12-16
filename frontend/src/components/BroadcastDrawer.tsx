@@ -116,6 +116,7 @@ export const BroadcastDrawer: React.FC = () => {
           className="broadcast-textarea"
           placeholder={t('broadcastPlaceholder')}
           value={command}
+          onContextMenu={(e) => e.preventDefault()}
           onChange={(e) => setCommand(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {

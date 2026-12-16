@@ -5,15 +5,13 @@ export type BookmarkProtocolFilter =
   | 'ssh'
   | 'ftp'
   | 'local_pty'
-  | 'telnet'
-  | 'serial';
+  | 'telnet';
 
 export const PROTOCOL_FILTER_ORDER: BookmarkProtocolFilter[] = [
   'ssh',
   'ftp',
   'local_pty',
   'telnet',
-  'serial',
 ];
 
 export function getProtocolFilterCategory(
@@ -26,8 +24,7 @@ export function getProtocolFilterCategory(
   if (
     raw === 'ssh' ||
     raw === 'local_pty' ||
-    raw === 'telnet' ||
-    raw === 'serial'
+    raw === 'telnet'
   ) {
     return raw;
   }

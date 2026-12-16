@@ -69,9 +69,8 @@ export interface AppTransport {
   setMasterPassword(newPassword: string, currentPassword?: string | null): Promise<void>;
   disableMasterPassword(currentPassword: string): Promise<void>;
 
-  // Serial, Fonts, Exit & SFTP
-  listSerialPorts(): Promise<string[]>;
-  listSystemFonts(): Promise<string[]>;
+  // Fonts, Exit & SFTP
+  listSystemFonts(): Promise<import('../types').SystemFontInfo[]>;
   confirmAppExit(): Promise<void>;
   sftpInit(sessionId: SessionId): Promise<SftpSessionInfo>;
   sftpListDir(sessionId: SessionId, path: string): Promise<SftpEntry[]>;

@@ -17,7 +17,6 @@ thiserror.workspace = true
 portable-pty.workspace = true
 russh.workspace = true
 russh-sftp.workspace = true
-tokio-serial.workspace = true
 encoding_rs.workspace = true
 semver.workspace = true
 serde.workspace = true

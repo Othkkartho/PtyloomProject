@@ -7,6 +7,17 @@ export function extractPrimaryFontName(fontFamily: string): string {
   return first.replace(/^["']|["']$/g, '').trim() || 'monospace';
 }
 
+export function resolveFontDisplayName(
+  font: { family: string; localized_names?: Record<string, string> },
+  lang: string
+): string {
+  const localized = font.localized_names?.[lang]?.trim();
+  if (localized) return localized;
+  const english = font.localized_names?.en?.trim();
+  if (english) return english;
+  return font.family;
+}
+
 export function formatFontFamilyValue(fontName: string): string {
   const clean = fontName.replace(/["']/g, '').trim();
   if (!clean) return 'monospace';

@@ -52,12 +52,9 @@ export const QuickConnectModal: React.FC = () => {
   const [keyPath, setKeyPath] = useState('~/.ssh/id_ed25519');
   const [shell, setShell] = useState('');
   const [cwd, setCwd] = useState('');
-  const [serialPort, setSerialPort] = useState('');
-  const [baudRate, setBaudRate] = useState(115200);
   const [encoding, setEncoding] = useState(DEFAULT_ENCODING);
   const [startupCommand, setStartupCommand] = useState('');
   const [keepaliveInterval, setKeepaliveInterval] = useState('');
-  const [serialPorts, setSerialPorts] = useState<string[]>([]);
   const [ftpTlsMode, setFtpTlsMode] = useState<FtpTlsMode>('none');
   const [ftpPassive, setFtpPassive] = useState(true);
   const [ftpIgnoreCert, setFtpIgnoreCert] = useState(false);
@@ -76,13 +73,6 @@ export const QuickConnectModal: React.FC = () => {
     setErrorMessage(null);
     setTesting(false);
     setPendingForceSave(null);
-    void transport
-      .listSerialPorts()
-      .then((ports) => {
-        setSerialPorts(ports);
-        if (ports.length > 0 && !serialPort) setSerialPort(ports[0]);
-      })
-      .catch(() => setSerialPorts([]));
 
     const globalKeepalive = settings.keepalive_interval_secs ?? 0;
 
@@ -111,8 +101,6 @@ export const QuickConnectModal: React.FC = () => {
       setKeyPath(editingBookmark.key_path ?? '~/.ssh/id_ed25519');
       setShell(editingBookmark.shell ?? '');
       setCwd(editingBookmark.cwd ?? '');
-      setSerialPort(editingBookmark.serial_port ?? '');
-      setBaudRate(editingBookmark.baud_rate ?? 115200);
       setEncoding(editingBookmark.encoding ?? DEFAULT_ENCODING);
       setStartupCommand(editingBookmark.startup_command ?? '');
       setKeepaliveInterval(
@@ -140,8 +128,6 @@ export const QuickConnectModal: React.FC = () => {
       setKeyPath('~/.ssh/id_ed25519');
       setShell(saveFromPaneDraft.shell ?? '');
       setCwd(saveFromPaneDraft.cwd ?? '');
-      setSerialPort(saveFromPaneDraft.serial_port ?? '');
-      setBaudRate(saveFromPaneDraft.baud_rate ?? 115200);
       setEncoding(saveFromPaneDraft.encoding ?? DEFAULT_ENCODING);
       setStartupCommand(saveFromPaneDraft.startup_command ?? '');
       setKeepaliveInterval(
@@ -188,7 +174,6 @@ export const QuickConnectModal: React.FC = () => {
   const hasTerminalTab =
     protocol === 'local_pty' ||
     protocol === 'ssh' ||
-    protocol === 'serial' ||
     protocol === 'telnet';
 
   useEffect(() => {
@@ -258,16 +243,6 @@ export const QuickConnectModal: React.FC = () => {
         keepalive_interval_secs: parsedKeepalive,
       };
     }
-    if (protocol === 'serial') {
-      return {
-        protocol: 'serial',
-        port_name: serialPort.trim(),
-        baud_rate: Number(baudRate) || 115200,
-        encoding,
-        startup_command: parsedStartupCmd,
-        keepalive_interval_secs: parsedKeepalive,
-      };
-    }
     return {
       protocol: 'telnet',
       host: host.trim(),
@@ -307,11 +282,6 @@ export const QuickConnectModal: React.FC = () => {
       setErrorMessage(t('errEnterHost'));
       return;
     }
-    if (protocol === 'serial' && !serialPort.trim()) {
-      setActiveSection('connection');
-      setErrorMessage(t('errEnterSerialPort'));
-      return;
-    }
 
     const terminalCfg = protocol === 'ftp' ? null : buildConfig();
     const ftpCfg = protocol === 'ftp' ? buildFtpConfig() : null;
@@ -322,9 +292,7 @@ export const QuickConnectModal: React.FC = () => {
         ? terminalCfg!.shell || 'Local Shell'
         : terminalCfg!.protocol === 'ssh'
           ? `${terminalCfg!.username}@${terminalCfg!.host}`
-          : terminalCfg!.protocol === 'serial'
-            ? terminalCfg!.port_name
-            : `${terminalCfg!.host}:${terminalCfg!.port}`;
+          : `${terminalCfg!.host}:${terminalCfg!.port}`;
     const displayName = (name.trim() || autoTitle).trim();
 
     const needsDeferredPassword =
@@ -389,14 +357,6 @@ export const QuickConnectModal: React.FC = () => {
         cwd:
           terminalCfg && terminalCfg.protocol === 'local_pty'
             ? terminalCfg.cwd ?? null
-            : null,
-        serial_port:
-          terminalCfg && terminalCfg.protocol === 'serial'
-            ? terminalCfg.port_name
-            : null,
-        baud_rate:
-          terminalCfg && terminalCfg.protocol === 'serial'
-            ? terminalCfg.baud_rate
             : null,
         auth_type: effectiveAuthType,
         key_path:
@@ -640,7 +600,6 @@ export const QuickConnectModal: React.FC = () => {
                         <option value="ssh">{t('protoSshSftp')}</option>
                         <option value="ftp">{t('protoFtp')}</option>
                         <option value="local_pty">{t('protoLocalPty')}</option>
-                        <option value="serial">{t('protoSerial')}</option>
                         <option value="telnet">{t('protoTelnet')}</option>
                       </select>
                     </div>
@@ -814,48 +773,6 @@ export const QuickConnectModal: React.FC = () => {
                             placeholder={t('cwdPlaceholder')}
                             value={cwd}
                             onChange={(e) => setCwd(e.target.value)}
-                          />
-                        </div>
-                      </div>
-                    </>
-                  )}
-
-                  {protocol === 'serial' && (
-                    <>
-                      <div className="obsidian-setting-row">
-                        <div className="obsidian-setting-info">
-                          <div className="obsidian-setting-name">
-                            {t('fieldSerialPort')}
-                          </div>
-                        </div>
-                        <div className="obsidian-setting-control">
-                          <input
-                            type="text"
-                            list="ptyloom-serial-ports"
-                            placeholder={t('serialPortPlaceholder')}
-                            value={serialPort}
-                            onChange={(e) => setSerialPort(e.target.value)}
-                          />
-                          <datalist id="ptyloom-serial-ports">
-                            {serialPorts.map((p) => (
-                              <option key={p} value={p} />
-                            ))}
-                          </datalist>
-                        </div>
-                      </div>
-                      <div className="obsidian-setting-row">
-                        <div className="obsidian-setting-info">
-                          <div className="obsidian-setting-name">
-                            {t('fieldBaudRate')}
-                          </div>
-                        </div>
-                        <div className="obsidian-setting-control">
-                          <input
-                            type="number"
-                            value={baudRate}
-                            onChange={(e) =>
-                              setBaudRate(Number(e.target.value))
-                            }
                           />
                         </div>
                       </div>
