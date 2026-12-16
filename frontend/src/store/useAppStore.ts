@@ -31,9 +31,6 @@ import type {
   BookmarkImportResult,
   BookmarkTree,
   BroadcastMode,
-  DbConnectionConfig,
-  DbEngine,
-  DbTabItem,
   DockViewId,
   DockZone,
   DragPayload,
@@ -58,6 +55,7 @@ import type {
   SftpTabItem,
   SplitDirection,
   SplitNode,
+  SystemFontInfo,
   TabItem,
   TerminalTabItem,
   TreeReorderRequest,
@@ -69,12 +67,8 @@ export function isSftpTab(tab: TabItem): tab is SftpTabItem {
   return tab.kind === 'sftp';
 }
 
-export function isDbTab(tab: TabItem): tab is DbTabItem {
-  return tab.kind === 'db';
-}
-
 export function isTerminalTab(tab: TabItem): tab is TerminalTabItem {
-  return tab.kind !== 'sftp' && tab.kind !== 'db';
+  return tab.kind !== 'sftp';
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -182,7 +176,7 @@ export function canDropOnPane(
   if (payload.kind === 'bookmark') {
     if (zone === 'center') return { allowed: false };
     const bmProto = payload.bookmark.protocol as string;
-    if (bmProto === 'ftp' || bmProto === 'ftps' || bmProto === 'database') {
+    if (bmProto === 'ftp' || bmProto === 'ftps') {
       return { allowed: false };
     }
     return { allowed: canSplitPaneAt(targetTab.root, targetPaneId) };
@@ -222,14 +216,14 @@ function normalizeSettings(
     ...loaded,
     language: loaded.language === 'ko' ? 'ko' : 'en',
     confirm_on_close: loaded.confirm_on_close ?? true,
-    copy_on_select: loaded.copy_on_select ?? true,
-    right_click_paste: loaded.right_click_paste ?? true,
+    copy_on_select: true,
+    right_click_paste: true,
     keepalive_interval_secs: Math.max(
       0,
       Number(loaded.keepalive_interval_secs ?? 0) || 0
     ),
     custom_themes: Array.isArray(loaded.custom_themes)
-      ? loaded.custom_themes.slice(0, 4)
+      ? loaded.custom_themes.slice(0, 6)
       : [],
     master_password_enabled: mpEnabled,
   };
@@ -255,9 +249,6 @@ function serializePane(pane: PaneNode): SavedPaneNode {
   } else if (cfg.protocol === 'telnet') {
     base.host = cfg.host;
     base.port = cfg.port;
-  } else if (cfg.protocol === 'serial') {
-    base.serial_port = cfg.port_name;
-    base.baud_rate = cfg.baud_rate;
   } else {
     base.shell = cfg.shell ?? null;
     base.cwd = cfg.cwd ?? null;
@@ -455,22 +446,6 @@ async function restoreSplitNode(
     );
   }
 
-  if (saved.protocol === 'serial') {
-    return makePane(
-      saved.title,
-      {
-        protocol: 'serial',
-        port_name: saved.serial_port || '',
-        baud_rate: saved.baud_rate || 115200,
-        encoding,
-        startup_command,
-        keepalive_interval_secs,
-      },
-      null,
-      { id: paneId }
-    );
-  }
-
   if (saved.protocol === 'telnet') {
     return makePane(
       saved.title,
@@ -522,7 +497,7 @@ interface AppState {
   workspaceHydrated: boolean;
 
   // System fonts cache
-  systemFonts: string[];
+  systemFonts: SystemFontInfo[];
   systemFontsLoading: boolean;
 
   // VS Code-style Dock & ActivityBar layout state
@@ -685,10 +660,7 @@ interface AppState {
   openFtpTab: (bookmark: Bookmark, passwordOverride?: string | null) => Promise<void>;
   openFtpDirectTab: (config: FtpConnectionConfig, title?: string) => Promise<void>;
   openSftpDirectTab: (config: SessionConfig, title?: string) => Promise<void>;
-  openDbTab: (bookmark: Bookmark, passwordOverride?: string | null) => Promise<void>;
-  openDbDirectTab: (config: DbConnectionConfig, title?: string) => Promise<void>;
   reconnectSftpTab: (tabId: string) => Promise<void>;
-  reconnectDbTab: (tabId: string) => Promise<void>;
   updateSettings: (settings: AppSettings) => Promise<void>;
   getActivePane: () => PaneNode | null;
 
@@ -997,15 +969,15 @@ export const useAppStore = create<AppState>((set, get) => {
       } catch {
         set({
           systemFonts: [
-            'Cascadia Code',
-            'Consolas',
-            'Courier New',
-            'DejaVu Sans Mono',
-            'Fira Code',
-            'JetBrains Mono',
-            'Menlo',
-            'Monaco',
-            'monospace',
+            { family: 'Cascadia Code' },
+            { family: 'Consolas' },
+            { family: 'Courier New' },
+            { family: 'DejaVu Sans Mono' },
+            { family: 'Fira Code' },
+            { family: 'JetBrains Mono' },
+            { family: 'Menlo' },
+            { family: 'Monaco' },
+            { family: 'monospace' },
           ],
           systemFontsLoading: false,
         });
@@ -1106,7 +1078,7 @@ export const useAppStore = create<AppState>((set, get) => {
           pendingBookmarkPasswordSaves.delete(p.id);
           disposeTerminal(p.id);
         });
-      } else if (target && (isSftpTab(target) || isDbTab(target)) && target.sessionId !== null) {
+      } else if (target && isSftpTab(target) && target.sessionId !== null) {
         void get().transport.close(target.sessionId);
       }
 
@@ -1976,17 +1948,6 @@ export const useAppStore = create<AppState>((set, get) => {
           startup_command,
           keepalive_interval_secs,
         };
-      } else if (pane.config.protocol === 'serial') {
-        draft = {
-          sourcePaneId: pane.id,
-          protocol: 'serial',
-          name: pane.config.port_name,
-          serial_port: pane.config.port_name,
-          baud_rate: pane.config.baud_rate,
-          encoding,
-          startup_command,
-          keepalive_interval_secs,
-        };
       } else {
         draft = {
           sourcePaneId: pane.id,
@@ -2039,11 +2000,6 @@ export const useAppStore = create<AppState>((set, get) => {
         if (bmProto === 'ftp' || bmProto === 'ftps') {
           set({ quickSshModal: null });
           await get().openFtpTab(bm, password);
-          return;
-        }
-        if (bm.protocol === 'database') {
-          set({ quickSshModal: null });
-          await get().openDbTab(bm, password);
           return;
         }
         if (prompt.connectMode === 'sftp') {
@@ -2533,150 +2489,6 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    openDbTab: async (bookmark, passwordOverride) => {
-      const engine: DbEngine = bookmark.db_engine ?? 'postgresql';
-      const defaultPort = engine === 'postgresql' ? 5432 : 3306;
-      const host = bookmark.host?.trim() || '127.0.0.1';
-      const port = bookmark.port || defaultPort;
-      const user = bookmark.username?.trim();
-      const hostLabel =
-        engine === 'sqlite'
-          ? bookmark.db_file_path?.trim() || ':memory:'
-          : user
-            ? `${user}@${host}:${port}`
-            : `${host}:${port}`;
-      const databaseName =
-        engine === 'sqlite'
-          ? bookmark.db_file_path?.trim() || ':memory:'
-          : bookmark.db_name?.trim() || (engine === 'postgresql' ? 'postgres' : '');
-      const tabId = `tab-${uid()}`;
-      const newTab: DbTabItem = {
-        kind: 'db',
-        id: tabId,
-        title: bookmark.name,
-        bookmarkId: bookmark.id,
-        dbEngine: engine,
-        hostLabel,
-        databaseName,
-        sessionId: null,
-        status: 'connecting',
-      };
-      set((s) => ({
-        tabs: [...s.tabs, newTab],
-        activeTabId: tabId,
-        activePaneId: null,
-      }));
-      try {
-        const info = await get().transport.createDbSession(
-          bookmark.id,
-          passwordOverride ?? null
-        );
-        if (!get().tabs.some((t) => t.id === tabId)) {
-          void get().transport.close(info.session_id);
-          return;
-        }
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isDbTab(t)
-              ? {
-                  ...t,
-                  sessionId: info.session_id,
-                  status: 'connected' as const,
-                  databaseName: info.database || databaseName,
-                  serverVersion: info.server_version ?? null,
-                  errorMessage: undefined,
-                }
-              : t
-          ),
-        }));
-        if (
-          passwordOverride &&
-          shouldAutoSaveBookmarkPassword(bookmark, passwordOverride, true)
-        ) {
-          try {
-            await get().saveBookmark(
-              { ...bookmark, auth_type: 'password' },
-              passwordOverride
-            );
-          } catch (err) {
-            console.warn('Auto-save DB bookmark password failed:', err);
-          }
-        }
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isDbTab(t)
-              ? { ...t, sessionId: null, status: 'error' as const, errorMessage: message }
-              : t
-          ),
-        }));
-      }
-    },
-
-    openDbDirectTab: async (config, title) => {
-      const engine = config.engine;
-      const hostLabel =
-        engine === 'sqlite'
-          ? config.file_path?.trim() || ':memory:'
-          : config.username?.trim()
-            ? `${config.username.trim()}@${config.host}:${config.port}`
-            : `${config.host}:${config.port}`;
-      const databaseName =
-        engine === 'sqlite'
-          ? config.file_path?.trim() || ':memory:'
-          : config.database;
-      const tabTitle = title?.trim() || `${engine.toUpperCase()} ${databaseName || config.host}`;
-      const tabId = `tab-${uid()}`;
-      const newTab: DbTabItem = {
-        kind: 'db',
-        id: tabId,
-        title: tabTitle,
-        bookmarkId: null,
-        dbEngine: engine,
-        hostLabel,
-        databaseName,
-        sessionId: null,
-        status: 'connecting',
-        directConfig: config,
-      };
-      set((s) => ({
-        tabs: [...s.tabs, newTab],
-        activeTabId: tabId,
-        activePaneId: null,
-      }));
-      try {
-        const info = await get().transport.createDbSessionDirect(config);
-        if (!get().tabs.some((t) => t.id === tabId)) {
-          void get().transport.close(info.session_id);
-          return;
-        }
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isDbTab(t)
-              ? {
-                  ...t,
-                  sessionId: info.session_id,
-                  status: 'connected' as const,
-                  databaseName: info.database || databaseName,
-                  serverVersion: info.server_version ?? null,
-                  errorMessage: undefined,
-                }
-              : t
-          ),
-        }));
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isDbTab(t)
-              ? { ...t, sessionId: null, status: 'error' as const, errorMessage: message }
-              : t
-          ),
-        }));
-      }
-    },
-
     connectBookmark: async (bookmark) => {
       const bmProto = bookmark.protocol as string;
       if (bmProto === 'ftp' || bmProto === 'ftps') {
@@ -2699,26 +2511,6 @@ export const useAppStore = create<AppState>((set, get) => {
           return;
         }
         await get().openFtpTab(bookmark);
-        return;
-      }
-
-      if (bookmark.protocol === 'database') {
-        if (bookmarkNeedsPasswordPrompt(bookmark)) {
-          const engine = bookmark.db_engine ?? 'postgresql';
-          set({
-            quickSshModal: {
-              step: 'password',
-              target: {
-                host: bookmark.host?.trim() || '127.0.0.1',
-                port: bookmark.port || (engine === 'postgresql' ? 5432 : 3306),
-                username: bookmark.username?.trim() || 'postgres',
-                bookmark,
-              },
-            },
-          });
-          return;
-        }
-        await get().openDbTab(bookmark);
         return;
       }
 
@@ -2856,73 +2648,6 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    reconnectDbTab: async (tabId) => {
-      const target = get().tabs.find(
-        (t): t is DbTabItem => t.id === tabId && isDbTab(t)
-      );
-      if (!target) return;
-
-      if (target.sessionId !== null) {
-        void get().transport.close(target.sessionId);
-      }
-
-      set((s) => ({
-        tabs: s.tabs.map((t): TabItem =>
-          t.id === tabId && isDbTab(t)
-            ? {
-                ...t,
-                sessionId: null,
-                status: 'connecting' as const,
-                errorMessage: undefined,
-              }
-            : t
-        ),
-      }));
-
-      try {
-        let info;
-        if (target.bookmarkId) {
-          info = await get().transport.createDbSession(target.bookmarkId);
-        } else if (target.directConfig) {
-          info = await get().transport.createDbSessionDirect(target.directConfig);
-        } else {
-          throw new Error('Missing database connection configuration');
-        }
-        if (!get().tabs.some((t) => t.id === tabId)) {
-          void get().transport.close(info.session_id);
-          return;
-        }
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isDbTab(t)
-              ? {
-                  ...t,
-                  sessionId: info.session_id,
-                  status: 'connected' as const,
-                  databaseName: info.database || t.databaseName,
-                  serverVersion: info.server_version ?? t.serverVersion ?? null,
-                  errorMessage: undefined,
-                }
-              : t
-          ),
-        }));
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        set((s) => ({
-          tabs: s.tabs.map((t): TabItem =>
-            t.id === tabId && isDbTab(t)
-              ? {
-                  ...t,
-                  sessionId: null,
-                  status: 'error' as const,
-                  errorMessage: message,
-                }
-              : t
-          ),
-        }));
-      }
-    },
-
     updateSettings: async (settings) => {
       set({ settings });
       applySettingsToAllTerminals(settings);
@@ -3035,8 +2760,6 @@ export function getProtocolBadge(protocol: ProtocolType | string): string {
       return 'PTY';
     case 'ssh':
       return 'SSH';
-    case 'serial':
-      return 'SERIAL';
     case 'telnet':
       return 'TELNET';
     case 'ftp':
@@ -3045,24 +2768,8 @@ export function getProtocolBadge(protocol: ProtocolType | string): string {
       return 'FTPS';
     case 'ftpes':
       return 'FTPES';
-    case 'database':
-      return 'DB';
     default:
       return protocol.toUpperCase();
-  }
-}
-
-export function getDbEngineBadge(engine?: DbEngine | null): string {
-  switch (engine) {
-    case 'mysql':
-      return 'MySQL';
-    case 'mariadb':
-      return 'MariaDB';
-    case 'sqlite':
-      return 'SQLite';
-    case 'postgresql':
-    default:
-      return 'PG';
   }
 }
 
@@ -3070,9 +2777,6 @@ export function getBookmarkBadge(bookmark: Bookmark): string {
   const rawProto = bookmark.protocol as string;
   if (rawProto === 'ftp' || rawProto === 'ftps') {
     return getFtpTransferProtocol(bookmark.ftp_tls_mode, rawProto).toUpperCase();
-  }
-  if (bookmark.protocol === 'database') {
-    return getDbEngineBadge(bookmark.db_engine);
   }
   return getProtocolBadge(bookmark.protocol);
 }

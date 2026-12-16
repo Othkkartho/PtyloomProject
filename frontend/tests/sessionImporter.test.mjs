@@ -40,7 +40,7 @@ test('normalizeEncodingName maps client encodings to Ptyloom options', () => {
   assert.equal(normalizeEncodingName('unknown-enc'), 'utf-8');
 });
 
-test('parseXshellSession parses SSH, Telnet, Serial, folders, and tunneling', () => {
+test('parseXshellSession parses SSH, Telnet, folders, tunneling, and skips unsupported Serial', () => {
   const sshXsh = `
 [SessionInfo]
 Description=Production web server
@@ -83,10 +83,7 @@ Port=COM4
 BaudRate=9600
 `;
   const serialParsed = parseXshellSession(serialXsh, 'switch.xsh');
-  assert.ok(serialParsed);
-  assert.equal(serialParsed.protocol, 'serial');
-  assert.equal(serialParsed.serial_port, 'COM4');
-  assert.equal(serialParsed.baud_rate, 9600);
+  assert.equal(serialParsed, null);
 });
 
 test('parsePuttyRegExport handles UTF-16 reg text, URL-encoded names, user@host, and port forwards', () => {
@@ -111,7 +108,7 @@ test('parsePuttyRegExport handles UTF-16 reg text, URL-encoded names, user@host,
 "SerialSpeed"=dword:0001c200
 `;
   const sessions = parsePuttyRegExport(regText);
-  assert.equal(sessions.length, 2);
+  assert.equal(sessions.length, 1);
 
   assert.equal(sessions[0].name, 'Dev Bastion');
   assert.equal(sessions[0].username, 'ops');
@@ -123,11 +120,6 @@ test('parsePuttyRegExport handles UTF-16 reg text, URL-encoded names, user@host,
   assert.equal(sessions[0].port_forwards.length, 2);
   assert.equal(sessions[0].port_forwards[0].kind, 'local');
   assert.equal(sessions[0].port_forwards[1].kind, 'dynamic');
-
-  assert.equal(sessions[1].name, 'Serial Console');
-  assert.equal(sessions[1].protocol, 'serial');
-  assert.equal(sessions[1].serial_port, 'COM5');
-  assert.equal(sessions[1].baud_rate, 115200);
 });
 
 test('parsePuttySessionFile parses extensionless Linux/macOS PuTTY session files', () => {

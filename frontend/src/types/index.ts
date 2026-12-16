@@ -2,14 +2,15 @@ export type SessionId = number;
 export type ProtocolType =
   | 'local_pty'
   | 'ssh'
-  | 'serial'
   | 'telnet'
-  | 'ftp'
-  | 'database';
+  | 'ftp';
+
+export interface SystemFontInfo {
+  family: string;
+  localized_names?: Record<string, string>;
+}
 
 export type FtpTlsMode = 'none' | 'explicit' | 'implicit';
-export type DbEngine = 'postgresql' | 'mysql' | 'mariadb' | 'sqlite';
-export type DbSslMode = 'disable' | 'prefer' | 'require';
 
 export interface FtpConnectionConfig {
   host: string;
@@ -19,40 +20,6 @@ export interface FtpConnectionConfig {
   tls_mode: FtpTlsMode;
   passive: boolean;
   ignore_cert: boolean;
-}
-
-export interface DbConnectionConfig {
-  engine: DbEngine;
-  host: string;
-  port: number;
-  username: string;
-  password: string;
-  database: string;
-  file_path?: string | null;
-  ssl_mode: DbSslMode;
-}
-
-export interface DbColumnMeta {
-  name: string;
-  type_name: string;
-}
-
-export interface DbQueryResult {
-  is_result_set: boolean;
-  columns: DbColumnMeta[];
-  rows: Array<Array<string | null>>;
-  rows_affected: number;
-  elapsed_ms: number;
-  message: string;
-  truncated: boolean;
-}
-
-export interface DbSessionInfo {
-  session_id: SessionId;
-  engine: DbEngine;
-  label: string;
-  database: string;
-  server_version?: string | null;
 }
 
 export interface TerminalSize {
@@ -84,17 +51,6 @@ export type SessionConfig =
       username: string;
       auth: SshAuth;
       size: TerminalSize;
-      encoding?: string;
-      startup_command?: string | null;
-      keepalive_interval_secs?: number | null;
-    }
-  | {
-      protocol: 'serial';
-      port_name: string;
-      baud_rate: number;
-      data_bits?: number;
-      parity?: 'none' | 'odd' | 'even';
-      stop_bits?: number;
       encoding?: string;
       startup_command?: string | null;
       keepalive_interval_secs?: number | null;
@@ -135,8 +91,6 @@ export interface Bookmark {
   username?: string | null;
   shell?: string | null;
   cwd?: string | null;
-  serial_port?: string | null;
-  baud_rate?: number | null;
   auth_type?: SshAuthType | null;
   key_path?: string | null;
   credential_id?: string | null;
@@ -149,10 +103,6 @@ export interface Bookmark {
   ftp_tls_mode?: FtpTlsMode | null;
   ftp_passive?: boolean | null;
   ftp_ignore_cert?: boolean | null;
-  db_engine?: DbEngine | null;
-  db_name?: string | null;
-  db_file_path?: string | null;
-  db_ssl_mode?: DbSslMode | null;
 }
 
 export interface FolderPosition {
@@ -264,18 +214,12 @@ export interface SavedPaneNode {
   key_path?: string | null;
   shell?: string | null;
   cwd?: string | null;
-  serial_port?: string | null;
-  baud_rate?: number | null;
   encoding: string;
   startup_command?: string | null;
   keepalive_interval_secs?: number | null;
   ftp_tls_mode?: FtpTlsMode | null;
   ftp_passive?: boolean | null;
   ftp_ignore_cert?: boolean | null;
-  db_engine?: DbEngine | null;
-  db_name?: string | null;
-  db_file_path?: string | null;
-  db_ssl_mode?: DbSslMode | null;
 }
 
 export type SavedSplitNode =
@@ -439,8 +383,6 @@ export interface SaveFromPaneDraft {
   username?: string;
   shell?: string;
   cwd?: string;
-  serial_port?: string;
-  baud_rate?: number;
   encoding?: string;
   startup_command?: string;
   keepalive_interval_secs?: number;
@@ -529,24 +471,9 @@ export interface SftpTabItem {
   directSftpConfig?: SessionConfig | null;
 }
 
-export interface DbTabItem {
-  kind: 'db';
-  id: string;
-  title: string;
-  bookmarkId: string | null;
-  dbEngine: DbEngine;
-  hostLabel: string;
-  databaseName: string;
-  sessionId: SessionId | null;
-  status: 'connecting' | 'connected' | 'error';
-  errorMessage?: string;
-  serverVersion?: string | null;
-  directConfig?: DbConnectionConfig | null;
-}
-
 export interface ImportedRawFile {
   relative_path: string;
   data_base64: string;
 }
 
-export type TabItem = TerminalTabItem | SftpTabItem | DbTabItem;
+export type TabItem = TerminalTabItem | SftpTabItem;

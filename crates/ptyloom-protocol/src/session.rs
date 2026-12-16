@@ -27,48 +27,8 @@ pub enum SshAuth {
     },
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SerialParity {
-    None,
-    Odd,
-    Even,
-}
-
-impl Default for SerialParity {
-    fn default() -> Self {
-        Self::None
-    }
-}
-
-fn default_data_bits() -> u8 {
-    8
-}
-
-fn default_stop_bits() -> u8 {
-    1
-}
-
 fn default_encoding() -> String {
     "utf-8".into()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SerialConfig {
-    pub port_name: String,
-    pub baud_rate: u32,
-    #[serde(default = "default_data_bits")]
-    pub data_bits: u8,
-    #[serde(default)]
-    pub parity: SerialParity,
-    #[serde(default = "default_stop_bits")]
-    pub stop_bits: u8,
-    #[serde(default = "default_encoding")]
-    pub encoding: String,
-    #[serde(default)]
-    pub startup_command: Option<String>,
-    #[serde(default)]
-    pub keepalive_interval_secs: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,7 +71,6 @@ pub enum SessionConfig {
         #[serde(default)]
         keepalive_interval_secs: Option<u32>,
     },
-    Serial(SerialConfig),
     Telnet(TelnetConfig),
 }
 
@@ -120,7 +79,6 @@ impl SessionConfig {
         match self {
             SessionConfig::LocalPty { encoding, .. }
             | SessionConfig::Ssh { encoding, .. } => encoding,
-            SessionConfig::Serial(cfg) => &cfg.encoding,
             SessionConfig::Telnet(cfg) => &cfg.encoding,
         }
     }
@@ -133,7 +91,6 @@ impl SessionConfig {
             | SessionConfig::Ssh {
                 startup_command, ..
             } => startup_command.as_deref(),
-            SessionConfig::Serial(cfg) => cfg.startup_command.as_deref(),
             SessionConfig::Telnet(cfg) => cfg.startup_command.as_deref(),
         }
     }
@@ -148,7 +105,6 @@ impl SessionConfig {
                 keepalive_interval_secs,
                 ..
             } => *keepalive_interval_secs,
-            SessionConfig::Serial(cfg) => cfg.keepalive_interval_secs,
             SessionConfig::Telnet(cfg) => cfg.keepalive_interval_secs,
         }
     }

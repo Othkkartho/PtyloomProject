@@ -36,14 +36,12 @@ pub struct Bookmark {
     pub id: String,
     pub folder_id: Option<String>,
     pub name: String,
-    pub protocol: String, // "local_pty" | "ssh" | "serial" | "telnet" | "ftp" | "database"
+    pub protocol: String, // "local_pty" | "ssh" | "telnet" | "ftp"
     pub host: Option<String>,
     pub port: Option<u16>,
     pub username: Option<String>,
     pub shell: Option<String>,
     pub cwd: Option<String>,
-    pub serial_port: Option<String>,
-    pub baud_rate: Option<u32>,
     pub auth_type: Option<String>, // "none" | "password" | "private_key"
     pub key_path: Option<String>,
     pub credential_id: Option<String>,
@@ -65,14 +63,6 @@ pub struct Bookmark {
     pub ftp_passive: Option<bool>,
     #[serde(default)]
     pub ftp_ignore_cert: Option<bool>,
-    #[serde(default)]
-    pub db_engine: Option<String>,
-    #[serde(default)]
-    pub db_name: Option<String>,
-    #[serde(default)]
-    pub db_file_path: Option<String>,
-    #[serde(default)]
-    pub db_ssl_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -313,10 +303,6 @@ pub struct SavedPaneNode {
     pub shell: Option<String>,
     #[serde(default)]
     pub cwd: Option<String>,
-    #[serde(default)]
-    pub serial_port: Option<String>,
-    #[serde(default)]
-    pub baud_rate: Option<u32>,
     #[serde(default = "default_encoding")]
     pub encoding: String,
     #[serde(default)]

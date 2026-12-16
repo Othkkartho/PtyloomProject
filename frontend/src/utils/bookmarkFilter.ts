@@ -4,18 +4,14 @@ export type BookmarkProtocolFilter =
   | 'all'
   | 'ssh'
   | 'ftp'
-  | 'db'
   | 'local_pty'
-  | 'telnet'
-  | 'serial';
+  | 'telnet';
 
 export const PROTOCOL_FILTER_ORDER: BookmarkProtocolFilter[] = [
   'ssh',
   'ftp',
-  'db',
   'local_pty',
   'telnet',
-  'serial',
 ];
 
 export function getProtocolFilterCategory(
@@ -25,14 +21,10 @@ export function getProtocolFilterCategory(
   if (raw === 'ftp' || raw === 'ftps') {
     return 'ftp';
   }
-  if (raw === 'database') {
-    return 'db';
-  }
   if (
     raw === 'ssh' ||
     raw === 'local_pty' ||
-    raw === 'telnet' ||
-    raw === 'serial'
+    raw === 'telnet'
   ) {
     return raw;
   }
@@ -66,7 +58,7 @@ export function matchesProtocolCategory(
 export function matchesBookmarkFilter(
   bookmark: Pick<
     Bookmark,
-    'name' | 'host' | 'protocol' | 'ftp_tls_mode' | 'db_engine' | 'db_name' | 'db_file_path'
+    'name' | 'host' | 'protocol' | 'ftp_tls_mode'
   >,
   protocolFilter: BookmarkProtocolFilter,
   searchQuery: string
@@ -90,10 +82,7 @@ export function matchesBookmarkFilter(
     bookmark.name.toLowerCase().includes(q) ||
     (bookmark.host ?? '').toLowerCase().includes(q) ||
     bookmark.protocol.toLowerCase().includes(q) ||
-    ftpSubLabel.includes(q) ||
-    (bookmark.db_engine ?? '').toLowerCase().includes(q) ||
-    (bookmark.db_name ?? '').toLowerCase().includes(q) ||
-    (bookmark.db_file_path ?? '').toLowerCase().includes(q)
+    ftpSubLabel.includes(q)
   );
 }
 

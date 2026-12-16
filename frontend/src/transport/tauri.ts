@@ -7,9 +7,6 @@ import type {
   BookmarkImportResult,
   BookmarkTree,
   ChmodRecursiveMode,
-  DbConnectionConfig,
-  DbQueryResult,
-  DbSessionInfo,
   DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
@@ -186,12 +183,8 @@ export class TauriTransport implements AppTransport {
     await invoke('disable_master_password', { currentPassword });
   }
 
-  async listSerialPorts(): Promise<string[]> {
-    return invoke<string[]>('list_serial_ports');
-  }
-
-  async listSystemFonts(): Promise<string[]> {
-    return invoke<string[]>('list_system_fonts');
+  async listSystemFonts(): Promise<import('../types').SystemFontInfo[]> {
+    return invoke<import('../types').SystemFontInfo[]>('list_system_fonts');
   }
 
   async confirmAppExit(): Promise<void> {
@@ -401,34 +394,6 @@ export class TauriTransport implements AppTransport {
     });
   }
 
-  async createDbSession(
-    bookmarkId: string,
-    passwordOverride?: string | null
-  ): Promise<DbSessionInfo> {
-    return invoke<DbSessionInfo>('create_db_session', {
-      bookmarkId,
-      passwordOverride: passwordOverride ?? null,
-    });
-  }
-
-  async createDbSessionDirect(config: DbConnectionConfig): Promise<DbSessionInfo> {
-    return invoke<DbSessionInfo>('create_db_session_direct', { config });
-  }
-
-  async testDbConnection(
-    config: DbConnectionConfig,
-    fallbackBookmarkId?: string | null
-  ): Promise<string> {
-    return invoke<string>('test_db_connection', {
-      config,
-      fallbackBookmarkId: fallbackBookmarkId ?? null,
-    });
-  }
-
-  async dbExecuteQuery(sessionId: SessionId, sql: string): Promise<DbQueryResult> {
-    return invoke<DbQueryResult>('db_execute_query', { sessionId, sql });
-  }
-
   async localFsInfo(): Promise<LocalFsInfo> {
     return invoke<LocalFsInfo>('local_fs_info');
   }
@@ -473,6 +438,10 @@ export class TauriTransport implements AppTransport {
 
   async pickFolderPath(): Promise<string | null> {
     return invoke<string | null>('pick_folder_path');
+  }
+
+  async pickPrivateKeyFile(): Promise<string | null> {
+    return invoke<string | null>('pick_private_key_file');
   }
 
   async readImportFolderFiles(dirPath: string): Promise<ImportedRawFile[]> {

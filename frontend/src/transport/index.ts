@@ -5,9 +5,6 @@ import type {
   BookmarkImportResult,
   BookmarkTree,
   ChmodRecursiveMode,
-  DbConnectionConfig,
-  DbQueryResult,
-  DbSessionInfo,
   DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
@@ -72,9 +69,8 @@ export interface AppTransport {
   setMasterPassword(newPassword: string, currentPassword?: string | null): Promise<void>;
   disableMasterPassword(currentPassword: string): Promise<void>;
 
-  // Serial, Fonts, Exit & SFTP
-  listSerialPorts(): Promise<string[]>;
-  listSystemFonts(): Promise<string[]>;
+  // Fonts, Exit & SFTP
+  listSystemFonts(): Promise<import('../types').SystemFontInfo[]>;
   confirmAppExit(): Promise<void>;
   sftpInit(sessionId: SessionId): Promise<SftpSessionInfo>;
   sftpListDir(sessionId: SessionId, path: string): Promise<SftpEntry[]>;
@@ -138,16 +134,6 @@ export interface AppTransport {
     config: FtpConnectionConfig,
     fallbackBookmarkId?: string | null
   ): Promise<void>;
-  createDbSession(
-    bookmarkId: string,
-    passwordOverride?: string | null
-  ): Promise<DbSessionInfo>;
-  createDbSessionDirect(config: DbConnectionConfig): Promise<DbSessionInfo>;
-  testDbConnection(
-    config: DbConnectionConfig,
-    fallbackBookmarkId?: string | null
-  ): Promise<string>;
-  dbExecuteQuery(sessionId: SessionId, sql: string): Promise<DbQueryResult>;
   localFsInfo(): Promise<LocalFsInfo>;
   localFsListDir(path: string): Promise<LocalFsEntry[]>;
   localFsMkdir(path: string): Promise<void>;
@@ -165,6 +151,7 @@ export interface AppTransport {
     filters: FileFilterSpec[]
   ): Promise<string | null>;
   pickFolderPath(): Promise<string | null>;
+  pickPrivateKeyFile(): Promise<string | null>;
   readImportFolderFiles(dirPath: string): Promise<ImportedRawFile[]>;
   readPuttyRegistrySessions(): Promise<string>;
   getAppVersion(): Promise<string>;

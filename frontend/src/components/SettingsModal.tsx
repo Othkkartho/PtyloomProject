@@ -31,6 +31,7 @@ import {
   FONT_SIZE_PRESETS,
   extractPrimaryFontName,
   formatFontFamilyValue,
+  resolveFontDisplayName,
 } from '../utils/fontUtils';
 import { CustomThemeModal } from './CustomThemeModal';
 import { SearchableComboBox } from './SearchableComboBox';
@@ -143,13 +144,6 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
     keywords: ['font size', 'px', 'size', '폰트 크기', '글자 크기'],
   },
   {
-    id: 'ligatures',
-    category: 'appearance',
-    titleKey: 'optLigatures',
-    descKey: 'optLigaturesDesc',
-    keywords: ['ligature', '합자'],
-  },
-  {
     id: 'cursor-style',
     category: 'terminal',
     titleKey: 'fieldCursorStyle',
@@ -169,20 +163,6 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
     titleKey: 'fieldScrollback',
     descKey: 'fieldScrollbackDesc',
     keywords: ['scrollback', 'buffer', 'lines', '스크롤백', '버퍼'],
-  },
-  {
-    id: 'copy-on-select',
-    category: 'terminal',
-    titleKey: 'optCopyOnSelect',
-    descKey: 'optCopyOnSelectHint',
-    keywords: ['mouse', 'copy', 'select', 'clipboard', '마우스', '복사'],
-  },
-  {
-    id: 'right-click-paste',
-    category: 'terminal',
-    titleKey: 'optRightClickPaste',
-    descKey: 'optRightClickPasteHint',
-    keywords: ['mouse', 'paste', 'right-click', '우클릭', '붙여넣기'],
   },
   {
     id: 'master-password',
@@ -243,6 +223,7 @@ export const SettingsModal: React.FC = () => {
     availableUpdate,
     setAvailableUpdate,
   } = useAppStore();
+  void availableUpdate;
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [searchQuery, setSearchQuery] = useState('');
@@ -252,6 +233,7 @@ export const SettingsModal: React.FC = () => {
   const [draft, setDraft] = useState<AppSettings>(settings);
 
   const highlightTimerRef = useRef<number | undefined>(undefined);
+  const wasOpenRef = useRef(false);
 
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [editingCustomTheme, setEditingCustomTheme] =
@@ -285,35 +267,41 @@ export const SettingsModal: React.FC = () => {
   const [updateError, setUpdateError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (settingsOpen) {
-      setDraft(settings);
-      setActiveTab('general');
-      setSearchQuery('');
-      setHighlightedSettingId(null);
-      setCustomModalOpen(false);
-      setEditingCustomTheme(null);
-      setResetDefaultsConfirmOpen(false);
-      setResetDefaultsDone(false);
-      setResetModalOpen(false);
-      setResetConfirmText('');
-      setResetDoneMessage(null);
-      setMpMode('idle');
-      setMpCurrent('');
-      setMpNew('');
-      setMpConfirm('');
-      setMpError(null);
-      setMpStatusMessage(null);
-      setUpdateResult(availableUpdate);
-      setUpdateError(null);
-      setUpdateChecking(false);
-      setUpdateInstalling(false);
-      void loadSystemFonts();
-      void transport
-        .getAppVersion()
-        .then(setAppVersion)
-        .catch(() => setAppVersion('0.8.3'));
+    if (!settingsOpen) {
+      wasOpenRef.current = false;
+      return;
     }
-  }, [settingsOpen, settings, loadSystemFonts, transport, availableUpdate]);
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
+    const snapshot = useAppStore.getState();
+    setDraft(snapshot.settings);
+    setActiveTab('general');
+    setSearchQuery('');
+    setHighlightedSettingId(null);
+    setCustomModalOpen(false);
+    setEditingCustomTheme(null);
+    setResetDefaultsConfirmOpen(false);
+    setResetDefaultsDone(false);
+    setResetModalOpen(false);
+    setResetConfirmText('');
+    setResetDoneMessage(null);
+    setMpMode('idle');
+    setMpCurrent('');
+    setMpNew('');
+    setMpConfirm('');
+    setMpError(null);
+    setMpStatusMessage(null);
+    setUpdateResult(snapshot.availableUpdate);
+    setUpdateError(null);
+    setUpdateChecking(false);
+    setUpdateInstalling(false);
+    void loadSystemFonts();
+    void transport
+      .getAppVersion()
+      .then(setAppVersion)
+      .catch(() => setAppVersion('0.9.5'));
+  }, [settingsOpen, loadSystemFonts, transport]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -359,13 +347,27 @@ export const SettingsModal: React.FC = () => {
   );
 
   const fontComboOptions = useMemo(() => {
-    const base = systemFonts.length > 0 ? systemFonts : [currentFontName];
-    const seen = new Set(base.map((f) => f.toLowerCase()));
+    const base =
+      systemFonts.length > 0 ? systemFonts : [{ family: currentFontName }];
+    const seen = new Set(base.map((f) => f.family.toLowerCase()));
     const combined = seen.has(currentFontName.toLowerCase())
       ? base
-      : [currentFontName, ...base];
-    return combined.map((name) => ({ value: name, label: name }));
-  }, [systemFonts, currentFontName]);
+      : [{ family: currentFontName }, ...base];
+    const locale = draft.language === 'ko' ? 'ko' : 'en';
+    return combined
+      .map((font) => ({
+        value: font.family,
+        label: resolveFontDisplayName(font, draft.language),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, locale));
+  }, [systemFonts, currentFontName, draft.language]);
+
+  const currentFontDisplayLabel = useMemo(() => {
+    const match = fontComboOptions.find(
+      (opt) => opt.value.toLowerCase() === currentFontName.toLowerCase()
+    );
+    return match?.label ?? currentFontName;
+  }, [fontComboOptions, currentFontName]);
 
   const fontSizeOptions = useMemo(
     () =>
@@ -860,7 +862,7 @@ export const SettingsModal: React.FC = () => {
                         <SearchableComboBox
                           options={fontComboOptions}
                           value={currentFontName}
-                          displayLabel={currentFontName}
+                          displayLabel={currentFontDisplayLabel}
                           onChange={(fontName) =>
                             setDraft({
                               ...draft,
@@ -916,32 +918,6 @@ export const SettingsModal: React.FC = () => {
                         searchPlaceholder={t('fontSizePresetLabel')}
                         emptyText={t('noMatchingFonts')}
                         allowCustomNumeric={{ min: 8, max: 48, suffix: 'px' }}
-                      />
-                    </div>
-                  </div>
-
-                  <div
-                    id="setting-item-ligatures"
-                    className={`obsidian-setting-row ${
-                      highlightedSettingId === 'ligatures' ? 'highlighted' : ''
-                    }`}
-                  >
-                    <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">
-                        {t('optLigatures')}
-                      </div>
-                    </div>
-                    <div className="obsidian-setting-control">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={draft.ligatures}
-                        className={`obsidian-switch ${
-                          draft.ligatures ? 'on' : ''
-                        }`}
-                        onClick={() =>
-                          setDraft({ ...draft, ligatures: !draft.ligatures })
-                        }
                       />
                     </div>
                   </div>
@@ -1231,20 +1207,50 @@ export const SettingsModal: React.FC = () => {
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
-                      <select
-                        value={draft.cursor_style}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            cursor_style: e.target
-                              .value as AppSettings['cursor_style'],
-                          })
-                        }
+                      <div
+                        className="cursor-style-options"
+                        role="radiogroup"
+                        aria-label={t('fieldCursorStyle')}
                       >
-                        <option value="block">Block</option>
-                        <option value="underline">Underline</option>
-                        <option value="bar">Bar</option>
-                      </select>
+                        {(['block', 'underline', 'bar'] as const).map(
+                          (styleId) => {
+                            const label =
+                              styleId === 'block'
+                                ? 'Block'
+                                : styleId === 'underline'
+                                  ? 'Underline'
+                                  : 'Bar';
+                            const isSelected = draft.cursor_style === styleId;
+                            return (
+                              <button
+                                key={styleId}
+                                type="button"
+                                role="radio"
+                                aria-checked={isSelected}
+                                className={`cursor-style-option ${
+                                  isSelected ? 'active' : ''
+                                }`}
+                                onClick={() =>
+                                  setDraft({ ...draft, cursor_style: styleId })
+                                }
+                              >
+                                <span>{label}</span>
+                                <span
+                                  className={`cursor-preview-box ${
+                                    draft.cursor_blink ? 'blink' : ''
+                                  }`}
+                                  aria-hidden="true"
+                                >
+                                  <span className="cursor-preview-char">a</span>
+                                  <span
+                                    className={`cursor-preview-glyph is-${styleId}`}
+                                  />
+                                </span>
+                              </button>
+                            );
+                          }
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -1301,73 +1307,6 @@ export const SettingsModal: React.FC = () => {
                           setDraft({
                             ...draft,
                             scrollback: Number(e.target.value),
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="obsidian-section-heading">
-                  {t('mouseInteractionTitle')}
-                </div>
-                <div className="obsidian-settings-group">
-                  <div
-                    id="setting-item-copy-on-select"
-                    className={`obsidian-setting-row ${
-                      highlightedSettingId === 'copy-on-select'
-                        ? 'highlighted'
-                        : ''
-                    }`}
-                  >
-                    <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">
-                        {t('optCopyOnSelect')}
-                      </div>
-                    </div>
-                    <div className="obsidian-setting-control">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={draft.copy_on_select}
-                        className={`obsidian-switch ${
-                          draft.copy_on_select ? 'on' : ''
-                        }`}
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            copy_on_select: !draft.copy_on_select,
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div
-                    id="setting-item-right-click-paste"
-                    className={`obsidian-setting-row ${
-                      highlightedSettingId === 'right-click-paste'
-                        ? 'highlighted'
-                        : ''
-                    }`}
-                  >
-                    <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">
-                        {t('optRightClickPaste')}
-                      </div>
-                    </div>
-                    <div className="obsidian-setting-control">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={draft.right_click_paste}
-                        className={`obsidian-switch ${
-                          draft.right_click_paste ? 'on' : ''
-                        }`}
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            right_click_paste: !draft.right_click_paste,
                           })
                         }
                       />
@@ -1626,7 +1565,7 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('updateCurrentVersionLabel')}: v
                         {updateResult?.current_version ??
-                          (appVersion || '0.9.2')}
+                          (appVersion || '0.9.5')}
                       </div>
                     </div>
                     <button

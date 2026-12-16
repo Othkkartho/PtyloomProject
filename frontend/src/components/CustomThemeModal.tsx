@@ -80,7 +80,7 @@ export const CustomThemeModal: React.FC<CustomThemeModalProps> = ({
   const { t } = useI18n();
   const [form, setForm] = useState<CustomThemeTemplate>(() =>
     presetToCustomTemplate(
-      THEME_PRESETS[2] ?? THEME_PRESETS[0],
+      THEME_PRESETS.find((p) => p.id === 'tokyo-night') ?? THEME_PRESETS[0],
       `custom-${Date.now()}`,
       ''
     )

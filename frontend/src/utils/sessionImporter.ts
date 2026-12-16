@@ -25,8 +25,6 @@ export interface ParsedExternalSession {
   username?: string | null;
   shell?: string | null;
   cwd?: string | null;
-  serial_port?: string | null;
-  baud_rate?: number | null;
   auth_type?: SshAuthType | null;
   key_path?: string | null;
   encoding?: string | null;
@@ -298,8 +296,6 @@ export function parseXshellSession(
     protocol = 'ssh';
   } else if (rawProtocol === 'TELNET') {
     protocol = 'telnet';
-  } else if (rawProtocol === 'SERIAL') {
-    protocol = 'serial';
   } else if (rawProtocol === 'LOCAL' || rawProtocol === 'LOCALSHELL') {
     protocol = 'local_pty';
   } else {
@@ -307,13 +303,8 @@ export function parseXshellSession(
   }
 
   const host = getIniValue(sections, ['connection'], ['host', 'hostname']) ?? null;
-  const serialPort =
-    getIniValue(sections, ['connection:serial'], ['port', 'comport', 'devicename']) ?? null;
 
   if ((protocol === 'ssh' || protocol === 'telnet') && !host) {
-    return null;
-  }
-  if (protocol === 'serial' && !serialPort) {
     return null;
   }
 
@@ -345,11 +336,6 @@ export function parseXshellSession(
     }
   }
 
-  const baudRate =
-    protocol === 'serial'
-      ? parsePositiveInt(getIniValue(sections, ['connection:serial'], ['baudrate', 'speed'])) ?? 115200
-      : null;
-
   const encodingRaw = getIniValue(sections, ['terminal'], ['encoding', 'codepage']);
   const keepalive = parsePositiveInt(
     getIniValue(sections, ['connection', 'connection:ssh'], ['keepaliveinterval', 'keepalive', 'interval']),
@@ -364,8 +350,6 @@ export function parseXshellSession(
     host,
     port,
     username,
-    serial_port: serialPort,
-    baud_rate: baudRate,
     auth_type: authType,
     key_path: keyPath,
     encoding: normalizeEncodingName(encodingRaw),
@@ -444,8 +428,6 @@ function buildSessionFromPuttyFields(
     protocol = 'ssh';
   } else if (rawProtocol === 'telnet') {
     protocol = 'telnet';
-  } else if (rawProtocol === 'serial') {
-    protocol = 'serial';
   } else {
     return null;
   }
@@ -462,11 +444,7 @@ function buildSessionFromPuttyFields(
     }
   }
 
-  const serialPort = (fields.get('serialline') ?? '').trim() || null;
   if ((protocol === 'ssh' || protocol === 'telnet') && !host) {
-    return null;
-  }
-  if (protocol === 'serial' && !serialPort) {
     return null;
   }
 
@@ -483,11 +461,6 @@ function buildSessionFromPuttyFields(
           : 'none'
       : null;
 
-  const baudRate =
-    protocol === 'serial'
-      ? parsePositiveInt(fields.get('serialspeed')) ?? 9600
-      : null;
-
   const encoding = normalizeEncodingName(fields.get('linecodepage'));
   const keepalive = parsePositiveInt(fields.get('pingintervalsecs'));
   const portForwards =
@@ -502,8 +475,6 @@ function buildSessionFromPuttyFields(
     host,
     port,
     username,
-    serial_port: serialPort,
-    baud_rate: baudRate,
     auth_type: authType,
     key_path: keyPath,
     encoding,
@@ -719,8 +690,6 @@ export function buildBookmarkBundleFromParsedSessions(
       username: item.username ?? null,
       shell: item.shell ?? null,
       cwd: item.cwd ?? null,
-      serial_port: item.serial_port ?? null,
-      baud_rate: item.baud_rate ?? null,
       auth_type: item.auth_type ?? null,
       key_path: item.key_path ?? null,
       credential_id: null,

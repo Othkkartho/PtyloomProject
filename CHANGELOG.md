@@ -8,6 +8,31 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.9.5] - 2026-12-16
+
+### Added
+- **Theme Templates & Cursor Preview (`presets.ts`, `SettingsModal`, `fontUtils`)**:
+  - Added **Catppuccin Latte** (Light) and **Nord** (Dark) built-in presets so Settings offers **3 Light + 3 Dark** built-in templates in a 3-column grid, and expanded the custom color template limit from **4** to **6**.
+  - Added fixed-width inline visual cursor previews (`Block`, `Underline`, `Bar`) with left-aligned labels and right-aligned samples in Terminal Settings, and extended font size presets up to `48px`.
+- **Native SSH Private Key File Picker (`commands.rs`, `QuickConnectModal`)**:
+  - Replaced manual private key path entry with a native OS file picker showing only the selected key filename (truncated cleanly with ellipsis when long) and strictly prevented persisting SSH private key passphrases (`개인키 암호구문`).
+- **Localized System Font Names (`ptyloom-core::fonts`, `SettingsModal`, `fontUtils`)**:
+  - Extracted OS-registered localized family names (e.g., Korean `0x0412` alongside English `0x0409`) directly from OpenType/TrueType `name` tables and displayed fonts in the user's active language when registered by the OS font file.
+
+### Changed
+- **Always-On Mouse Copy/Paste & Context Menus (`terminalRegistry`, `BroadcastDrawer`, `Sidebar`)**:
+  - Enabled drag-select auto-copy and right-click paste by default without extra toggle settings, suppressed the native browser context menu on the Broadcast command input box, and simplified folder context menu labels (`Add Subfolder` / `Add Session` / `Edit Folder` and Korean `하위 폴더 추가` / `세션 추가` / `폴더 편집`).
+- **Package & App Metadata (`0.9.5`)**: Bumped workspace, desktop, and frontend versions to `0.9.5` and updated Windows MSI metadata description to `SSH and FTP connection client`.
+
+### Fixed
+- **Settings Updates Tab & Combobox Popovers (`SettingsModal`, `SearchableComboBox`)**:
+  - Prevented checking for updates from resetting the active Settings tab back to General.
+  - Rendered `SearchableComboBox` dropdown popovers inside a fixed-position portal so opening Font or Font Size dropdowns no longer expands the parent setting row.
+
+### Removed
+- **Database Connection & SQL Workbench**: Completely removed database session support (PostgreSQL, MySQL/MariaDB, SQLite), `DbTabView`, SQL query execution/result views, `sqlx-*` workspace crates, Tauri database commands, and DB bookmark filter/quick-connect options so Ptyloom stays focused on terminal and file-transfer protocols.
+- **Serial Protocol, Ligatures Toggle & Mouse Interaction Toggles**: Removed `tokio-serial` / Serial connection support (including filtering/rejecting legacy `serial` bookmarks alongside `db`/`database`), removed the Font Ligatures toggle, and removed the redundant Mouse Interaction ON/OFF switches.
+
 ## [0.9.4] - 2026-12-16
 
 ### Added

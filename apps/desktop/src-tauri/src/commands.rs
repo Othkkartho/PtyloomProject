@@ -12,9 +12,9 @@ use ptyloom_core::local_fs::{
 use ptyloom_core::SessionManager;
 use ptyloom_protocol::{
     AppSettings, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult, BookmarkTree,
-    BookmarkUpsertRequest, DbConnectionConfig, DbQueryResult, DbSessionInfo, Folder,
-    FtpConnectionConfig, LocalFsEntry, LocalFsInfo, MasterPasswordStatus, SessionConfig, SessionId,
-    SftpEntry, SftpSessionInfo, SshAuth, TerminalSize, TreeReorderRequest, WorkspaceState,
+    BookmarkUpsertRequest, Folder, FtpConnectionConfig, LocalFsEntry, LocalFsInfo,
+    MasterPasswordStatus, SessionConfig, SessionId, SftpEntry, SftpSessionInfo, SshAuth,
+    TerminalSize, TreeReorderRequest, WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,7 @@ pub struct AppState {
     pub unlocked: AtomicBool,
     pub allow_close: AtomicBool,
     pub frontend_ready: AtomicBool,
-    pub cached_fonts: tokio::sync::OnceCell<Vec<String>>,
+    pub cached_fonts: tokio::sync::OnceCell<Vec<ptyloom_core::SystemFontInfo>>,
     pub sftp_windows: DashMap<SessionId, SftpWindowMeta>,
     pub dual_sftp_windows: DashMap<String, DualSftpWindowMeta>,
 }
@@ -169,18 +169,12 @@ pub async fn test_session_connection(
     fallback_bookmark_id: Option<String>,
 ) -> Result<(), String> {
     if let (SessionConfig::Ssh { auth, .. }, Some(bm_id)) = (&mut config, fallback_bookmark_id) {
-        match auth {
-            SshAuth::Password { password } if password.is_empty() => {
+        if let SshAuth::Password { password } = auth {
+            if password.is_empty() {
                 if let Ok(Some(saved)) = state.storage.load_bookmark_secret(&bm_id) {
                     *password = saved;
                 }
             }
-            SshAuth::PrivateKey { passphrase, .. } if passphrase.is_none() => {
-                if let Ok(Some(saved)) = state.storage.load_bookmark_secret(&bm_id) {
-                    *passphrase = Some(saved);
-                }
-            }
-            _ => {}
         }
     }
     SessionManager::test_connection(config)
@@ -397,12 +391,9 @@ pub fn disable_master_password(
 }
 
 #[tauri::command]
-pub fn list_serial_ports(state: State<'_, AppState>) -> Vec<String> {
-    state.sessions.list_serial_ports()
-}
-
-#[tauri::command]
-pub async fn list_system_fonts(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+pub async fn list_system_fonts(
+    state: State<'_, AppState>,
+) -> Result<Vec<ptyloom_core::SystemFontInfo>, String> {
     let fonts = state
         .cached_fonts
         .get_or_try_init(|| async {
@@ -591,6 +582,22 @@ pub async fn pick_save_path(
 pub async fn pick_folder_path() -> Result<Option<String>, String> {
     Ok(rfd::AsyncFileDialog::new()
         .pick_folder()
+        .await
+        .map(|h| h.path().to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub async fn pick_private_key_file() -> Result<Option<String>, String> {
+    let mut dialog = rfd::AsyncFileDialog::new();
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    if let Some(home_dir) = home {
+        let ssh_dir = PathBuf::from(home_dir).join(".ssh");
+        if ssh_dir.is_dir() {
+            dialog = dialog.set_directory(&ssh_dir);
+        }
+    }
+    Ok(dialog
+        .pick_file()
         .await
         .map(|h| h.path().to_string_lossy().into_owned()))
 }
@@ -987,69 +994,6 @@ pub async fn test_ftp_connection(
         }
     }
     SessionManager::test_ftp_connection(config)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn create_db_session(
-    state: State<'_, AppState>,
-    bookmark_id: String,
-    password_override: Option<String>,
-) -> Result<DbSessionInfo, String> {
-    ensure_unlocked(&state)?;
-    let cfg = state
-        .storage
-        .build_db_config(&bookmark_id, password_override)
-        .map_err(|e| e.to_string())?;
-    state
-        .sessions
-        .create_db_session(cfg)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn create_db_session_direct(
-    state: State<'_, AppState>,
-    config: DbConnectionConfig,
-) -> Result<DbSessionInfo, String> {
-    ensure_unlocked(&state)?;
-    state
-        .sessions
-        .create_db_session(config)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn test_db_connection(
-    state: State<'_, AppState>,
-    mut config: DbConnectionConfig,
-    fallback_bookmark_id: Option<String>,
-) -> Result<String, String> {
-    if config.password.is_empty() {
-        if let Some(bm_id) = fallback_bookmark_id {
-            if let Ok(Some(saved)) = state.storage.load_bookmark_secret(&bm_id) {
-                config.password = saved;
-            }
-        }
-    }
-    SessionManager::test_db_connection(config)
-        .await
-        .map(|ver| ver.unwrap_or_default())
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn db_execute_query(
-    state: State<'_, AppState>,
-    session_id: SessionId,
-    sql: String,
-) -> Result<DbQueryResult, String> {
-    state
-        .sessions
-        .db_execute_query(session_id, &sql)
         .await
         .map_err(|e| e.to_string())
 }
