@@ -11,9 +11,11 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 ## [0.9.5] - 2026-12-16
 
 ### Added
-- **Theme Templates & Cursor Preview (`presets.ts`, `SettingsModal`)**:
+- **Theme Templates & Cursor Preview (`presets.ts`, `SettingsModal`, `fontUtils`)**:
   - Added **Catppuccin Latte** (Light) and **Nord** (Dark) built-in presets so Settings offers **3 Light + 3 Dark** built-in templates in a 3-column grid, and expanded the custom color template limit from **4** to **6**.
-  - Added an inline visual cursor preview (`Block`, `Underline`, `Bar`) next to each cursor style option in Terminal Settings.
+  - Added fixed-width inline visual cursor previews (`Block`, `Underline`, `Bar`) with left-aligned labels and right-aligned samples in Terminal Settings, and extended font size presets up to `48px`.
+- **Native SSH Private Key File Picker (`commands.rs`, `QuickConnectModal`)**:
+  - Replaced manual private key path entry with a native OS file picker showing only the selected key filename (truncated cleanly with ellipsis when long) and strictly prevented persisting SSH private key passphrases (`개인키 암호구문`).
 - **Localized System Font Names (`ptyloom-core::fonts`, `SettingsModal`, `fontUtils`)**:
   - Extracted OS-registered localized family names (e.g., Korean `0x0412` alongside English `0x0409`) directly from OpenType/TrueType `name` tables and displayed fonts in the user's active language when registered by the OS font file.
 

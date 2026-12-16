@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyRound, Server, Terminal, X } from 'lucide-react';
+import { FolderOpen, KeyRound, Server, Terminal, X } from 'lucide-react';
 import {
   DEFAULT_ENCODING,
   ENCODING_OPTIONS,
@@ -7,6 +7,7 @@ import {
 } from '../constants/encodings';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
+import { extractPrivateKeyFileName } from '../utils/authUtils';
 import type {
   Bookmark,
   FtpConnectionConfig,
@@ -49,7 +50,7 @@ export const QuickConnectModal: React.FC = () => {
   const [username, setUsername] = useState('root');
   const [authType, setAuthType] = useState<SshAuthType>('password');
   const [password, setPassword] = useState('');
-  const [keyPath, setKeyPath] = useState('~/.ssh/id_ed25519');
+  const [keyPath, setKeyPath] = useState('');
   const [shell, setShell] = useState('');
   const [cwd, setCwd] = useState('');
   const [encoding, setEncoding] = useState(DEFAULT_ENCODING);
@@ -98,7 +99,7 @@ export const QuickConnectModal: React.FC = () => {
       setPort(editingBookmark.port ?? fallbackPort);
       setUsername(editingBookmark.username ?? '');
       setAuthType(editingBookmark.auth_type ?? 'password');
-      setKeyPath(editingBookmark.key_path ?? '~/.ssh/id_ed25519');
+      setKeyPath(editingBookmark.key_path ?? '');
       setShell(editingBookmark.shell ?? '');
       setCwd(editingBookmark.cwd ?? '');
       setEncoding(editingBookmark.encoding ?? DEFAULT_ENCODING);
@@ -125,7 +126,7 @@ export const QuickConnectModal: React.FC = () => {
       );
       setUsername(saveFromPaneDraft.username ?? '');
       setAuthType('password');
-      setKeyPath('~/.ssh/id_ed25519');
+      setKeyPath('');
       setShell(saveFromPaneDraft.shell ?? '');
       setCwd(saveFromPaneDraft.cwd ?? '');
       setEncoding(saveFromPaneDraft.encoding ?? DEFAULT_ENCODING);
@@ -149,7 +150,7 @@ export const QuickConnectModal: React.FC = () => {
       setPort(22);
       setUsername('root');
       setAuthType('password');
-      setKeyPath('~/.ssh/id_ed25519');
+      setKeyPath('');
       setShell('');
       setCwd('');
       setEncoding(DEFAULT_ENCODING);
@@ -282,6 +283,11 @@ export const QuickConnectModal: React.FC = () => {
       setErrorMessage(t('errEnterHost'));
       return;
     }
+    if (protocol === 'ssh' && authType === 'private_key' && !keyPath.trim()) {
+      setActiveSection('auth');
+      setErrorMessage(t('errSelectPrivateKey'));
+      return;
+    }
 
     const terminalCfg = protocol === 'ftp' ? null : buildConfig();
     const ftpCfg = protocol === 'ftp' ? buildFtpConfig() : null;
@@ -364,7 +370,7 @@ export const QuickConnectModal: React.FC = () => {
             ? keyPath.trim()
             : null,
         credential_id:
-          effectiveAuthType === 'none'
+          effectiveAuthType === 'none' || effectiveAuthType === 'private_key'
             ? null
             : editingBookmark?.credential_id ?? null,
         encoding,
@@ -395,7 +401,10 @@ export const QuickConnectModal: React.FC = () => {
           if (!connectNow) {
             setPendingForceSave({
               bm,
-              password: password || undefined,
+              password:
+                effectiveAuthType === 'password'
+                  ? password || undefined
+                  : undefined,
               reason: msg,
             });
             return;
@@ -408,7 +417,7 @@ export const QuickConnectModal: React.FC = () => {
       try {
         await saveBookmark(
           bm,
-          effectiveAuthType === 'none' ? undefined : password || undefined
+          effectiveAuthType === 'password' ? password || undefined : undefined
         );
         savedBookmarkId = bm.id;
         savedBookmarkObj = bm;
@@ -838,11 +847,44 @@ export const QuickConnectModal: React.FC = () => {
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
-                      <input
-                        type="text"
-                        value={keyPath}
-                        onChange={(e) => setKeyPath(e.target.value)}
-                      />
+                      <button
+                        type="button"
+                        className="folder-picker-trigger private-key-picker-trigger"
+                        title={
+                          extractPrivateKeyFileName(keyPath) || undefined
+                        }
+                        onClick={() => {
+                          void transport
+                            .pickPrivateKeyFile()
+                            .then((selected) => {
+                              if (selected) {
+                                setKeyPath(selected);
+                                setErrorMessage(null);
+                              }
+                            })
+                            .catch((err) => {
+                              console.error(
+                                'Failed to pick private key:',
+                                err
+                              );
+                            });
+                        }}
+                      >
+                        <span
+                          className={`private-key-picker-label ${
+                            extractPrivateKeyFileName(keyPath)
+                              ? ''
+                              : 'placeholder'
+                          }`}
+                        >
+                          {extractPrivateKeyFileName(keyPath) ||
+                            t('selectPrivateKeyPlaceholder')}
+                        </span>
+                        <FolderOpen
+                          size={14}
+                          style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+                        />
+                      </button>
                     </div>
                   </div>
                 )}
@@ -863,11 +905,13 @@ export const QuickConnectModal: React.FC = () => {
                         ref={passwordInputRef}
                         type="password"
                         placeholder={
-                          editingBookmark?.credential_id
-                            ? t('passwordPlaceholderKeep')
-                            : saveFromPaneDraft
-                              ? t('passwordPlaceholderReenter')
-                              : ''
+                          authType === 'password'
+                            ? editingBookmark?.credential_id
+                              ? t('passwordPlaceholderKeep')
+                              : saveFromPaneDraft
+                                ? t('passwordPlaceholderReenter')
+                                : ''
+                            : ''
                         }
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}

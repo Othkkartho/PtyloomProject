@@ -370,7 +370,10 @@ impl StorageRepository {
             }
         }
 
-        let clears_secret = bookmark_to_save.auth_type.as_deref() == Some("none");
+        let clears_secret = matches!(
+            bookmark_to_save.auth_type.as_deref(),
+            Some("none") | Some("private_key")
+        );
 
         if clears_secret {
             if let Some(old_cred_id) = bookmark_to_save.credential_id.take() {
@@ -502,7 +505,7 @@ impl StorageRepository {
         let tree = self.list_tree()?;
         let mut exported = Vec::with_capacity(tree.bookmarks.len());
         for mut bm in tree.bookmarks {
-            let secret = if include_secrets {
+            let secret = if include_secrets && bm.auth_type.as_deref() != Some("private_key") {
                 match bm.credential_id.as_deref() {
                     Some(cid) => self.load_secret(cid)?,
                     None => None,
@@ -575,10 +578,16 @@ impl StorageRepository {
             {
                 bm.folder_id = None;
             }
-            if item.secret.is_none() {
+            let import_secret = if bm.auth_type.as_deref() == Some("private_key") {
                 bm.credential_id = None;
-            }
-            self.upsert_bookmark(&bm, item.secret.as_deref())?;
+                None
+            } else {
+                if item.secret.is_none() {
+                    bm.credential_id = None;
+                }
+                item.secret.as_deref()
+            };
+            self.upsert_bookmark(&bm, import_secret)?;
             bookmarks_imported += 1;
         }
 
@@ -999,7 +1008,7 @@ impl StorageRepository {
                     Some("none") => SshAuth::None,
                     Some("private_key") => SshAuth::PrivateKey {
                         key_path: bm.key_path.unwrap_or_default(),
-                        passphrase: secret,
+                        passphrase: None,
                     },
                     _ => SshAuth::Password {
                         password: secret.unwrap_or_default(),
@@ -2030,5 +2039,67 @@ mod tests {
 
         let tree = repo.list_tree().unwrap();
         assert!(tree.bookmarks.is_empty());
+    }
+
+    #[test]
+    fn private_key_passphrase_is_never_persisted() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        let pk_bm = Bookmark {
+            id: "bm-pk-1".into(),
+            name: "Prod Key SSH".into(),
+            protocol: "ssh".into(),
+            host: Some("10.0.0.10".into()),
+            port: Some(22),
+            username: Some("deploy".into()),
+            auth_type: Some("private_key".into()),
+            key_path: Some("/Users/dev/.ssh/id_ed25519".into()),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        repo.upsert_bookmark(&pk_bm, Some("never-save-passphrase"))
+            .unwrap();
+
+        let saved = repo.get_bookmark("bm-pk-1").unwrap();
+        assert!(saved.credential_id.is_none());
+        assert_eq!(repo.load_bookmark_secret("bm-pk-1").unwrap(), None);
+
+        let cfg = repo
+            .build_session_config("bm-pk-1", TerminalSize::default())
+            .unwrap();
+        match cfg {
+            SessionConfig::Ssh {
+                auth: SshAuth::PrivateKey { key_path, passphrase },
+                ..
+            } => {
+                assert_eq!(key_path, "/Users/dev/.ssh/id_ed25519");
+                assert!(passphrase.is_none());
+            }
+            other => panic!("unexpected session config: {other:?}"),
+        }
+
+        // Switching a password bookmark to private_key clears any previously saved secret
+        let mut pw_bm = Bookmark {
+            id: "bm-pw-to-pk".into(),
+            name: "Switch Auth".into(),
+            protocol: "ssh".into(),
+            host: Some("10.0.0.11".into()),
+            port: Some(22),
+            username: Some("admin".into()),
+            auth_type: Some("password".into()),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        repo.upsert_bookmark(&pw_bm, Some("old-password")).unwrap();
+        let with_pw = repo.get_bookmark("bm-pw-to-pk").unwrap();
+        assert!(with_pw.credential_id.is_some());
+
+        pw_bm.auth_type = Some("private_key".into());
+        pw_bm.key_path = Some("C:\\keys\\id_ed25519".into());
+        pw_bm.credential_id = with_pw.credential_id;
+        repo.upsert_bookmark(&pw_bm, Some("passphrase-ignored"))
+            .unwrap();
+        let after = repo.get_bookmark("bm-pw-to-pk").unwrap();
+        assert!(after.credential_id.is_none());
+        assert_eq!(repo.load_bookmark_secret("bm-pw-to-pk").unwrap(), None);
     }
 }

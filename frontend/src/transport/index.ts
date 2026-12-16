@@ -151,6 +151,7 @@ export interface AppTransport {
     filters: FileFilterSpec[]
   ): Promise<string | null>;
   pickFolderPath(): Promise<string | null>;
+  pickPrivateKeyFile(): Promise<string | null>;
   readImportFolderFiles(dirPath: string): Promise<ImportedRawFile[]>;
   readPuttyRegistrySessions(): Promise<string>;
   getAppVersion(): Promise<string>;

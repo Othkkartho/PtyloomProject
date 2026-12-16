@@ -222,7 +222,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         heading: '지원 프로토콜',
         body: [
           'Local PTY: Windows(PowerShell/CMD), macOS(Zsh), Linux(Bash) 기본 쉘 또는 사용자 지정 쉘/작업 폴더.',
-          'SSH: 인증 방식 없음, 비밀번호(미입력 시 연결 시점 입력창 표시 후 연결 성공 시 북마크 자동 저장), 개인키(Passphrase 포함) 인증과 Keepalive 지원.',
+          'SSH: 인증 방식 없음, 비밀번호(미입력 시 연결 시점 입력창 표시 후 연결 성공 시 북마크 자동 저장), 개인키(암호구문 입력 지원, 암호구문은 저장되지 않음) 인증과 Keepalive 지원.',
           'Telnet: RFC 854 IAC 협상 및 NAWS 창 크기 동기화 지원.',
         ],
       },

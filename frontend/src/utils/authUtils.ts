@@ -19,3 +19,10 @@ export function shouldAutoSaveBookmarkPassword(
   if (!connected || !enteredPassword) return false;
   return bookmarkNeedsPasswordPrompt(bookmark);
 }
+
+export function extractPrivateKeyFileName(keyPath: string): string {
+  const normalized = keyPath.trim().replace(/[\\/]+$/, '');
+  if (!normalized) return '';
+  const parts = normalized.split(/[\\/]/);
+  return parts[parts.length - 1] ?? normalized;
+}

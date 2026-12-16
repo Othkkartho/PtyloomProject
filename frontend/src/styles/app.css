@@ -1908,15 +1908,18 @@ textarea:focus {
 }
 
 .cursor-style-options {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(3, 108px);
   gap: 6px;
 }
 
 .cursor-style-option {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
   padding: 5px 10px;
   border-radius: 7px;
   border: 1px solid var(--border-color);
@@ -2257,10 +2260,28 @@ textarea:focus {
 .session-modal .obsidian-setting-control > input[type='number'],
 .session-modal .obsidian-setting-control > input[type='password'],
 .session-modal .obsidian-setting-control > select,
-.session-modal .obsidian-setting-control > .folder-picker {
+.session-modal .obsidian-setting-control > .folder-picker,
+.session-modal .obsidian-setting-control > .private-key-picker-trigger {
   width: 240px;
   min-width: 240px;
   max-width: 240px;
+}
+
+.private-key-picker-trigger {
+  cursor: pointer;
+}
+
+.private-key-picker-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.private-key-picker-label.placeholder {
+  color: var(--text-muted);
 }
 
 .quick-proto-pills {

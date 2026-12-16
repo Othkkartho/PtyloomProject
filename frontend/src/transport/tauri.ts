@@ -440,6 +440,10 @@ export class TauriTransport implements AppTransport {
     return invoke<string | null>('pick_folder_path');
   }
 
+  async pickPrivateKeyFile(): Promise<string | null> {
+    return invoke<string | null>('pick_private_key_file');
+  }
+
   async readImportFolderFiles(dirPath: string): Promise<ImportedRawFile[]> {
     return invoke<ImportedRawFile[]>('read_import_folder_files', { dirPath });
   }

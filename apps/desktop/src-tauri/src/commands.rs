@@ -169,18 +169,12 @@ pub async fn test_session_connection(
     fallback_bookmark_id: Option<String>,
 ) -> Result<(), String> {
     if let (SessionConfig::Ssh { auth, .. }, Some(bm_id)) = (&mut config, fallback_bookmark_id) {
-        match auth {
-            SshAuth::Password { password } if password.is_empty() => {
+        if let SshAuth::Password { password } = auth {
+            if password.is_empty() {
                 if let Ok(Some(saved)) = state.storage.load_bookmark_secret(&bm_id) {
                     *password = saved;
                 }
             }
-            SshAuth::PrivateKey { passphrase, .. } if passphrase.is_none() => {
-                if let Ok(Some(saved)) = state.storage.load_bookmark_secret(&bm_id) {
-                    *passphrase = Some(saved);
-                }
-            }
-            _ => {}
         }
     }
     SessionManager::test_connection(config)
@@ -588,6 +582,22 @@ pub async fn pick_save_path(
 pub async fn pick_folder_path() -> Result<Option<String>, String> {
     Ok(rfd::AsyncFileDialog::new()
         .pick_folder()
+        .await
+        .map(|h| h.path().to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub async fn pick_private_key_file() -> Result<Option<String>, String> {
+    let mut dialog = rfd::AsyncFileDialog::new();
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    if let Some(home_dir) = home {
+        let ssh_dir = PathBuf::from(home_dir).join(".ssh");
+        if ssh_dir.is_dir() {
+            dialog = dialog.set_directory(&ssh_dir);
+        }
+    }
+    Ok(dialog
+        .pick_file()
         .await
         .map(|h| h.path().to_string_lossy().into_owned()))
 }

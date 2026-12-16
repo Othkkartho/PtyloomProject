@@ -479,6 +479,9 @@ export class DemoPreviewTransport implements AppTransport {
   async pickFolderPath(): Promise<string | null> {
     return null;
   }
+  async pickPrivateKeyFile(): Promise<string | null> {
+    return '/Users/dev/.ssh/id_ed25519';
+  }
   async readImportFolderFiles(): Promise<ImportedRawFile[]> {
     return [];
   }
