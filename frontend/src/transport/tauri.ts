@@ -7,9 +7,6 @@ import type {
   BookmarkImportResult,
   BookmarkTree,
   ChmodRecursiveMode,
-  DbConnectionConfig,
-  DbQueryResult,
-  DbSessionInfo,
   DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
@@ -399,34 +396,6 @@ export class TauriTransport implements AppTransport {
       config,
       fallbackBookmarkId: fallbackBookmarkId ?? null,
     });
-  }
-
-  async createDbSession(
-    bookmarkId: string,
-    passwordOverride?: string | null
-  ): Promise<DbSessionInfo> {
-    return invoke<DbSessionInfo>('create_db_session', {
-      bookmarkId,
-      passwordOverride: passwordOverride ?? null,
-    });
-  }
-
-  async createDbSessionDirect(config: DbConnectionConfig): Promise<DbSessionInfo> {
-    return invoke<DbSessionInfo>('create_db_session_direct', { config });
-  }
-
-  async testDbConnection(
-    config: DbConnectionConfig,
-    fallbackBookmarkId?: string | null
-  ): Promise<string> {
-    return invoke<string>('test_db_connection', {
-      config,
-      fallbackBookmarkId: fallbackBookmarkId ?? null,
-    });
-  }
-
-  async dbExecuteQuery(sessionId: SessionId, sql: string): Promise<DbQueryResult> {
-    return invoke<DbQueryResult>('db_execute_query', { sessionId, sql });
   }
 
   async localFsInfo(): Promise<LocalFsInfo> {

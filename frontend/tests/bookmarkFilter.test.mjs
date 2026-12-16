@@ -38,15 +38,6 @@ const sampleBookmarks = [
     ftp_tls_mode: 'explicit',
     host: 'ftpes.example.com',
   },
-  {
-    id: 'b5',
-    folder_id: 'f-sub',
-    name: 'Local PG',
-    protocol: 'database',
-    host: 'localhost',
-    db_engine: 'postgresql',
-    db_name: 'ptyloomtestdb',
-  },
 ];
 
 test('matchesBookmarkFilter groups FTP/FTPS/FTPES under ftp and searches sub-protocol labels', () => {
@@ -66,20 +57,12 @@ test('matchesBookmarkFilter groups FTP/FTPS/FTPES under ftp and searches sub-pro
     ['b4']
   );
 
-  const dbMatches = sampleBookmarks.filter((b) =>
-    matchesBookmarkFilter(b, 'db', '')
+  const sshSearch = sampleBookmarks.filter((b) =>
+    matchesBookmarkFilter(b, 'ssh', '10.0.0.1')
   );
   assert.deepEqual(
-    dbMatches.map((b) => b.id),
-    ['b5']
-  );
-
-  const pgSearch = sampleBookmarks.filter((b) =>
-    matchesBookmarkFilter(b, 'db', 'ptyloomtestdb')
-  );
-  assert.deepEqual(
-    pgSearch.map((b) => b.id),
-    ['b5']
+    sshSearch.map((b) => b.id),
+    ['b1']
   );
 });
 
@@ -87,7 +70,7 @@ test('getAvailableProtocolFilters returns only protocols present in bookmarks pl
   assert.deepEqual(getAvailableProtocolFilters([]), []);
   assert.deepEqual(
     getAvailableProtocolFilters(sampleBookmarks),
-    ['all', 'ssh', 'ftp', 'db']
+    ['all', 'ssh', 'ftp']
   );
   assert.deepEqual(
     getAvailableProtocolFilters([
@@ -100,10 +83,10 @@ test('getAvailableProtocolFilters returns only protocols present in bookmarks pl
 });
 
 test('getVisibleFolderIds keeps ancestor folders of matching bookmarks and hides empty branches', () => {
-  const dbMatches = sampleBookmarks.filter((b) =>
-    matchesBookmarkFilter(b, 'db', '')
+  const sshMatches = sampleBookmarks.filter((b) =>
+    matchesBookmarkFilter(b, 'ssh', '')
   );
-  const visible = getVisibleFolderIds(sampleFolders, dbMatches, true);
+  const visible = getVisibleFolderIds(sampleFolders, sshMatches, true);
   assert.ok(visible);
   assert.equal(visible.has('f-sub'), true);
   assert.equal(visible.has('f-root'), true);

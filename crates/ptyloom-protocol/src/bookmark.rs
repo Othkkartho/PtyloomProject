@@ -36,7 +36,7 @@ pub struct Bookmark {
     pub id: String,
     pub folder_id: Option<String>,
     pub name: String,
-    pub protocol: String, // "local_pty" | "ssh" | "serial" | "telnet" | "ftp" | "database"
+    pub protocol: String, // "local_pty" | "ssh" | "serial" | "telnet" | "ftp"
     pub host: Option<String>,
     pub port: Option<u16>,
     pub username: Option<String>,
@@ -65,14 +65,6 @@ pub struct Bookmark {
     pub ftp_passive: Option<bool>,
     #[serde(default)]
     pub ftp_ignore_cert: Option<bool>,
-    #[serde(default)]
-    pub db_engine: Option<String>,
-    #[serde(default)]
-    pub db_name: Option<String>,
-    #[serde(default)]
-    pub db_file_path: Option<String>,
-    #[serde(default)]
-    pub db_ssl_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

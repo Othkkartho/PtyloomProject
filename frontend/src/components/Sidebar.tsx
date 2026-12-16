@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   ChevronRight,
-  Database,
   Download,
   Folder as FolderIcon,
   FolderOpen,
@@ -602,12 +601,7 @@ export const Sidebar: React.FC = () => {
           onClick={() => void connectBookmark(bm)}
           title={bm.name}
         >
-          {bm.protocol === 'database' ? (
-            <Database
-              size={13}
-              style={{ color: 'var(--text-muted)', flexShrink: 0 }}
-            />
-          ) : bm.protocol === 'ftp' || (bm.protocol as string) === 'ftps' ? (
+          {bm.protocol === 'ftp' || (bm.protocol as string) === 'ftps' ? (
             <FolderOpen
               size={13}
               style={{ color: 'var(--text-muted)', flexShrink: 0 }}
@@ -900,13 +894,11 @@ export const Sidebar: React.FC = () => {
                   ? 'SSH'
                   : filterId === 'ftp'
                     ? 'FTP'
-                    : filterId === 'db'
-                      ? 'DB'
-                      : filterId === 'local_pty'
-                        ? t('filterLocal')
-                        : filterId === 'telnet'
-                          ? 'Telnet'
-                          : 'Serial';
+                    : filterId === 'local_pty'
+                      ? t('filterLocal')
+                      : filterId === 'telnet'
+                        ? 'Telnet'
+                        : 'Serial';
             return (
               <button
                 key={filterId}

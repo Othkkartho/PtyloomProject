@@ -4,12 +4,9 @@ export type ProtocolType =
   | 'ssh'
   | 'serial'
   | 'telnet'
-  | 'ftp'
-  | 'database';
+  | 'ftp';
 
 export type FtpTlsMode = 'none' | 'explicit' | 'implicit';
-export type DbEngine = 'postgresql' | 'mysql' | 'mariadb' | 'sqlite';
-export type DbSslMode = 'disable' | 'prefer' | 'require';
 
 export interface FtpConnectionConfig {
   host: string;
@@ -19,40 +16,6 @@ export interface FtpConnectionConfig {
   tls_mode: FtpTlsMode;
   passive: boolean;
   ignore_cert: boolean;
-}
-
-export interface DbConnectionConfig {
-  engine: DbEngine;
-  host: string;
-  port: number;
-  username: string;
-  password: string;
-  database: string;
-  file_path?: string | null;
-  ssl_mode: DbSslMode;
-}
-
-export interface DbColumnMeta {
-  name: string;
-  type_name: string;
-}
-
-export interface DbQueryResult {
-  is_result_set: boolean;
-  columns: DbColumnMeta[];
-  rows: Array<Array<string | null>>;
-  rows_affected: number;
-  elapsed_ms: number;
-  message: string;
-  truncated: boolean;
-}
-
-export interface DbSessionInfo {
-  session_id: SessionId;
-  engine: DbEngine;
-  label: string;
-  database: string;
-  server_version?: string | null;
 }
 
 export interface TerminalSize {
@@ -149,10 +112,6 @@ export interface Bookmark {
   ftp_tls_mode?: FtpTlsMode | null;
   ftp_passive?: boolean | null;
   ftp_ignore_cert?: boolean | null;
-  db_engine?: DbEngine | null;
-  db_name?: string | null;
-  db_file_path?: string | null;
-  db_ssl_mode?: DbSslMode | null;
 }
 
 export interface FolderPosition {
@@ -272,10 +231,6 @@ export interface SavedPaneNode {
   ftp_tls_mode?: FtpTlsMode | null;
   ftp_passive?: boolean | null;
   ftp_ignore_cert?: boolean | null;
-  db_engine?: DbEngine | null;
-  db_name?: string | null;
-  db_file_path?: string | null;
-  db_ssl_mode?: DbSslMode | null;
 }
 
 export type SavedSplitNode =
@@ -529,24 +484,9 @@ export interface SftpTabItem {
   directSftpConfig?: SessionConfig | null;
 }
 
-export interface DbTabItem {
-  kind: 'db';
-  id: string;
-  title: string;
-  bookmarkId: string | null;
-  dbEngine: DbEngine;
-  hostLabel: string;
-  databaseName: string;
-  sessionId: SessionId | null;
-  status: 'connecting' | 'connected' | 'error';
-  errorMessage?: string;
-  serverVersion?: string | null;
-  directConfig?: DbConnectionConfig | null;
-}
-
 export interface ImportedRawFile {
   relative_path: string;
   data_base64: string;
 }
 
-export type TabItem = TerminalTabItem | SftpTabItem | DbTabItem;
+export type TabItem = TerminalTabItem | SftpTabItem;

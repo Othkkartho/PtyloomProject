@@ -17,8 +17,6 @@ pub enum SessionError {
     Sftp(String),
     #[error("FTP error: {0}")]
     Ftp(String),
-    #[error("Database error: {0}")]
-    Database(String),
     #[error("Serial error: {0}")]
     Serial(String),
     #[error("Telnet error: {0}")]

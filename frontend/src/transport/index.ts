@@ -5,9 +5,6 @@ import type {
   BookmarkImportResult,
   BookmarkTree,
   ChmodRecursiveMode,
-  DbConnectionConfig,
-  DbQueryResult,
-  DbSessionInfo,
   DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
@@ -138,16 +135,6 @@ export interface AppTransport {
     config: FtpConnectionConfig,
     fallbackBookmarkId?: string | null
   ): Promise<void>;
-  createDbSession(
-    bookmarkId: string,
-    passwordOverride?: string | null
-  ): Promise<DbSessionInfo>;
-  createDbSessionDirect(config: DbConnectionConfig): Promise<DbSessionInfo>;
-  testDbConnection(
-    config: DbConnectionConfig,
-    fallbackBookmarkId?: string | null
-  ): Promise<string>;
-  dbExecuteQuery(sessionId: SessionId, sql: string): Promise<DbQueryResult>;
   localFsInfo(): Promise<LocalFsInfo>;
   localFsListDir(path: string): Promise<LocalFsEntry[]>;
   localFsMkdir(path: string): Promise<void>;

@@ -5,7 +5,7 @@ import {
   shouldAutoSaveBookmarkPassword,
 } from '../src/utils/authUtils.ts';
 
-test('prompts password only for SSH/FTP/FTPS/non-SQLite DB password bookmarks without saved credential', () => {
+test('prompts password only for SSH/FTP/FTPS password bookmarks without saved credential', () => {
   assert.equal(
     bookmarkNeedsPasswordPrompt({
       protocol: 'ssh',
@@ -78,24 +78,6 @@ test('prompts password only for SSH/FTP/FTPS/non-SQLite DB password bookmarks wi
     }),
     true
   );
-  assert.equal(
-    bookmarkNeedsPasswordPrompt({
-      protocol: 'database',
-      db_engine: 'postgresql',
-      auth_type: 'password',
-      credential_id: null,
-    }),
-    true
-  );
-  assert.equal(
-    bookmarkNeedsPasswordPrompt({
-      protocol: 'database',
-      db_engine: 'sqlite',
-      auth_type: 'password',
-      credential_id: null,
-    }),
-    false
-  );
 });
 
 test('shouldAutoSaveBookmarkPassword saves only after successful password-auth connection without saved credential', () => {
@@ -125,7 +107,7 @@ test('shouldAutoSaveBookmarkPassword saves only after successful password-auth c
   );
   assert.equal(
     shouldAutoSaveBookmarkPassword(
-      { protocol: 'database', db_engine: 'postgresql', auth_type: 'password', credential_id: null },
+      { protocol: 'ftp', auth_type: 'password', credential_id: null },
       'test00!',
       true
     ),

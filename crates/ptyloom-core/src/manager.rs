@@ -1,6 +1,5 @@
 use crate::backend::{SessionBackend, SessionError};
 use crate::backends::{
-    database::DatabaseClient,
     ftp::FtpClient,
     pty::PtyBackend,
     serial::{list_serial_ports, SerialBackend},
@@ -15,8 +14,8 @@ use bytes::Bytes;
 use dashmap::DashMap;
 use encoding_rs::Encoding;
 use ptyloom_protocol::{
-    DbConnectionConfig, DbQueryResult, DbSessionInfo, FtpConnectionConfig, SessionConfig,
-    SessionId, SessionInfo, SftpEntry, SftpSessionInfo, TerminalSize,
+    FtpConnectionConfig, SessionConfig, SessionId, SessionInfo, SftpEntry, SftpSessionInfo,
+    TerminalSize,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -151,7 +150,6 @@ pub struct SessionManager {
     global_keepalive_secs: AtomicU32,
     sessions: DashMap<SessionId, SessionEntry>,
     ftp_sessions: DashMap<SessionId, Arc<FtpClient>>,
-    db_sessions: DashMap<SessionId, Arc<DatabaseClient>>,
     active_uploads: DashMap<String, Arc<AsyncMutex<Option<ChunkedUploadState>>>>,
 }
 
@@ -162,7 +160,6 @@ impl SessionManager {
             global_keepalive_secs: AtomicU32::new(0),
             sessions: DashMap::new(),
             ftp_sessions: DashMap::new(),
-            db_sessions: DashMap::new(),
             active_uploads: DashMap::new(),
         })
     }
@@ -510,9 +507,6 @@ impl SessionManager {
         if let Some((_, ftp)) = self.ftp_sessions.remove(&id) {
             let _ = ftp.close().await;
         }
-        if let Some((_, db)) = self.db_sessions.remove(&id) {
-            db.close().await;
-        }
 
         if let Some((_, entry)) = self.sessions.remove(&id) {
             if let Some(handle) = entry
@@ -534,7 +528,6 @@ impl SessionManager {
     pub async fn close_all(&self) {
         let mut ids: Vec<SessionId> = self.sessions.iter().map(|e| *e.key()).collect();
         ids.extend(self.ftp_sessions.iter().map(|e| *e.key()));
-        ids.extend(self.db_sessions.iter().map(|e| *e.key()));
         for id in ids {
             let _ = self.close(id).await;
         }
@@ -554,50 +547,6 @@ impl SessionManager {
         tokio::time::timeout(Duration::from_secs(10), FtpClient::test_connection(&config))
             .await
             .map_err(|_| SessionError::Ftp("FTP connection check timed out (10s)".into()))?
-    }
-
-    pub async fn create_db_session(
-        &self,
-        config: DbConnectionConfig,
-    ) -> Result<DbSessionInfo, SessionError> {
-        let client = DatabaseClient::connect(&config).await?;
-        let info = DbSessionInfo {
-            session_id: 0,
-            engine: client.engine(),
-            label: client.label().to_string(),
-            database: client.database().to_string(),
-            server_version: client.server_version().map(str::to_string),
-        };
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.db_sessions.insert(id, Arc::new(client));
-        Ok(DbSessionInfo {
-            session_id: id,
-            ..info
-        })
-    }
-
-    pub async fn test_db_connection(
-        config: DbConnectionConfig,
-    ) -> Result<Option<String>, SessionError> {
-        tokio::time::timeout(
-            Duration::from_secs(10),
-            DatabaseClient::test_connection(&config),
-        )
-        .await
-        .map_err(|_| SessionError::Database("Database connection check timed out (10s)".into()))?
-    }
-
-    pub async fn db_execute_query(
-        &self,
-        id: SessionId,
-        sql: &str,
-    ) -> Result<DbQueryResult, SessionError> {
-        let client = self
-            .db_sessions
-            .get(&id)
-            .map(|e| Arc::clone(e.value()))
-            .ok_or(SessionError::NotFound(id))?;
-        client.execute_query(sql).await
     }
 
     fn get_ftp(&self, id: SessionId) -> Option<Arc<FtpClient>> {

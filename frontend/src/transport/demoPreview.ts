@@ -5,9 +5,6 @@ import type {
   BookmarkExportBundle,
   BookmarkImportResult,
   BookmarkTree,
-  DbConnectionConfig,
-  DbQueryResult,
-  DbSessionInfo,
   DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
@@ -474,57 +471,6 @@ export class DemoPreviewTransport implements AppTransport {
     return 2;
   }
   async testFtpConnection(): Promise<void> {}
-  async createDbSession(bookmarkId: string): Promise<DbSessionInfo> {
-    return {
-      session_id: 4,
-      engine: 'postgresql',
-      label: `demo (${bookmarkId})`,
-      database: 'ptyloomtestdb',
-      server_version: 'PostgreSQL 16 (Demo)',
-    };
-  }
-  async createDbSessionDirect(config: DbConnectionConfig): Promise<DbSessionInfo> {
-    return {
-      session_id: 4,
-      engine: config.engine,
-      label: `${config.host || config.file_path || 'demo'}`,
-      database: config.database || 'demo',
-      server_version: `${config.engine} (Demo)`,
-    };
-  }
-  async testDbConnection(config: DbConnectionConfig): Promise<string> {
-    return `${config.engine} Demo OK`;
-  }
-  async dbExecuteQuery(_sessionId: SessionId, sql: string): Promise<DbQueryResult> {
-    const trimmed = sql.trim().toLowerCase();
-    if (trimmed.startsWith('select') || trimmed.startsWith('show') || trimmed.startsWith('with')) {
-      return {
-        is_result_set: true,
-        columns: [
-          { name: 'id', type_name: 'INT4' },
-          { name: 'name', type_name: 'TEXT' },
-          { name: 'status', type_name: 'VARCHAR' },
-        ],
-        rows: [
-          ['1', 'ptyloom-web-01', 'active'],
-          ['2', 'ptyloom-db-01', 'active'],
-        ],
-        rows_affected: 2,
-        elapsed_ms: 8,
-        message: '2 row(s) returned',
-        truncated: false,
-      };
-    }
-    return {
-      is_result_set: false,
-      columns: [],
-      rows: [],
-      rows_affected: 1,
-      elapsed_ms: 5,
-      message: 'Statement executed successfully (1 row affected)',
-      truncated: false,
-    };
-  }
   async localFsInfo(): Promise<LocalFsInfo> {
     return {
       home_dir: 'C:\\Users\\dev\\deploy',

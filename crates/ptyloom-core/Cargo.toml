@@ -27,10 +27,6 @@ futures-util.workspace = true
 suppaftp.workspace = true
 rustls.workspace = true
 webpki-roots.workspace = true
-sqlx-core.workspace = true
-sqlx-postgres.workspace = true
-sqlx-mysql.workspace = true
-rusqlite.workspace = true
 
 [features]
 default = []

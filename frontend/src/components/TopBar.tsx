@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { BookOpen, Database, FolderOpen, Plus, Settings, Terminal, X, Zap } from 'lucide-react';
+import { BookOpen, FolderOpen, Plus, Settings, Terminal, X, Zap } from 'lucide-react';
 import { useI18n } from '../i18n';
-import { getDbEngineBadge, isDbTab, isSftpTab, useAppStore } from '../store/useAppStore';
+import { isSftpTab, useAppStore } from '../store/useAppStore';
 import { formatShortcutLabel } from '../utils/platform';
 
 const LayoutLeftIcon: React.FC<{ active: boolean }> = ({ active }) => (
@@ -218,17 +218,6 @@ export const TopBar: React.FC = () => {
                     />
                     <span className="tab-proto-tag">
                       {(tab.transferProtocol ?? 'sftp').toUpperCase()}
-                    </span>
-                  </>
-                )}
-                {isDbTab(tab) && (
-                  <>
-                    <Database
-                      size={13}
-                      style={{ flexShrink: 0, color: 'var(--accent)' }}
-                    />
-                    <span className="tab-proto-tag">
-                      {getDbEngineBadge(tab.dbEngine)}
                     </span>
                   </>
                 )}

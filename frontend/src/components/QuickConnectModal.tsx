@@ -9,9 +9,6 @@ import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import type {
   Bookmark,
-  DbConnectionConfig,
-  DbEngine,
-  DbSslMode,
   FtpConnectionConfig,
   FtpTlsMode,
   ProtocolType,
@@ -36,8 +33,6 @@ export const QuickConnectModal: React.FC = () => {
     openSessionTab,
     openFtpTab,
     openFtpDirectTab,
-    openDbTab,
-    openDbDirectTab,
     saveBookmark,
     linkPaneToBookmark,
   } = useAppStore();
@@ -66,10 +61,6 @@ export const QuickConnectModal: React.FC = () => {
   const [ftpTlsMode, setFtpTlsMode] = useState<FtpTlsMode>('none');
   const [ftpPassive, setFtpPassive] = useState(true);
   const [ftpIgnoreCert, setFtpIgnoreCert] = useState(false);
-  const [dbEngine, setDbEngine] = useState<DbEngine>('postgresql');
-  const [dbName, setDbName] = useState('postgres');
-  const [dbFilePath, setDbFilePath] = useState('');
-  const [dbSslMode, setDbSslMode] = useState<DbSslMode>('prefer');
   const [saveToBookmarks, setSaveToBookmarks] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
@@ -113,12 +104,7 @@ export const QuickConnectModal: React.FC = () => {
             ? resolvedTlsMode === 'implicit'
               ? 990
               : 21
-            : normalizedProto === 'database'
-              ? editingBookmark.db_engine === 'mysql' ||
-                editingBookmark.db_engine === 'mariadb'
-                ? 3306
-                : 5432
-              : 22;
+            : 22;
       setPort(editingBookmark.port ?? fallbackPort);
       setUsername(editingBookmark.username ?? '');
       setAuthType(editingBookmark.auth_type ?? 'password');
@@ -138,10 +124,6 @@ export const QuickConnectModal: React.FC = () => {
       setFtpTlsMode(resolvedTlsMode);
       setFtpPassive(editingBookmark.ftp_passive ?? true);
       setFtpIgnoreCert(editingBookmark.ftp_ignore_cert ?? false);
-      setDbEngine(editingBookmark.db_engine ?? 'postgresql');
-      setDbName(editingBookmark.db_name ?? 'postgres');
-      setDbFilePath(editingBookmark.db_file_path ?? '');
-      setDbSslMode(editingBookmark.db_ssl_mode ?? 'prefer');
       setPassword('');
       setSaveToBookmarks(true);
     } else if (saveFromPaneDraft) {
@@ -190,10 +172,6 @@ export const QuickConnectModal: React.FC = () => {
       setFtpTlsMode('none');
       setFtpPassive(true);
       setFtpIgnoreCert(false);
-      setDbEngine('postgresql');
-      setDbName('postgres');
-      setDbFilePath('');
-      setDbSslMode('prefer');
       setPassword('');
       setSaveToBookmarks(true);
     }
@@ -206,10 +184,7 @@ export const QuickConnectModal: React.FC = () => {
     transport,
   ]);
 
-  const hasAuthTab =
-    protocol === 'ssh' ||
-    protocol === 'ftp' ||
-    (protocol === 'database' && dbEngine !== 'sqlite');
+  const hasAuthTab = protocol === 'ssh' || protocol === 'ftp';
   const hasTerminalTab =
     protocol === 'local_pty' ||
     protocol === 'ssh' ||
@@ -320,35 +295,16 @@ export const QuickConnectModal: React.FC = () => {
     };
   };
 
-  const buildDbConfig = (): DbConnectionConfig => ({
-    engine: dbEngine,
-    host: host.trim() || '127.0.0.1',
-    port: Number(port) || (dbEngine === 'postgresql' ? 5432 : 3306),
-    username: authType === 'none' ? '' : username.trim(),
-    password: authType === 'none' ? '' : password,
-    database: dbName.trim(),
-    file_path: dbEngine === 'sqlite' ? dbFilePath.trim() : null,
-    ssl_mode: dbSslMode,
-  });
-
   const handleSubmit = async (connectNow: boolean) => {
     if (testing) return;
     setErrorMessage(null);
 
     if (
-      (protocol === 'ssh' ||
-        protocol === 'telnet' ||
-        protocol === 'ftp' ||
-        (protocol === 'database' && dbEngine !== 'sqlite')) &&
+      (protocol === 'ssh' || protocol === 'telnet' || protocol === 'ftp') &&
       !host.trim()
     ) {
       setActiveSection('connection');
       setErrorMessage(t('errEnterHost'));
-      return;
-    }
-    if (protocol === 'database' && dbEngine === 'sqlite' && !dbFilePath.trim()) {
-      setActiveSection('connection');
-      setErrorMessage(t('errEnterDbFilePath'));
       return;
     }
     if (protocol === 'serial' && !serialPort.trim()) {
@@ -357,31 +313,22 @@ export const QuickConnectModal: React.FC = () => {
       return;
     }
 
-    const isFileTransferOrDb =
-      protocol === 'ftp' || protocol === 'database';
-    const terminalCfg = isFileTransferOrDb ? null : buildConfig();
+    const terminalCfg = protocol === 'ftp' ? null : buildConfig();
     const ftpCfg = protocol === 'ftp' ? buildFtpConfig() : null;
-    const dbCfg = protocol === 'database' ? buildDbConfig() : null;
 
     const autoTitle = ftpCfg
       ? `${ftpCfg.username}@${ftpCfg.host}:${ftpCfg.port}`
-      : dbCfg
-        ? dbCfg.engine === 'sqlite'
-          ? dbCfg.file_path || 'SQLite'
-          : `${dbCfg.database || dbCfg.engine}@${dbCfg.host}:${dbCfg.port}`
-        : terminalCfg!.protocol === 'local_pty'
-          ? terminalCfg!.shell || 'Local Shell'
-          : terminalCfg!.protocol === 'ssh'
-            ? `${terminalCfg!.username}@${terminalCfg!.host}`
-            : terminalCfg!.protocol === 'serial'
-              ? terminalCfg!.port_name
-              : `${terminalCfg!.host}:${terminalCfg!.port}`;
+      : terminalCfg!.protocol === 'local_pty'
+        ? terminalCfg!.shell || 'Local Shell'
+        : terminalCfg!.protocol === 'ssh'
+          ? `${terminalCfg!.username}@${terminalCfg!.host}`
+          : terminalCfg!.protocol === 'serial'
+            ? terminalCfg!.port_name
+            : `${terminalCfg!.host}:${terminalCfg!.port}`;
     const displayName = (name.trim() || autoTitle).trim();
 
     const needsDeferredPassword =
-      (protocol === 'ssh' ||
-        protocol === 'ftp' ||
-        (protocol === 'database' && dbEngine !== 'sqlite')) &&
+      (protocol === 'ssh' || protocol === 'ftp') &&
       authType === 'password' &&
       !password &&
       !editingBookmark?.credential_id;
@@ -418,29 +365,23 @@ export const QuickConnectModal: React.FC = () => {
         protocol,
         host: ftpCfg
           ? ftpCfg.host
-          : dbCfg && dbCfg.engine !== 'sqlite'
-            ? dbCfg.host
-            : terminalCfg &&
-                (terminalCfg.protocol === 'ssh' ||
-                  terminalCfg.protocol === 'telnet')
-              ? terminalCfg.host
-              : null,
+          : terminalCfg &&
+              (terminalCfg.protocol === 'ssh' ||
+                terminalCfg.protocol === 'telnet')
+            ? terminalCfg.host
+            : null,
         port: ftpCfg
           ? ftpCfg.port
-          : dbCfg && dbCfg.engine !== 'sqlite'
-            ? dbCfg.port
-            : terminalCfg &&
-                (terminalCfg.protocol === 'ssh' ||
-                  terminalCfg.protocol === 'telnet')
-              ? terminalCfg.port
-              : null,
+          : terminalCfg &&
+              (terminalCfg.protocol === 'ssh' ||
+                terminalCfg.protocol === 'telnet')
+            ? terminalCfg.port
+            : null,
         username: ftpCfg
           ? ftpCfg.username
-          : dbCfg && dbCfg.engine !== 'sqlite'
-            ? dbCfg.username
-            : terminalCfg && terminalCfg.protocol === 'ssh'
-              ? terminalCfg.username
-              : null,
+          : terminalCfg && terminalCfg.protocol === 'ssh'
+            ? terminalCfg.username
+            : null,
         shell:
           terminalCfg && terminalCfg.protocol === 'local_pty'
             ? terminalCfg.shell ?? null
@@ -475,10 +416,6 @@ export const QuickConnectModal: React.FC = () => {
         ftp_tls_mode: ftpCfg ? ftpCfg.tls_mode : null,
         ftp_passive: ftpCfg ? ftpCfg.passive : null,
         ftp_ignore_cert: ftpCfg ? ftpCfg.ignore_cert : null,
-        db_engine: dbCfg ? dbCfg.engine : null,
-        db_name: dbCfg && dbCfg.engine !== 'sqlite' ? dbCfg.database : null,
-        db_file_path: dbCfg && dbCfg.engine === 'sqlite' ? dbCfg.file_path ?? null : null,
-        db_ssl_mode: dbCfg && dbCfg.engine !== 'sqlite' ? dbCfg.ssl_mode : null,
       };
 
       if (!needsDeferredPassword) {
@@ -486,8 +423,6 @@ export const QuickConnectModal: React.FC = () => {
         try {
           if (ftpCfg) {
             await transport.testFtpConnection(ftpCfg, editingBookmark?.id ?? null);
-          } else if (dbCfg) {
-            await transport.testDbConnection(dbCfg, editingBookmark?.id ?? null);
           } else if (terminalCfg) {
             await transport.testSessionConnection(
               terminalCfg,
@@ -550,29 +485,6 @@ export const QuickConnectModal: React.FC = () => {
           }
         } else {
           void openFtpDirectTab(ftpCfg, displayName);
-        }
-        return;
-      }
-      if (dbCfg) {
-        closeQuickConnect();
-        if (savedBookmarkObj) {
-          if (needsDeferredPassword) {
-            useAppStore.setState({
-              quickSshModal: {
-                step: 'password',
-                target: {
-                  host: dbCfg.host,
-                  port: dbCfg.port,
-                  username: dbCfg.username,
-                  bookmark: savedBookmarkObj,
-                },
-              },
-            });
-          } else {
-            void openDbTab(savedBookmarkObj, password || null);
-          }
-        } else {
-          void openDbDirectTab(dbCfg, displayName);
         }
         return;
       }
@@ -722,18 +634,11 @@ export const QuickConnectModal: React.FC = () => {
                             setPort(ftpTlsMode === 'implicit' ? 990 : 21);
                             if (!username || username === 'root') setUsername('anonymous');
                             if (authType === 'private_key') setAuthType('password');
-                          } else if (p === 'database') {
-                            setPort(dbEngine === 'postgresql' ? 5432 : 3306);
-                            if (!username || username === 'root' || username === 'anonymous') {
-                              setUsername(dbEngine === 'postgresql' ? 'postgres' : 'root');
-                            }
-                            if (authType === 'private_key') setAuthType('password');
                           }
                         }}
                       >
                         <option value="ssh">{t('protoSshSftp')}</option>
                         <option value="ftp">{t('protoFtp')}</option>
-                        <option value="database">{t('protoDatabase')}</option>
                         <option value="local_pty">{t('protoLocalPty')}</option>
                         <option value="serial">{t('protoSerial')}</option>
                         <option value="telnet">{t('protoTelnet')}</option>
@@ -780,60 +685,6 @@ export const QuickConnectModal: React.FC = () => {
                   {t('sessionSectionEndpoint')}
                 </div>
                 <div className="obsidian-settings-group">
-                  {protocol === 'database' && (
-                    <>
-                      <div className="obsidian-setting-row">
-                        <div className="obsidian-setting-info">
-                          <div className="obsidian-setting-name">
-                            {t('fieldDbEngine')}
-                          </div>
-                        </div>
-                        <div className="obsidian-setting-control">
-                          <select
-                            value={dbEngine}
-                            onChange={(e) => {
-                              const eng = e.target.value as DbEngine;
-                              setDbEngine(eng);
-                              setErrorMessage(null);
-                              if (eng === 'postgresql') {
-                                setPort(5432);
-                                if (!dbName) setDbName('postgres');
-                              } else if (eng === 'mysql' || eng === 'mariadb') {
-                                setPort(3306);
-                                if (dbName === 'postgres') setDbName('');
-                              }
-                            }}
-                          >
-                            <option value="postgresql">PostgreSQL</option>
-                            <option value="mysql">MySQL</option>
-                            <option value="mariadb">MariaDB</option>
-                            <option value="sqlite">SQLite</option>
-                          </select>
-                        </div>
-                      </div>
-                      {dbEngine === 'sqlite' && (
-                        <div className="obsidian-setting-row">
-                          <div className="obsidian-setting-info">
-                            <div className="obsidian-setting-name">
-                              {t('fieldDbFilePath')}
-                            </div>
-                          </div>
-                          <div className="obsidian-setting-control">
-                            <input
-                              type="text"
-                              placeholder="/path/to/database.db"
-                              value={dbFilePath}
-                              onChange={(e) => {
-                                setDbFilePath(e.target.value);
-                                setErrorMessage(null);
-                              }}
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-
                   {protocol === 'ftp' && (
                     <div className="obsidian-setting-row">
                       <div className="obsidian-setting-info">
@@ -860,8 +711,7 @@ export const QuickConnectModal: React.FC = () => {
 
                   {(protocol === 'ssh' ||
                     protocol === 'telnet' ||
-                    protocol === 'ftp' ||
-                    (protocol === 'database' && dbEngine !== 'sqlite')) && (
+                    protocol === 'ftp') && (
                     <>
                       <div className="obsidian-setting-row">
                         <div className="obsidian-setting-info">
@@ -895,50 +745,6 @@ export const QuickConnectModal: React.FC = () => {
                               setErrorMessage(null);
                             }}
                           />
-                        </div>
-                      </div>
-                    </>
-                  )}
-
-                  {protocol === 'database' && dbEngine !== 'sqlite' && (
-                    <>
-                      <div className="obsidian-setting-row">
-                        <div className="obsidian-setting-info">
-                          <div className="obsidian-setting-name">
-                            {t('fieldDbName')}
-                          </div>
-                        </div>
-                        <div className="obsidian-setting-control">
-                          <input
-                            type="text"
-                            placeholder={
-                              dbEngine === 'postgresql' ? 'postgres' : 'app_db'
-                            }
-                            value={dbName}
-                            onChange={(e) => {
-                              setDbName(e.target.value);
-                              setErrorMessage(null);
-                            }}
-                          />
-                        </div>
-                      </div>
-                      <div className="obsidian-setting-row">
-                        <div className="obsidian-setting-info">
-                          <div className="obsidian-setting-name">
-                            {t('fieldDbSslMode')}
-                          </div>
-                        </div>
-                        <div className="obsidian-setting-control">
-                          <select
-                            value={dbSslMode}
-                            onChange={(e) =>
-                              setDbSslMode(e.target.value as DbSslMode)
-                            }
-                          >
-                            <option value="disable">{t('sslDisable')}</option>
-                            <option value="prefer">{t('sslPrefer')}</option>
-                            <option value="require">{t('sslRequire')}</option>
-                          </select>
                         </div>
                       </div>
                     </>

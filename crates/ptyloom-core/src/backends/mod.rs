@@ -1,4 +1,3 @@
-pub mod database;
 pub mod ftp;
 pub mod pty;
 pub mod serial;
