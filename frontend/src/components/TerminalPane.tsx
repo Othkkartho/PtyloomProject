@@ -120,6 +120,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
   }, [
     pane.id,
     pane.needsReconnectPrompt,
+    pane.reconnectAttempt,
     transport,
     setPaneSession,
     setPaneDetectedHostname,

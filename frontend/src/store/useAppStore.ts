@@ -8,6 +8,8 @@ import {
 import { reorderTabsList } from '../utils/tabOrder';
 import {
   bookmarkNeedsPasswordPrompt,
+  bookmarkSupportsSavedPassword,
+  isAuthenticationError,
   shouldAutoSaveBookmarkPassword,
 } from '../utils/authUtils';
 import {
@@ -681,7 +683,7 @@ interface AppState {
 
 const pendingBookmarkPasswordSaves = new Map<
   string,
-  { bookmarkId: string; password: string }
+  { bookmarkId: string; password: string; overwriteExisting?: boolean }
 >();
 
 let workspaceSaveTimer: number | undefined;
@@ -1286,7 +1288,12 @@ export const useAppStore = create<AppState>((set, get) => {
         );
         if (
           latestBm &&
-          shouldAutoSaveBookmarkPassword(latestBm, pendingSave.password, true)
+          shouldAutoSaveBookmarkPassword(
+            latestBm,
+            pendingSave.password,
+            true,
+            Boolean(pendingSave.overwriteExisting)
+          )
         ) {
           void get().saveBookmark(
             { ...latestBm, auth_type: 'password' },
@@ -1295,6 +1302,36 @@ export const useAppStore = create<AppState>((set, get) => {
         }
       } else if (status === 'error' || status === 'closed') {
         pendingBookmarkPasswordSaves.delete(paneId);
+      }
+
+      let authRetryPrompt: QuickSshPromptState | null = null;
+      if (status === 'error' && isAuthenticationError(errorMessage)) {
+        for (const tab of get().tabs) {
+          if (!isTerminalTab(tab)) continue;
+          const pane = findPane(tab.root, paneId);
+          if (!pane) continue;
+          if (
+            pane.config.protocol === 'ssh' &&
+            pane.config.auth.auth_type === 'password'
+          ) {
+            const bm = pane.bookmarkId
+              ? get().bookmarkTree.bookmarks.find((b) => b.id === pane.bookmarkId)
+              : undefined;
+            if (!bm || bookmarkSupportsSavedPassword(bm)) {
+              authRetryPrompt = {
+                host: pane.config.host,
+                port: pane.config.port,
+                username: pane.config.username,
+                quickProtocol: 'ssh',
+                reconnectPaneId: pane.id,
+                bookmark: bm,
+                authErrorMessage: errorMessage,
+                overwriteSavedPassword: Boolean(bm),
+              };
+            }
+          }
+          break;
+        }
       }
 
       set((s) => ({
@@ -1311,6 +1348,9 @@ export const useAppStore = create<AppState>((set, get) => {
               }
             : t
         ),
+        ...(authRetryPrompt
+          ? { quickSshModal: { step: 'password' as const, target: authRetryPrompt } }
+          : {}),
       }));
     },
 
@@ -1993,7 +2033,191 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!modal || modal.step !== 'password') return;
       const prompt = modal.target;
       const cleanCmd = startupCommand?.trim() || null;
+      const overwriteExisting = Boolean(prompt.overwriteSavedPassword);
 
+      // Case 1: Retry an existing SSH terminal pane in-place (bookmark or ad-hoc)
+      if (prompt.reconnectPaneId) {
+        const targetPaneId = prompt.reconnectPaneId;
+        set({ quickSshModal: null });
+        disposeTerminal(targetPaneId);
+        if (
+          prompt.bookmark &&
+          shouldAutoSaveBookmarkPassword(
+            prompt.bookmark,
+            password,
+            true,
+            overwriteExisting
+          )
+        ) {
+          pendingBookmarkPasswordSaves.set(targetPaneId, {
+            bookmarkId: prompt.bookmark.id,
+            password,
+            overwriteExisting,
+          });
+        }
+        set((s) => ({
+          tabs: s.tabs.map((t) =>
+            isTerminalTab(t)
+              ? {
+                  ...t,
+                  root: mapPane(t.root, targetPaneId, (p) => ({
+                    ...p,
+                    sessionId: null,
+                    status: 'connecting',
+                    needsReconnectPrompt: false,
+                    errorMessage: undefined,
+                    reconnectAttempt: (p.reconnectAttempt ?? 0) + 1,
+                    config: {
+                      protocol: 'ssh',
+                      host: prompt.host,
+                      port: prompt.port,
+                      username: prompt.username,
+                      auth: { auth_type: 'password', password },
+                      size: { cols: 100, rows: 30 },
+                      encoding: p.config.encoding ?? 'utf-8',
+                      startup_command: cleanCmd ?? p.config.startup_command ?? null,
+                      keepalive_interval_secs: p.config.keepalive_interval_secs ?? null,
+                    },
+                  })),
+                }
+              : t
+          ),
+        }));
+        return;
+      }
+
+      // Case 2: Retry an existing FTP/SFTP transfer tab in-place
+      if (prompt.retryTabId) {
+        const retryTabId = prompt.retryTabId;
+        const existingTab = get().tabs.find(
+          (t): t is SftpTabItem => t.id === retryTabId && isSftpTab(t)
+        );
+        if (existingTab) {
+          set((s) => ({
+            tabs: s.tabs.map((t): TabItem =>
+              t.id === retryTabId && isSftpTab(t)
+                ? {
+                    ...t,
+                    sessionId: null,
+                    status: 'connecting' as const,
+                    errorMessage: undefined,
+                  }
+                : t
+            ),
+          }));
+
+          try {
+            const protocol =
+              existingTab.transferProtocol ?? prompt.quickProtocol ?? 'sftp';
+            let sid: SessionId;
+            let nextDirectFtpConfig = existingTab.directFtpConfig;
+            let nextDirectSftpConfig = existingTab.directSftpConfig;
+
+            if (
+              protocol === 'ftp' ||
+              protocol === 'ftps' ||
+              protocol === 'ftpes'
+            ) {
+              if (prompt.bookmark) {
+                sid = await get().transport.createFtpSession(
+                  prompt.bookmark.id,
+                  password
+                );
+              } else if (existingTab.directFtpConfig) {
+                nextDirectFtpConfig = {
+                  ...existingTab.directFtpConfig,
+                  password,
+                };
+                sid = await get().transport.createFtpSessionDirect(
+                  nextDirectFtpConfig
+                );
+              } else {
+                throw new Error('Missing FTP connection configuration');
+              }
+            } else {
+              if (prompt.bookmark) {
+                sid = await get().transport.createSftpSession(
+                  prompt.bookmark.id,
+                  password
+                );
+              } else if (existingTab.directSftpConfig?.protocol === 'ssh') {
+                nextDirectSftpConfig = {
+                  ...existingTab.directSftpConfig,
+                  auth: { auth_type: 'password', password },
+                };
+                sid = await get().transport.createSftpSessionDirect(
+                  nextDirectSftpConfig
+                );
+              } else {
+                throw new Error('Missing SFTP configuration');
+              }
+            }
+
+            if (!get().tabs.some((t) => t.id === retryTabId)) {
+              void get().transport.close(sid);
+              set({ quickSshModal: null });
+              return;
+            }
+
+            set((s) => ({
+              tabs: s.tabs.map((t): TabItem =>
+                t.id === retryTabId && isSftpTab(t)
+                  ? {
+                      ...t,
+                      sessionId: sid,
+                      status: 'connected' as const,
+                      errorMessage: undefined,
+                      ...(nextDirectFtpConfig
+                        ? { directFtpConfig: nextDirectFtpConfig }
+                        : {}),
+                      ...(nextDirectSftpConfig
+                        ? { directSftpConfig: nextDirectSftpConfig }
+                        : {}),
+                    }
+                  : t
+              ),
+              quickSshModal: null,
+            }));
+
+            if (
+              prompt.bookmark &&
+              shouldAutoSaveBookmarkPassword(
+                prompt.bookmark,
+                password,
+                true,
+                overwriteExisting
+              )
+            ) {
+              try {
+                await get().saveBookmark(
+                  { ...prompt.bookmark, auth_type: 'password' },
+                  password
+                );
+              } catch (saveErr) {
+                console.warn('Auto-save bookmark password failed:', saveErr);
+              }
+            }
+            return;
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            set((s) => ({
+              tabs: s.tabs.map((t): TabItem =>
+                t.id === retryTabId && isSftpTab(t)
+                  ? {
+                      ...t,
+                      sessionId: null,
+                      status: 'error' as const,
+                      errorMessage: msg,
+                    }
+                  : t
+              ),
+            }));
+            throw err;
+          }
+        }
+      }
+
+      // Case 3: Initial bookmark connect with deferred or updated password
       if (prompt.bookmark) {
         const bm = prompt.bookmark;
         const bmProto = bm.protocol as string;
@@ -2009,7 +2233,14 @@ export const useAppStore = create<AppState>((set, get) => {
           const hostLabel = user ? `${user}@${host}:${port}` : `${host}:${port}`;
           const sid = await get().transport.createSftpSession(bm.id, password);
           let savedSecret = false;
-          if (shouldAutoSaveBookmarkPassword(bm, password, true)) {
+          if (
+            shouldAutoSaveBookmarkPassword(
+              bm,
+              password,
+              true,
+              overwriteExisting
+            )
+          ) {
             try {
               await get().saveBookmark(
                 { ...bm, auth_type: 'password' },
@@ -2075,10 +2306,18 @@ export const useAppStore = create<AppState>((set, get) => {
               activeTabId: targetTabId,
               activePaneId: newPane.id,
             });
-            if (shouldAutoSaveBookmarkPassword(bm, password, true)) {
+            if (
+              shouldAutoSaveBookmarkPassword(
+                bm,
+                password,
+                true,
+                overwriteExisting
+              )
+            ) {
               pendingBookmarkPasswordSaves.set(newPane.id, {
                 bookmarkId: bm.id,
                 password,
+                overwriteExisting,
               });
             }
             scheduleSaveWorkspaceState();
@@ -2087,47 +2326,19 @@ export const useAppStore = create<AppState>((set, get) => {
         }
 
         const createdPaneId = get().openSessionTab(bm.name, cfg, bm.id);
-        if (shouldAutoSaveBookmarkPassword(bm, password, true)) {
+        if (
+          shouldAutoSaveBookmarkPassword(bm, password, true, overwriteExisting)
+        ) {
           pendingBookmarkPasswordSaves.set(createdPaneId, {
             bookmarkId: bm.id,
             password,
+            overwriteExisting,
           });
         }
         return;
       }
 
       set({ quickSshModal: null });
-
-      if (prompt.reconnectPaneId) {
-        const targetPaneId = prompt.reconnectPaneId;
-        set((s) => ({
-          tabs: s.tabs.map((t) =>
-            isTerminalTab(t)
-              ? {
-                  ...t,
-                  root: mapPane(t.root, targetPaneId, (p) => ({
-                    ...p,
-                    status: 'connecting',
-                    needsReconnectPrompt: false,
-                    errorMessage: undefined,
-                    config: {
-                      protocol: 'ssh',
-                      host: prompt.host,
-                      port: prompt.port,
-                      username: prompt.username,
-                      auth: { auth_type: 'password', password },
-                      size: { cols: 100, rows: 30 },
-                      encoding: p.config.encoding ?? 'utf-8',
-                      startup_command: cleanCmd ?? p.config.startup_command ?? null,
-                      keepalive_interval_secs: p.config.keepalive_interval_secs ?? null,
-                    },
-                  })),
-                }
-              : t
-          ),
-        }));
-        return;
-      }
 
       const quickProto = prompt.quickProtocol ?? 'ssh';
       if (quickProto === 'ftp' || quickProto === 'ftps' || quickProto === 'ftpes') {
@@ -2356,7 +2567,7 @@ export const useAppStore = create<AppState>((set, get) => {
         }));
         if (
           passwordOverride &&
-          shouldAutoSaveBookmarkPassword(bookmark, passwordOverride, true)
+          shouldAutoSaveBookmarkPassword(bookmark, passwordOverride, true, true)
         ) {
           try {
             await get().saveBookmark(
@@ -2369,12 +2580,31 @@ export const useAppStore = create<AppState>((set, get) => {
         }
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
+        const shouldRetryAuth =
+          isAuthenticationError(message) && bookmarkSupportsSavedPassword(bookmark);
         set((s) => ({
           tabs: s.tabs.map((t): TabItem =>
             t.id === tabId && isSftpTab(t)
               ? { ...t, sessionId: null, status: 'error' as const, errorMessage: message }
               : t
           ),
+          ...(shouldRetryAuth
+            ? {
+                quickSshModal: {
+                  step: 'password' as const,
+                  target: {
+                    host,
+                    port,
+                    username: user || 'anonymous',
+                    quickProtocol: protocol,
+                    bookmark,
+                    retryTabId: tabId,
+                    authErrorMessage: message,
+                    overwriteSavedPassword: true,
+                  },
+                },
+              }
+            : {}),
         }));
       }
     },
@@ -2424,12 +2654,29 @@ export const useAppStore = create<AppState>((set, get) => {
         }));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
+        const shouldRetryAuth = isAuthenticationError(message);
         set((s) => ({
           tabs: s.tabs.map((t): TabItem =>
             t.id === tabId && isSftpTab(t)
               ? { ...t, sessionId: null, status: 'error' as const, errorMessage: message }
               : t
           ),
+          ...(shouldRetryAuth
+            ? {
+                quickSshModal: {
+                  step: 'password' as const,
+                  target: {
+                    host: config.host,
+                    port: config.port,
+                    username: config.username,
+                    quickProtocol: protocol,
+                    ignoreCert: config.ignore_cert,
+                    retryTabId: tabId,
+                    authErrorMessage: message,
+                  },
+                },
+              }
+            : {}),
         }));
       }
     },
@@ -2479,12 +2726,29 @@ export const useAppStore = create<AppState>((set, get) => {
         }));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
+        const shouldRetryAuth =
+          isAuthenticationError(message) && config.auth.auth_type === 'password';
         set((s) => ({
           tabs: s.tabs.map((t): TabItem =>
             t.id === tabId && isSftpTab(t)
               ? { ...t, sessionId: null, status: 'error' as const, errorMessage: message }
               : t
           ),
+          ...(shouldRetryAuth
+            ? {
+                quickSshModal: {
+                  step: 'password' as const,
+                  target: {
+                    host: config.host,
+                    port: config.port,
+                    username: config.username,
+                    quickProtocol: 'sftp',
+                    retryTabId: tabId,
+                    authErrorMessage: message,
+                  },
+                },
+              }
+            : {}),
         }));
       }
     },
@@ -2633,6 +2897,53 @@ export const useAppStore = create<AppState>((set, get) => {
         }));
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
+        let authRetryPrompt: QuickSshPromptState | null = null;
+        if (isAuthenticationError(message)) {
+          const protocol = target.transferProtocol ?? 'sftp';
+          if (target.bookmarkId) {
+            const bm = get().bookmarkTree.bookmarks.find(
+              (b) => b.id === target.bookmarkId
+            );
+            if (bm && bookmarkSupportsSavedPassword(bm)) {
+              const fallbackPort =
+                protocol === 'ftps' ? 990 : protocol === 'sftp' ? 22 : 21;
+              authRetryPrompt = {
+                host: bm.host?.trim() || '127.0.0.1',
+                port: bm.port || fallbackPort,
+                username:
+                  bm.username?.trim() ||
+                  (protocol === 'sftp' ? 'root' : 'anonymous'),
+                quickProtocol: protocol,
+                bookmark: bm,
+                retryTabId: tabId,
+                authErrorMessage: message,
+                overwriteSavedPassword: true,
+              };
+            }
+          } else if (target.directFtpConfig) {
+            authRetryPrompt = {
+              host: target.directFtpConfig.host,
+              port: target.directFtpConfig.port,
+              username: target.directFtpConfig.username,
+              quickProtocol: protocol,
+              ignoreCert: target.directFtpConfig.ignore_cert,
+              retryTabId: tabId,
+              authErrorMessage: message,
+            };
+          } else if (
+            target.directSftpConfig?.protocol === 'ssh' &&
+            target.directSftpConfig.auth.auth_type === 'password'
+          ) {
+            authRetryPrompt = {
+              host: target.directSftpConfig.host,
+              port: target.directSftpConfig.port,
+              username: target.directSftpConfig.username,
+              quickProtocol: 'sftp',
+              retryTabId: tabId,
+              authErrorMessage: message,
+            };
+          }
+        }
         set((s) => ({
           tabs: s.tabs.map((t): TabItem =>
             t.id === tabId && isSftpTab(t)
@@ -2644,6 +2955,9 @@ export const useAppStore = create<AppState>((set, get) => {
                 }
               : t
           ),
+          ...(authRetryPrompt
+            ? { quickSshModal: { step: 'password' as const, target: authRetryPrompt } }
+            : {}),
         }));
       }
     },

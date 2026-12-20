@@ -9,7 +9,11 @@ import type {
   SftpTabItem,
 } from '../types';
 import { isPrimaryModifier } from '../utils/platform';
-import { shouldAutoSaveBookmarkPassword } from '../utils/authUtils';
+import {
+  bookmarkSupportsSavedPassword,
+  isAuthenticationError,
+  shouldAutoSaveBookmarkPassword,
+} from '../utils/authUtils';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { SftpTabView } from './SftpTabView';
 
@@ -57,6 +61,7 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
   const [connectingPw, setConnectingPw] = useState(false);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const connectEpochRef = useRef(0);
+  const authRetryRef = useRef(false);
 
   const connectWithMeta = useCallback(
     async (nextMeta: DualSftpWindowMeta, passwordOverride?: string) => {
@@ -110,6 +115,20 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
               }
             : prev
         );
+        if (isAuthenticationError(message)) {
+          try {
+            const tree = await transport.listBookmarkTree();
+            const bm = tree.bookmarks.find((b) => b.id === nextMeta.bookmark_id);
+            if (bm && bookmarkSupportsSavedPassword(bm)) {
+              authRetryRef.current = true;
+              setPasswordInput('');
+              setPasswordError(message);
+              setPasswordModalOpen(true);
+            }
+          } catch (lookupErr) {
+            console.warn('Failed to inspect bookmark for auth retry:', lookupErr);
+          }
+        }
       }
     },
     [transport, windowId]
@@ -196,6 +215,7 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
+        authRetryRef.current = false;
         setPasswordModalOpen(false);
       }
     };
@@ -232,11 +252,20 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
         passwordInput
       );
       let nextNeedsPrompt = meta.needs_password_prompt;
-      if (meta.needs_password_prompt && passwordInput.length > 0) {
+      const shouldOverwrite = authRetryRef.current;
+      if ((meta.needs_password_prompt || shouldOverwrite) && passwordInput.length > 0) {
         try {
           const tree = await transport.listBookmarkTree();
           const bm = tree.bookmarks.find((b) => b.id === meta.bookmark_id);
-          if (bm && shouldAutoSaveBookmarkPassword(bm, passwordInput, true)) {
+          if (
+            bm &&
+            shouldAutoSaveBookmarkPassword(
+              bm,
+              passwordInput,
+              true,
+              shouldOverwrite
+            )
+          ) {
             await transport.upsertBookmark(
               { ...bm, auth_type: 'password' },
               passwordInput
@@ -247,6 +276,7 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
           console.warn('Auto-saving bookmark password from SFTP window failed:', saveErr);
         }
       }
+      authRetryRef.current = false;
       await transport.setDualSftpWindowSession(windowId, sid);
       setMeta((prev) =>
         prev
@@ -284,7 +314,12 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
       {passwordModalOpen && meta && (
         <div
           className="modal-backdrop"
-          onClick={() => !connectingPw && setPasswordModalOpen(false)}
+          onClick={() => {
+            if (!connectingPw) {
+              authRetryRef.current = false;
+              setPasswordModalOpen(false);
+            }
+          }}
         >
           <form
             className="ssh-password-card"
@@ -294,6 +329,11 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
             <div style={{ fontWeight: 600, fontSize: 13 }}>
               {t('bookmarkPasswordTitle', { name: meta.bookmark_name })}
             </div>
+            {authRetryRef.current && (
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                {t('authRetryPromptHint')}
+              </div>
+            )}
             <input
               ref={passwordInputRef}
               type="password"
@@ -320,7 +360,10 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
                 type="button"
                 className="btn-secondary"
                 disabled={connectingPw}
-                onClick={() => setPasswordModalOpen(false)}
+                onClick={() => {
+                  authRetryRef.current = false;
+                  setPasswordModalOpen(false);
+                }}
               >
                 {t('cancel')}
               </button>

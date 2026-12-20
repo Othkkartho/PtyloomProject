@@ -361,6 +361,9 @@ export interface QuickSshPromptState {
   quickProtocol?: QuickConnectProtocol;
   ignoreCert?: boolean;
   reconnectPaneId?: string;
+  retryTabId?: string;
+  authErrorMessage?: string;
+  overwriteSavedPassword?: boolean;
   bookmark?: Bookmark;
   connectMode?: 'terminal' | 'sftp' | 'drop-split';
   dropTarget?: {
@@ -436,6 +439,7 @@ export interface PaneNode {
   config: SessionConfig;
   bookmarkId?: string | null;
   needsReconnectPrompt?: boolean;
+  reconnectAttempt?: number;
   sessionId: SessionId | null;
   status: 'connecting' | 'connected' | 'closed' | 'error';
   errorMessage?: string;

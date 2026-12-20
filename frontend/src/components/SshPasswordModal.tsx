@@ -211,9 +211,14 @@ export const SshPasswordModal: React.FC = () => {
       : `${target.username}@${target.host}:${target.port}`;
 
   const isBookmarkOrReconnect = Boolean(
-    target.reconnectPaneId || target.bookmark
+    target.reconnectPaneId || target.retryTabId || target.bookmark
   );
   const showStartupCmd = !isBookmarkOrReconnect && effectiveProto === 'ssh';
+  const authRetryHint = target.authErrorMessage
+    ? target.bookmark
+      ? t('authRetryPromptHint')
+      : t('authRetryDirectHint')
+    : null;
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -266,6 +271,14 @@ export const SshPasswordModal: React.FC = () => {
             <span className="protocol-badge">
               {effectiveProto.toUpperCase()}
             </span>
+          </div>
+        )}
+        {authRetryHint && !submitError && (
+          <div className="modal-error-banner" role="alert">
+            <div>{authRetryHint}</div>
+            <div style={{ fontSize: 11, opacity: 0.85, marginTop: 2 }}>
+              {target.authErrorMessage}
+            </div>
           </div>
         )}
         <input

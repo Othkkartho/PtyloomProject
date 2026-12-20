@@ -301,6 +301,10 @@ export const EN_MESSAGES = {
   quickSshNoBookmarkHint: 'Connect immediately without saving a bookmark',
   bookmarkPasswordTitle: 'Enter Password — {name}',
   passwordPromptPlaceholder: 'Password for {target}',
+  authRetryPromptHint:
+    'Authentication failed. Enter the updated password to reconnect and save it.',
+  authRetryDirectHint:
+    'Authentication failed. Please re-enter the password to reconnect.',
   quickSshStartupCmdPlaceholder: 'Startup command (optional, e.g. su - testuser)',
 
   // Confirm Close Modal
@@ -847,6 +851,10 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   quickSshNoBookmarkHint: '북마크 저장 없이 즉시 연결',
   bookmarkPasswordTitle: '비밀번호 입력 — {name}',
   passwordPromptPlaceholder: 'Password for {target}',
+  authRetryPromptHint:
+    '인증에 실패했습니다. 새 비밀번호를 입력하면 재연결 후 자동으로 저장됩니다.',
+  authRetryDirectHint:
+    '인증에 실패했습니다. 비밀번호를 다시 입력해 주세요.',
   quickSshStartupCmdPlaceholder: '연결 직후 실행 명령어 (선택, 예: su - testuser)',
 
   // Confirm Close Modal
