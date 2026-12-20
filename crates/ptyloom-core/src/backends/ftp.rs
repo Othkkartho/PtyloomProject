@@ -495,7 +495,15 @@ impl FtpClient {
         stream
             .login(user, pass)
             .await
-            .map_err(|e| SessionError::Ftp(e.to_string()))?;
+            .map_err(|e| match e {
+                FtpError::UnexpectedResponse(resp)
+                    if resp.status == Status::NotLoggedIn
+                        || matches!(resp.status.code(), 332 | 532) =>
+                {
+                    SessionError::Ftp(format!("FTP authentication failed ({resp})"))
+                }
+                other => SessionError::Ftp(other.to_string()),
+            })?;
 
         let feat_keys: Vec<String> = stream
             .feat()
@@ -1332,5 +1340,61 @@ mod tests {
 
         let _ = client.remove_recursive(root, true).await;
         client.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn ftp_login_530_returns_authentication_failed_error() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            let (read_half, mut write_half) = stream.into_split();
+            let mut reader = BufReader::new(read_half);
+            let _ = write_half.write_all(b"220 MockFTP Ready\r\n").await;
+
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let cmd = line.trim().to_ascii_uppercase();
+                if cmd.starts_with("USER ") {
+                    let _ = write_half.write_all(b"331 Password required\r\n").await;
+                } else if cmd.starts_with("PASS ") {
+                    let _ = write_half
+                        .write_all(b"530 Login or password incorrect!\r\n")
+                        .await;
+                    break;
+                } else if cmd == "QUIT" {
+                    let _ = write_half.write_all(b"221 Goodbye.\r\n").await;
+                    break;
+                } else {
+                    let _ = write_half.write_all(b"500 Unknown command\r\n").await;
+                }
+            }
+        });
+
+        let cfg = FtpConnectionConfig {
+            host: addr.ip().to_string(),
+            port: addr.port(),
+            username: "test".into(),
+            password: "wrong".into(),
+            tls_mode: FtpTlsMode::None,
+            passive: true,
+            ignore_cert: false,
+        };
+        let err = match FtpClient::connect_with_keepalive(&cfg, Duration::ZERO).await {
+            Ok(_) => panic!("530 response must fail authentication"),
+            Err(err) => err,
+        };
+        let msg = err.to_string();
+        assert!(msg.contains("FTP authentication failed"), "got: {msg}");
+        assert!(msg.contains("530"), "got: {msg}");
     }
 }

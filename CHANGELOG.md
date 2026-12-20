@@ -8,6 +8,14 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.9.6] - 2026-12-20
+
+### Added
+- **Password Re-Entry & Auto-Save on Authentication Failure (`ptyloom-core::backends::ftp`, `authUtils`, `useAppStore`, `SshPasswordModal`, `DualSftpWindowApp`, `TerminalPane`)**:
+  - Normalized FTP login failures (`530 NotLoggedIn` / `NeedAccount`) into explicit `FTP authentication failed (...)` errors.
+  - Automatically prompted for a new password in-place when SSH, SFTP, or FTP/FTPS/FTPES authentication fails (e.g., after a server password change), keeping the existing terminal pane, transfer tab, or standalone SFTP window.
+  - Automatically encrypted and updated the saved bookmark password once reconnection succeeds (strictly limited to password-authenticated bookmarks; SSH private key passphrases are never persisted).
+
 ## [0.9.5] - 2026-12-16
 
 ### Added

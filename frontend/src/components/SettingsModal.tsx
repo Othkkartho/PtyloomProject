@@ -300,7 +300,7 @@ export const SettingsModal: React.FC = () => {
     void transport
       .getAppVersion()
       .then(setAppVersion)
-      .catch(() => setAppVersion('0.9.5'));
+      .catch(() => setAppVersion('0.9.6'));
   }, [settingsOpen, loadSystemFonts, transport]);
 
   useEffect(() => {
@@ -1565,7 +1565,7 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('updateCurrentVersionLabel')}: v
                         {updateResult?.current_version ??
-                          (appVersion || '0.9.5')}
+                          (appVersion || '0.9.6')}
                       </div>
                     </div>
                     <button
