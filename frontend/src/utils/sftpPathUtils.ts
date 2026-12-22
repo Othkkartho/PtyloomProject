@@ -55,6 +55,35 @@ export function buildInitialLocalDirCandidates(
   return result;
 }
 
+export function truncatePathMiddle(path: string, maxLength = 24): string {
+  const trimmed = path.trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= maxLength) return trimmed;
+  if (maxLength <= 5) return trimmed.slice(0, maxLength);
+
+  const sep = trimmed.includes('\\') ? '\\' : '/';
+  const rawParts = trimmed.split(sep).filter(Boolean);
+  if (rawParts.length >= 3) {
+    const lastSegment = rawParts[rawParts.length - 1];
+    if (sep === '\\' && /^[A-Za-z]:$/.test(rawParts[0])) {
+      const candidate = `${rawParts[0]}\\...\\${lastSegment}`;
+      if (candidate.length <= maxLength) return candidate;
+    } else if (trimmed.startsWith('/')) {
+      const withFirst = `/${rawParts[0]}/.../${lastSegment}`;
+      if (withFirst.length <= maxLength) return withFirst;
+      const rootShort = `/.../${lastSegment}`;
+      if (rootShort.length <= maxLength) return rootShort;
+    } else {
+      const candidate = `${rawParts[0]}${sep}...${sep}${lastSegment}`;
+      if (candidate.length <= maxLength) return candidate;
+    }
+  }
+
+  const headLen = Math.ceil((maxLength - 3) / 2);
+  const tailLen = maxLength - 3 - headLen;
+  return `${trimmed.slice(0, headLen)}...${trimmed.slice(-tailLen)}`;
+}
+
 export function joinLocalPath(base: string, name: string, sep: string): string {
   const cleanName = name.replace(/^[\\/]+/, '');
   const normBase = normalizeLocalPath(base, sep);

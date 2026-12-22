@@ -12,6 +12,7 @@ import {
   normalizeLocalPath,
   normalizeLocalTreeKey,
   normalizeRemotePath,
+  truncatePathMiddle,
 } from '../src/utils/sftpPathUtils.ts';
 
 test('Windows local path join, parent, and ancestors', () => {
@@ -100,5 +101,26 @@ test('buildInitialLocalDirCandidates orders last, default, home and deduplicates
   assert.deepEqual(
     buildInitialLocalDirCandidates(null, '   ', '/home/alice/', '/'),
     ['/home/alice']
+  );
+});
+
+test('truncatePathMiddle shortens deep and long paths with ellipsis in the middle', () => {
+  assert.equal(truncatePathMiddle('', 24), '');
+  assert.equal(truncatePathMiddle('C:\\short', 24), 'C:\\short');
+  assert.equal(
+    truncatePathMiddle('C:\\Users\\alice\\Documents\\Projects\\Ptyloom', 24),
+    'C:\\...\\Ptyloom'
+  );
+  assert.equal(
+    truncatePathMiddle('/Users/alice/Documents/Projects/Ptyloom', 24),
+    '/Users/.../Ptyloom'
+  );
+  assert.equal(
+    truncatePathMiddle('/verylongroot/sub/anotherverydeepfoldername', 24),
+    '/verylongro...foldername'
+  );
+  assert.equal(
+    truncatePathMiddle('abcdefghijklmnopqrstuvwxyz0123456789', 16),
+    'abcdefg...456789'
   );
 });

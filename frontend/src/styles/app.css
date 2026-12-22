@@ -2250,22 +2250,27 @@ textarea:focus {
 .obsidian-setting-control > input[type='text'],
 .obsidian-setting-control > input[type='number'],
 .obsidian-setting-control > input[type='password'],
-.obsidian-setting-control > select {
+.obsidian-setting-control > select,
+.obsidian-setting-control > .private-key-picker-trigger {
   width: 210px;
   min-width: 210px;
   max-width: 210px;
 }
 
-.sftp-dir-setting-control {
-  display: flex;
+.picker-inline-clear {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  cursor: pointer;
 }
 
-.sftp-dir-setting-control > input[type='text'] {
-  width: 210px;
-  min-width: 160px;
-  max-width: 260px;
+.picker-inline-clear:hover {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
 }
 
 .session-modal .obsidian-setting-control > input[type='text'],

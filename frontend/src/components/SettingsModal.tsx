@@ -34,6 +34,7 @@ import {
   formatFontFamilyValue,
   resolveFontDisplayName,
 } from '../utils/fontUtils';
+import { truncatePathMiddle } from '../utils/sftpPathUtils';
 import { CustomThemeModal } from './CustomThemeModal';
 import { SearchableComboBox } from './SearchableComboBox';
 
@@ -824,59 +825,65 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldSftpDefaultLocalDir')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('fieldSftpDefaultLocalDirDesc')}
-                      </div>
                     </div>
-                    <div className="obsidian-setting-control sftp-dir-setting-control">
-                      <input
-                        type="text"
-                        value={draft.sftp_default_local_dir ?? ''}
-                        placeholder={t('sftpDefaultLocalDirPlaceholder')}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            sftp_default_local_dir: e.target.value,
-                          })
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title={t('browseFolderBtn')}
-                        aria-label={t('browseFolderBtn')}
-                        onClick={() => {
-                          void transport
-                            .pickFolderPath()
-                            .then((picked) => {
-                              if (picked) {
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  sftp_default_local_dir: picked,
-                                }));
-                              }
-                            })
-                            .catch(() => {});
-                        }}
-                      >
-                        <FolderOpen size={15} />
-                      </button>
-                      {(draft.sftp_default_local_dir ?? '').trim().length > 0 && (
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          title={t('clearBtn')}
-                          aria-label={t('clearBtn')}
-                          onClick={() =>
-                            setDraft({
-                              ...draft,
-                              sftp_default_local_dir: '',
-                            })
-                          }
-                        >
-                          <X size={14} />
-                        </button>
-                      )}
+                    <div className="obsidian-setting-control">
+                      {(() => {
+                        const sftpDefaultDir = (
+                          draft.sftp_default_local_dir ?? ''
+                        ).trim();
+                        return (
+                          <button
+                            type="button"
+                            className="folder-picker-trigger private-key-picker-trigger"
+                            title={sftpDefaultDir || undefined}
+                            onClick={() => {
+                              void transport
+                                .pickFolderPath()
+                                .then((picked) => {
+                                  if (picked) {
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      sftp_default_local_dir: picked,
+                                    }));
+                                  }
+                                })
+                                .catch(() => {});
+                            }}
+                          >
+                            <span
+                              className={`private-key-picker-label ${
+                                sftpDefaultDir ? '' : 'placeholder'
+                              }`}
+                            >
+                              {sftpDefaultDir
+                                ? truncatePathMiddle(sftpDefaultDir, 24)
+                                : t('sftpDefaultLocalDirPlaceholder')}
+                            </span>
+                            {sftpDefaultDir && (
+                              <span
+                                role="button"
+                                tabIndex={-1}
+                                className="picker-inline-clear"
+                                title={t('clearBtn')}
+                                aria-label={t('clearBtn')}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDraft((prev) => ({
+                                    ...prev,
+                                    sftp_default_local_dir: '',
+                                  }));
+                                }}
+                              >
+                                <X size={12} />
+                              </span>
+                            )}
+                            <FolderOpen
+                              size={14}
+                              style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+                            />
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
