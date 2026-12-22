@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildInitialLocalDirCandidates,
   getLocalParentPath,
   getLocalPathAncestors,
   getRemoteParentPath,
@@ -9,6 +10,8 @@ import {
   joinLocalPath,
   joinRemotePath,
   normalizeLocalPath,
+  normalizeLocalTreeKey,
+  normalizeRemotePath,
 } from '../src/utils/sftpPathUtils.ts';
 
 test('Windows local path join, parent, and ancestors', () => {
@@ -56,4 +59,46 @@ test('Remote path join, root, parent, and ancestors', () => {
     '/home/example',
     '/home/example/www',
   ]);
+});
+
+test('normalizeLocalPath uppercases Windows drive letters and normalizes separators', () => {
+  assert.equal(normalizeLocalPath('d:\\workspace\\', '\\'), 'D:\\workspace');
+  assert.equal(normalizeLocalPath('d:/a/b/', '\\'), 'D:\\a\\b');
+  assert.equal(normalizeLocalPath('d:', '\\'), 'D:\\');
+  assert.equal(normalizeLocalTreeKey('D:\\Workspace', '\\'), 'd:\\workspace');
+  assert.equal(normalizeLocalTreeKey('/Home/Alice/', '/'), '/Home/Alice');
+});
+
+test('normalizeRemotePath trims trailing slashes and preserves root or dot', () => {
+  assert.equal(normalizeRemotePath(''), '.');
+  assert.equal(normalizeRemotePath('.'), '.');
+  assert.equal(normalizeRemotePath('/'), '/');
+  assert.equal(normalizeRemotePath('/var/log///'), '/var/log');
+  assert.equal(normalizeRemotePath('c:\\Users\\'), 'C:/Users');
+  assert.equal(normalizeRemotePath('c:/'), 'C:/');
+});
+
+test('buildInitialLocalDirCandidates orders last, default, home and deduplicates', () => {
+  assert.deepEqual(
+    buildInitialLocalDirCandidates(
+      'd:\\last\\',
+      'D:\\default',
+      'C:\\Users\\alice',
+      '\\'
+    ),
+    ['D:\\last', 'D:\\default', 'C:\\Users\\alice']
+  );
+  assert.deepEqual(
+    buildInitialLocalDirCandidates(
+      'd:\\same\\',
+      'D:\\same',
+      'C:\\Users\\alice',
+      '\\'
+    ),
+    ['D:\\same', 'C:\\Users\\alice']
+  );
+  assert.deepEqual(
+    buildInitialLocalDirCandidates(null, '   ', '/home/alice/', '/'),
+    ['/home/alice']
+  );
 });

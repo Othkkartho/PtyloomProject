@@ -769,12 +769,58 @@ impl StorageRepository {
                 "At most 6 custom color templates are allowed.".into(),
             ));
         }
+        let prev = self.get_settings()?;
         let mut to_save = settings.clone();
         if to_save.language != "en" && to_save.language != "ko" {
             to_save.language = "en".into();
         }
-        to_save.master_password_enabled = self.get_settings()?.master_password_enabled;
-        self.save_settings_raw(&to_save)
+        to_save.sftp_default_local_dir = to_save.sftp_default_local_dir.trim().to_string();
+        to_save.master_password_enabled = prev.master_password_enabled;
+        self.save_settings_raw(&to_save)?;
+        if prev.sftp_default_local_dir.trim() != to_save.sftp_default_local_dir {
+            self.set_sftp_last_local_dir(None)?;
+        }
+        Ok(())
+    }
+
+    pub fn get_sftp_last_local_dir(&self) -> Result<Option<String>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = 'sftp_last_local_dir'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match raw {
+            Some(json) => {
+                let parsed: Option<String> = serde_json::from_str(&json).unwrap_or(None);
+                Ok(parsed.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub fn set_sftp_last_local_dir(&self, path: Option<&str>) -> Result<(), StorageError> {
+        let trimmed = path.map(str::trim).filter(|s| !s.is_empty());
+        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+        match trimmed {
+            Some(dir) => {
+                let json = serde_json::to_string(dir)?;
+                conn.execute(
+                    "INSERT INTO settings (key, value_json) VALUES ('sftp_last_local_dir', ?1)
+                     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                    params![json],
+                )?;
+            }
+            None => {
+                conn.execute(
+                    "DELETE FROM settings WHERE key = 'sftp_last_local_dir'",
+                    [],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     pub fn get_workspace_state(&self) -> Result<WorkspaceState, StorageError> {
@@ -2101,5 +2147,41 @@ mod tests {
         let after = repo.get_bookmark("bm-pw-to-pk").unwrap();
         assert!(after.credential_id.is_none());
         assert_eq!(repo.load_bookmark_secret("bm-pw-to-pk").unwrap(), None);
+    }
+
+    #[test]
+    fn sftp_last_local_dir_persists_and_resets_only_when_default_changes() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        assert_eq!(repo.get_sftp_last_local_dir().unwrap(), None);
+
+        repo.set_sftp_last_local_dir(Some("  D:\\workspace\\logs  "))
+            .unwrap();
+        assert_eq!(
+            repo.get_sftp_last_local_dir().unwrap().as_deref(),
+            Some("D:\\workspace\\logs")
+        );
+
+        // Unrelated settings update preserves the remembered last local dir
+        let mut settings = repo.get_settings().unwrap();
+        settings.font_size = 16;
+        repo.save_settings(&settings).unwrap();
+        assert_eq!(
+            repo.get_sftp_last_local_dir().unwrap().as_deref(),
+            Some("D:\\workspace\\logs")
+        );
+
+        // Changing sftp_default_local_dir clears the remembered last local dir
+        settings.sftp_default_local_dir = "  C:\\Users\\dev\\Downloads  ".into();
+        repo.save_settings(&settings).unwrap();
+        assert_eq!(
+            repo.get_settings().unwrap().sftp_default_local_dir,
+            "C:\\Users\\dev\\Downloads"
+        );
+        assert_eq!(repo.get_sftp_last_local_dir().unwrap(), None);
+
+        // Explicit blank/None clears it too
+        repo.set_sftp_last_local_dir(Some("C:\\temp")).unwrap();
+        repo.set_sftp_last_local_dir(Some("   ")).unwrap();
+        assert_eq!(repo.get_sftp_last_local_dir().unwrap(), None);
     }
 }

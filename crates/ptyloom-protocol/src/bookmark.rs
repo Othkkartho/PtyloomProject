@@ -194,6 +194,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub keepalive_interval_secs: u32,
     #[serde(default)]
+    pub sftp_default_local_dir: String,
+    #[serde(default)]
     pub custom_themes: Vec<CustomThemeTemplate>,
     pub shortcuts: HashMap<String, String>,
 }
@@ -238,6 +240,7 @@ impl Default for AppSettings {
             copy_on_select: true,
             right_click_paste: true,
             keepalive_interval_secs: 0,
+            sftp_default_local_dir: String::new(),
             custom_themes: Vec::new(),
             shortcuts,
         }
@@ -356,6 +359,7 @@ mod tests {
         assert!(settings.confirm_on_close);
         assert!(settings.copy_on_select);
         assert!(settings.right_click_paste);
+        assert!(settings.sftp_default_local_dir.is_empty());
         assert!(settings.custom_themes.is_empty());
         assert!(!settings.master_password_enabled);
         assert_eq!(

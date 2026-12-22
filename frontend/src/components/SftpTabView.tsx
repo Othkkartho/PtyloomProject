@@ -46,6 +46,7 @@ import {
 import { ChmodModal } from './ChmodModal';
 import { SftpConflictModal } from './SftpConflictModal';
 import {
+  buildInitialLocalDirCandidates,
   getLocalParentPath,
   getLocalPathAncestors,
   getRemoteParentPath,
@@ -54,6 +55,8 @@ import {
   joinLocalPath,
   joinRemotePath,
   normalizeLocalPath,
+  normalizeLocalTreeKey,
+  normalizeRemotePath,
 } from '../utils/sftpPathUtils';
 
 const UPLOAD_CHUNK_BYTES = 256 * 1024;
@@ -240,6 +243,10 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   const [remoteAnchorPath, setRemoteAnchorPath] = useState<string | null>(null);
   const localListBoxRef = useRef<HTMLDivElement | null>(null);
   const remoteListBoxRef = useRef<HTMLDivElement | null>(null);
+  const localTreeBoxRef = useRef<HTMLDivElement | null>(null);
+  const remoteTreeBoxRef = useRef<HTMLDivElement | null>(null);
+  const pendingLocalTreeScrollRef = useRef<string | null>(null);
+  const pendingRemoteTreeScrollRef = useRef<string | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<MarqueeBoxState | null>(null);
   const suppressRowClickRef = useRef(false);
 
@@ -306,58 +313,116 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   }, [contextMenu]);
 
   const loadLocalDir = useCallback(
-    async (targetPath: string, sepOverride?: string) => {
+    async (
+      targetPath: string,
+      sepOverride?: string,
+      options?: {
+        scrollTree?: boolean;
+        persistLastDir?: boolean;
+        suppressError?: boolean;
+      }
+    ): Promise<boolean> => {
       const sep = sepOverride ?? localSep;
       const norm = normalizeLocalPath(targetPath, sep);
-      setLocalError(null);
+      const normKey = normalizeLocalTreeKey(norm, sep);
+      const scrollTree = options?.scrollTree ?? true;
+      const persistLastDir = options?.persistLastDir ?? true;
+      const suppressError = options?.suppressError ?? false;
+      if (!suppressError) {
+        setLocalError(null);
+      }
       try {
         const list = await transport.localFsListDir(norm);
+        const ancestors = getLocalPathAncestors(norm, sep);
+        const ancestorPairs = await Promise.allSettled(
+          ancestors
+            .filter((anc) => normalizeLocalTreeKey(anc, sep) !== normKey)
+            .map(async (anc) => ({
+              key: normalizeLocalTreeKey(anc, sep),
+              dirs: (await transport.localFsListDir(anc)).filter((e) => e.is_dir),
+            }))
+        );
+
+        setLocalError(null);
         setLocalEntries(list);
         setLocalPath(norm);
         setLocalPathInput(norm);
         setSelectedLocalPaths(new Set());
         setLocalAnchorPath(null);
-        setLocalTreeChildren((prev) => ({
-          ...prev,
-          [norm]: list.filter((e) => e.is_dir),
-        }));
 
-        const ancestors = getLocalPathAncestors(norm, sep);
-        setLocalExpanded((prev) => {
-          const next = new Set(prev);
-          ancestors.forEach((a) => next.add(a));
+        if (ancestors.length > 0) {
+          const rootAnc = ancestors[0];
+          const rootKey = normalizeLocalTreeKey(rootAnc, sep);
+          setLocalRoots((prev) =>
+            prev.some((r) => normalizeLocalTreeKey(r, sep) === rootKey)
+              ? prev
+              : [...prev, rootAnc]
+          );
+        }
+
+        setLocalTreeChildren((prev) => {
+          const next: Record<string, LocalFsEntry[]> = {
+            ...prev,
+            [normKey]: list.filter((e) => e.is_dir),
+          };
+          for (const settled of ancestorPairs) {
+            if (settled.status === 'fulfilled') {
+              next[settled.value.key] = settled.value.dirs;
+            }
+          }
           return next;
         });
-        for (const anc of ancestors) {
-          if (anc !== norm) {
-            void transport
-              .localFsListDir(anc)
-              .then((ancList) =>
-                setLocalTreeChildren((prev) => ({
-                  ...prev,
-                  [anc]: ancList.filter((e) => e.is_dir),
-                }))
-              )
-              .catch(() => {});
-          }
+
+        setLocalExpanded((prev) => {
+          const next = new Set(prev);
+          ancestors.forEach((a) => next.add(normalizeLocalTreeKey(a, sep)));
+          return next;
+        });
+
+        if (scrollTree) {
+          pendingLocalTreeScrollRef.current = normKey;
         }
+        if (persistLastDir) {
+          void transport.setSftpLastLocalDir(norm).catch(() => {});
+        }
+        return true;
       } catch (err: unknown) {
-        setLocalError(err instanceof Error ? err.message : String(err));
+        if (!suppressError) {
+          setLocalError(err instanceof Error ? err.message : String(err));
+        }
+        return false;
       }
     },
     [localSep, transport]
   );
 
-  // Initialize Local site
+  // Initialize Local site (last visited -> configured default -> home directory)
   useEffect(() => {
     let cancelled = false;
     const initLocal = async () => {
       try {
-        const info = await transport.localFsInfo();
+        const [info, loadedSettings, lastLocalDir] = await Promise.all([
+          transport.localFsInfo(),
+          transport.getSettings().catch(() => useAppStore.getState().settings),
+          transport.getSftpLastLocalDir().catch(() => null),
+        ]);
         if (cancelled) return;
         setLocalSep(info.separator);
         setLocalRoots(info.roots);
-        await loadLocalDir(info.home_dir, info.separator);
+        const candidates = buildInitialLocalDirCandidates(
+          lastLocalDir,
+          loadedSettings.sftp_default_local_dir,
+          info.home_dir,
+          info.separator
+        );
+        for (let i = 0; i < candidates.length; i += 1) {
+          const loaded = await loadLocalDir(candidates[i], info.separator, {
+            scrollTree: true,
+            persistLastDir: false,
+            suppressError: i < candidates.length - 1,
+          });
+          if (loaded || cancelled) break;
+        }
       } catch (err: unknown) {
         if (!cancelled) {
           setLocalError(err instanceof Error ? err.message : String(err));
@@ -371,40 +436,56 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   }, [transport]);
 
   const loadRemoteDir = useCallback(
-    async (targetPath: string, sidOverride?: number) => {
+    async (
+      targetPath: string,
+      sidOverride?: number,
+      options?: { scrollTree?: boolean }
+    ) => {
       const sid = sidOverride ?? tab.sessionId;
       if (sid === null) return;
+      const norm = normalizeRemotePath(targetPath);
+      const scrollTree = options?.scrollTree ?? true;
       setRemoteError(null);
       try {
-        const list = await transport.sftpListDir(sid, targetPath);
+        const list = await transport.sftpListDir(sid, norm);
+        const ancestors = getRemotePathAncestors(norm);
+        const ancestorPairs = await Promise.allSettled(
+          ancestors
+            .filter((anc) => anc !== norm)
+            .map(async (anc) => ({
+              path: anc,
+              dirs: (await transport.sftpListDir(sid, anc)).filter(
+                (e) => e.is_dir
+              ),
+            }))
+        );
+
         setRemoteEntries(list);
-        setRemotePath(targetPath);
-        setRemotePathInput(targetPath);
+        setRemotePath(norm);
+        setRemotePathInput(norm);
         setSelectedRemotePaths(new Set());
         setRemoteAnchorPath(null);
-        setRemoteTreeChildren((prev) => ({
-          ...prev,
-          [targetPath]: list.filter((e) => e.is_dir),
-        }));
+        setRemoteTreeChildren((prev) => {
+          const next: Record<string, SftpEntry[]> = {
+            ...prev,
+            [norm]: list.filter((e) => e.is_dir),
+          };
+          for (const settled of ancestorPairs) {
+            if (settled.status === 'fulfilled') {
+              next[settled.value.path] = settled.value.dirs;
+            }
+          }
+          return next;
+        });
 
-        const ancestors = getRemotePathAncestors(targetPath);
         setRemoteExpanded((prev) => {
           const next = new Set(prev);
           ancestors.forEach((a) => next.add(a));
           return next;
         });
-        for (const anc of ancestors) {
-          if (anc !== targetPath) {
-            void transport
-              .sftpListDir(sid, anc)
-              .then((ancList) =>
-                setRemoteTreeChildren((prev) => ({
-                  ...prev,
-                  [anc]: ancList.filter((e) => e.is_dir),
-                }))
-              )
-              .catch(() => {});
-          }
+
+        if (scrollTree) {
+          pendingRemoteTreeScrollRef.current = norm;
         }
       } catch (err: unknown) {
         setRemoteError(err instanceof Error ? err.message : String(err));
@@ -412,6 +493,34 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     },
     [tab.sessionId, transport]
   );
+
+  useEffect(() => {
+    const targetKey = pendingLocalTreeScrollRef.current;
+    if (!targetKey || normalizeLocalTreeKey(localPath, localSep) !== targetKey) {
+      return;
+    }
+    const selectedRow =
+      localTreeBoxRef.current?.querySelector<HTMLElement>(
+        '.sftp-tree-row.selected'
+      );
+    if (selectedRow) {
+      selectedRow.scrollIntoView({ block: 'center', inline: 'nearest' });
+      pendingLocalTreeScrollRef.current = null;
+    }
+  }, [localPath, localTreeChildren, localExpanded, localSep]);
+
+  useEffect(() => {
+    const targetPath = pendingRemoteTreeScrollRef.current;
+    if (!targetPath || remotePath !== targetPath) return;
+    const selectedRow =
+      remoteTreeBoxRef.current?.querySelector<HTMLElement>(
+        '.sftp-tree-row.selected'
+      );
+    if (selectedRow) {
+      selectedRow.scrollIntoView({ block: 'center', inline: 'nearest' });
+      pendingRemoteTreeScrollRef.current = null;
+    }
+  }, [remotePath, remoteTreeChildren, remoteExpanded]);
 
   // Initialize Remote site when SSH/SFTP/FTP session connects
   useEffect(() => {
@@ -442,26 +551,27 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   }, [tab.sessionId, tab.status, transport]);
 
   const toggleLocalTreeNode = async (nodePath: string) => {
-    const isExpanded = localExpanded.has(nodePath);
+    const nodeKey = normalizeLocalTreeKey(nodePath, localSep);
+    const isExpanded = localExpanded.has(nodeKey);
     if (isExpanded) {
       setLocalExpanded((prev) => {
         const next = new Set(prev);
-        next.delete(nodePath);
+        next.delete(nodeKey);
         return next;
       });
       return;
     }
     setLocalExpanded((prev) => {
       const next = new Set(prev);
-      next.add(nodePath);
+      next.add(nodeKey);
       return next;
     });
-    if (!localTreeChildren[nodePath]) {
+    if (!localTreeChildren[nodeKey]) {
       try {
         const list = await transport.localFsListDir(nodePath);
         setLocalTreeChildren((prev) => ({
           ...prev,
-          [nodePath]: list.filter((e) => e.is_dir),
+          [nodeKey]: list.filter((e) => e.is_dir),
         }));
       } catch {
         // Ignore unreadable directories
@@ -1105,29 +1215,34 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     depth: number,
     isRoot = false
   ): React.ReactNode => {
-    const expanded = localExpanded.has(nodePath);
-    const selected = normalizeLocalPath(localPath, localSep) === nodePath;
-    const children = localTreeChildren[nodePath] ?? [];
+    const nodeKey = normalizeLocalTreeKey(nodePath, localSep);
+    const expanded = localExpanded.has(nodeKey);
+    const selected =
+      Boolean(localPath) &&
+      normalizeLocalTreeKey(localPath, localSep) === nodeKey;
+    const children = localTreeChildren[nodeKey] ?? [];
     const label = isRoot ? nodePath : getTreeNodeLabel(nodePath, localSep);
-    const isDropTarget = treeDropPath === `local:${nodePath}`;
+    const isDropTarget = treeDropPath === `local:${nodeKey}`;
 
     return (
-      <div key={nodePath}>
+      <div key={nodeKey}>
         <div
           className={`sftp-tree-row ${selected ? 'selected' : ''} ${
             isDropTarget ? 'drop-target' : ''
           }`}
           style={{ paddingLeft: 6 + depth * 14 }}
-          onClick={() => void loadLocalDir(nodePath)}
+          onClick={() =>
+            void loadLocalDir(nodePath, undefined, { scrollTree: false })
+          }
           onDragOver={(e) => {
             if (dragRef.current?.side === 'remote') {
               e.preventDefault();
               e.stopPropagation();
-              setTreeDropPath(`local:${nodePath}`);
+              setTreeDropPath(`local:${nodeKey}`);
             }
           }}
           onDragLeave={() => {
-            setTreeDropPath((cur) => (cur === `local:${nodePath}` ? null : cur));
+            setTreeDropPath((cur) => (cur === `local:${nodeKey}` ? null : cur));
           }}
           onDrop={(e) => {
             if (dragRef.current?.side === 'remote') {
@@ -1182,7 +1297,9 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             isDropTarget ? 'drop-target' : ''
           }`}
           style={{ paddingLeft: 6 + depth * 14 }}
-          onClick={() => void loadRemoteDir(nodePath)}
+          onClick={() =>
+            void loadRemoteDir(nodePath, undefined, { scrollTree: false })
+          }
           onDragOver={(e) => {
             if (
               tab.status === 'connected' &&
@@ -1484,6 +1601,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
 
           {/* Local Folder Tree */}
           <div
+            ref={localTreeBoxRef}
             className="sftp-dual-tree-box"
             style={{ height: `${(localTreeRatio * 100).toFixed(2)}%` }}
           >
@@ -1657,7 +1775,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
               <tbody>
                 {localParent && (
                   <tr
-                    className="sftp-row-interactive"
+                    className="sftp-row-interactive sftp-parent-row"
                     onDoubleClick={() => void loadLocalDir(localParent)}
                   >
                     <td colSpan={4}>
@@ -1871,6 +1989,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
 
           {/* Remote Folder Tree */}
           <div
+            ref={remoteTreeBoxRef}
             className="sftp-dual-tree-box"
             style={{ height: `${(remoteTreeRatio * 100).toFixed(2)}%` }}
           >
@@ -2110,7 +2229,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
               <tbody>
                 {remoteParent && tab.status === 'connected' && (
                   <tr
-                    className="sftp-row-interactive"
+                    className="sftp-row-interactive sftp-parent-row"
                     onDoubleClick={() => void loadRemoteDir(remoteParent)}
                   >
                     <td colSpan={showRemoteUnixCols ? 5 : 3}>

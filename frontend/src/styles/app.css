@@ -2256,6 +2256,18 @@ textarea:focus {
   max-width: 210px;
 }
 
+.sftp-dir-setting-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sftp-dir-setting-control > input[type='text'] {
+  width: 210px;
+  min-width: 160px;
+  max-width: 260px;
+}
+
 .session-modal .obsidian-setting-control > input[type='text'],
 .session-modal .obsidian-setting-control > input[type='number'],
 .session-modal .obsidian-setting-control > input[type='password'],
@@ -2565,6 +2577,11 @@ textarea:focus {
 
 .sftp-table tbody td:not([data-name-cell='true']) {
   cursor: default;
+}
+
+.sftp-dual-list-box .sftp-table tbody tr.sftp-parent-row,
+.sftp-dual-list-box .sftp-table tbody tr.sftp-parent-row td {
+  cursor: pointer;
 }
 
 .sftp-row-selected,

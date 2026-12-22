@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
+  FolderOpen,
   Palette,
   Pencil,
   Plus,
@@ -101,6 +102,24 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
     titleKey: 'fieldKeepaliveInterval',
     descKey: 'fieldKeepaliveIntervalDesc',
     keywords: ['keepalive', 'keep-alive', 'interval', 'enter', '세션 유지', '주기'],
+  },
+  {
+    id: 'sftp-default-local-dir',
+    category: 'general',
+    titleKey: 'fieldSftpDefaultLocalDir',
+    descKey: 'fieldSftpDefaultLocalDirDesc',
+    keywords: [
+      'sftp',
+      'local',
+      'default',
+      'folder',
+      'directory',
+      'path',
+      '로컬',
+      '기본',
+      '폴더',
+      '경로',
+    ],
   },
   {
     id: 'reset-defaults',
@@ -300,7 +319,7 @@ export const SettingsModal: React.FC = () => {
     void transport
       .getAppVersion()
       .then(setAppVersion)
-      .catch(() => setAppVersion('0.9.6'));
+      .catch(() => setAppVersion('0.10.0'));
   }, [settingsOpen, loadSystemFonts, transport]);
 
   useEffect(() => {
@@ -790,6 +809,74 @@ export const SettingsModal: React.FC = () => {
                           })
                         }
                       />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-sftp-default-local-dir"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'sftp-default-local-dir'
+                        ? 'highlighted'
+                        : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">
+                        {t('fieldSftpDefaultLocalDir')}
+                      </div>
+                      <div className="obsidian-setting-desc">
+                        {t('fieldSftpDefaultLocalDirDesc')}
+                      </div>
+                    </div>
+                    <div className="obsidian-setting-control sftp-dir-setting-control">
+                      <input
+                        type="text"
+                        value={draft.sftp_default_local_dir ?? ''}
+                        placeholder={t('sftpDefaultLocalDirPlaceholder')}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            sftp_default_local_dir: e.target.value,
+                          })
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title={t('browseFolderBtn')}
+                        aria-label={t('browseFolderBtn')}
+                        onClick={() => {
+                          void transport
+                            .pickFolderPath()
+                            .then((picked) => {
+                              if (picked) {
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  sftp_default_local_dir: picked,
+                                }));
+                              }
+                            })
+                            .catch(() => {});
+                        }}
+                      >
+                        <FolderOpen size={15} />
+                      </button>
+                      {(draft.sftp_default_local_dir ?? '').trim().length > 0 && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={t('clearBtn')}
+                          aria-label={t('clearBtn')}
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              sftp_default_local_dir: '',
+                            })
+                          }
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1565,7 +1652,7 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('updateCurrentVersionLabel')}: v
                         {updateResult?.current_version ??
-                          (appVersion || '0.9.6')}
+                          (appVersion || '0.10.0')}
                       </div>
                     </div>
                     <button

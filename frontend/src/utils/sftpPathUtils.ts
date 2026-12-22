@@ -7,10 +7,52 @@ export function normalizeLocalPath(path: string, sep: string): string {
     if (driveOnly) {
       return `${driveOnly[1].toUpperCase()}:\\`;
     }
-    return withBackslashes.replace(/\\+$/, '');
+    const driveNormalized = withBackslashes.replace(
+      /^([A-Za-z]):/,
+      (_, drive: string) => `${drive.toUpperCase()}:`
+    );
+    return driveNormalized.replace(/\\+$/, '');
   }
   const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/, '');
   return normalized || '/';
+}
+
+export function normalizeLocalTreeKey(path: string, sep: string): string {
+  const norm = normalizeLocalPath(path, sep);
+  return sep === '\\' ? norm.toLowerCase() : norm;
+}
+
+export function normalizeRemotePath(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed || trimmed === '.') return '.';
+  const normalized = trimmed
+    .replace(/\\/g, '/')
+    .replace(/^([A-Za-z]):/, (_, drive: string) => `${drive.toUpperCase()}:`);
+  if (/^[A-Za-z]:\/?$/.test(normalized)) {
+    return `${normalized[0].toUpperCase()}:/`;
+  }
+  const stripped = normalized.replace(/\/+$/, '');
+  return stripped || '/';
+}
+
+export function buildInitialLocalDirCandidates(
+  lastLocalDir: string | null | undefined,
+  defaultLocalDir: string | null | undefined,
+  homeDir: string,
+  sep: string
+): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [lastLocalDir, defaultLocalDir, homeDir]) {
+    const trimmed = raw?.trim() ?? '';
+    if (!trimmed) continue;
+    const norm = normalizeLocalPath(trimmed, sep);
+    const key = normalizeLocalTreeKey(norm, sep);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(norm);
+  }
+  return result;
 }
 
 export function joinLocalPath(base: string, name: string, sep: string): string {
