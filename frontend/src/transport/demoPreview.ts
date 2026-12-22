@@ -179,7 +179,7 @@ export class DemoPreviewTransport implements AppTransport {
     custom_themes: [],
     shortcuts: {},
   };
-  private sftpLastLocalDir: string | null = null;
+  private sftpLastLocalDirs = new Map<string, string>();
   private clipboardText = '';
 
   async createSession(
@@ -265,19 +265,26 @@ export class DemoPreviewTransport implements AppTransport {
     return this.settings;
   }
   async saveSettings(settings: AppSettings): Promise<void> {
-    const prevDefault = (this.settings.sftp_default_local_dir ?? '').trim();
     const nextDefault = (settings.sftp_default_local_dir ?? '').trim();
     this.settings = { ...settings, sftp_default_local_dir: nextDefault };
-    if (prevDefault !== nextDefault) {
-      this.sftpLastLocalDir = null;
-    }
   }
-  async getSftpLastLocalDir(): Promise<string | null> {
-    return this.sftpLastLocalDir;
+  async getSftpLastLocalDir(sessionKey: string): Promise<string | null> {
+    const key = sessionKey.trim();
+    if (!key) return null;
+    return this.sftpLastLocalDirs.get(key) ?? null;
   }
-  async setSftpLastLocalDir(path: string | null): Promise<void> {
+  async setSftpLastLocalDir(
+    sessionKey: string,
+    path: string | null
+  ): Promise<void> {
+    const key = sessionKey.trim();
+    if (!key) return;
     const trimmed = path?.trim() ?? '';
-    this.sftpLastLocalDir = trimmed || null;
+    if (trimmed) {
+      this.sftpLastLocalDirs.set(key, trimmed);
+    } else {
+      this.sftpLastLocalDirs.delete(key);
+    }
   }
 
   async getWorkspaceState(): Promise<WorkspaceState> {

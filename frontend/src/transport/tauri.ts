@@ -153,12 +153,15 @@ export class TauriTransport implements AppTransport {
     await invoke('save_settings', { settings });
   }
 
-  async getSftpLastLocalDir(): Promise<string | null> {
-    return invoke<string | null>('get_sftp_last_local_dir');
+  async getSftpLastLocalDir(sessionKey: string): Promise<string | null> {
+    return invoke<string | null>('get_sftp_last_local_dir', { sessionKey });
   }
 
-  async setSftpLastLocalDir(path: string | null): Promise<void> {
-    await invoke('set_sftp_last_local_dir', { path });
+  async setSftpLastLocalDir(
+    sessionKey: string,
+    path: string | null
+  ): Promise<void> {
+    await invoke('set_sftp_last_local_dir', { sessionKey, path });
   }
 
   async getWorkspaceState(): Promise<WorkspaceState> {

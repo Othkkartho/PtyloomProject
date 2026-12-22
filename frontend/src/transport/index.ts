@@ -62,8 +62,8 @@ export interface AppTransport {
   buildConfigFromBookmark(bookmarkId: string, size: TerminalSize): Promise<SessionConfig>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<void>;
-  getSftpLastLocalDir(): Promise<string | null>;
-  setSftpLastLocalDir(path: string | null): Promise<void>;
+  getSftpLastLocalDir(sessionKey: string): Promise<string | null>;
+  setSftpLastLocalDir(sessionKey: string, path: string | null): Promise<void>;
   getWorkspaceState(): Promise<WorkspaceState>;
   saveWorkspaceState(workspace: WorkspaceState): Promise<void>;
   getMasterPasswordStatus(): Promise<MasterPasswordStatus>;

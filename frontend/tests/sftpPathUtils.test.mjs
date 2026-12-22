@@ -7,12 +7,14 @@ import {
   getRemoteParentPath,
   getRemotePathAncestors,
   getRemoteRoot,
+  getSftpSessionStorageKey,
   joinLocalPath,
   joinRemotePath,
   normalizeLocalPath,
   normalizeLocalTreeKey,
   normalizeRemotePath,
   truncatePathMiddle,
+  truncatePathMiddleToFit,
 } from '../src/utils/sftpPathUtils.ts';
 
 test('Windows local path join, parent, and ancestors', () => {
@@ -104,23 +106,48 @@ test('buildInitialLocalDirCandidates orders last, default, home and deduplicates
   );
 });
 
-test('truncatePathMiddle shortens deep and long paths with ellipsis in the middle', () => {
+test('getSftpSessionStorageKey scopes bookmarks and direct sessions independently', () => {
+  assert.equal(
+    getSftpSessionStorageKey({
+      bookmarkId: '  bm-123  ',
+      transferProtocol: 'sftp',
+      hostLabel: 'user@host:22',
+    }),
+    'bookmark:bm-123'
+  );
+  assert.equal(
+    getSftpSessionStorageKey({
+      bookmarkId: null,
+      transferProtocol: 'FTPES',
+      hostLabel: '  Admin@Example.com:21  ',
+    }),
+    'direct:ftpes:admin@example.com:21'
+  );
+  assert.equal(
+    getSftpSessionStorageKey({ hostLabel: 'root@10.0.0.1:22' }),
+    'direct:sftp:root@10.0.0.1:22'
+  );
+});
+
+test('truncatePathMiddle and truncatePathMiddleToFit truncate only overflowing middle characters', () => {
   assert.equal(truncatePathMiddle('', 24), '');
   assert.equal(truncatePathMiddle('C:\\short', 24), 'C:\\short');
-  assert.equal(
-    truncatePathMiddle('C:\\Users\\alice\\Documents\\Projects\\Ptyloom', 24),
-    'C:\\...\\Ptyloom'
-  );
-  assert.equal(
-    truncatePathMiddle('/Users/alice/Documents/Projects/Ptyloom', 24),
-    '/Users/.../Ptyloom'
-  );
-  assert.equal(
-    truncatePathMiddle('/verylongroot/sub/anotherverydeepfoldername', 24),
-    '/verylongro...foldername'
-  );
-  assert.equal(
-    truncatePathMiddle('abcdefghijklmnopqrstuvwxyz0123456789', 16),
-    'abcdefg...456789'
-  );
+  assert.equal(truncatePathMiddle('C:\\Users\\alice\\exact24ch', 24), 'C:\\Users\\alice\\exact24ch');
+
+  const deepWin = 'C:\\Users\\alice\\Documents\\Projects\\Ptyloom';
+  const truncWin = truncatePathMiddle(deepWin, 24);
+  assert.equal(truncWin.length, 24);
+  assert.ok(truncWin.includes('...'));
+  assert.ok(truncWin.startsWith('C:\\Users\\a'));
+  assert.ok(truncWin.endsWith('cts\\Ptyloom'));
+
+  const measureWeighted = (str) =>
+    Array.from(str).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
+  const widePath = 'C:\\사용자\\문서\\프로젝트\\테스트폴더';
+  assert.equal(truncatePathMiddleToFit(widePath, 100, measureWeighted), widePath);
+  const fitted = truncatePathMiddleToFit(widePath, 18, measureWeighted);
+  assert.ok(fitted.includes('...'));
+  assert.ok(measureWeighted(fitted) <= 18);
+  assert.ok(fitted.startsWith('C:\\'));
+  assert.ok(fitted.endsWith('폴더'));
 });

@@ -598,19 +598,22 @@ impl StorageRepository {
     }
 
     pub fn delete_bookmark(&self, id: &str) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
-        let cred_id: Option<String> = conn
-            .query_row(
-                "SELECT credential_id FROM bookmarks WHERE id = ?1",
-                params![id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
-        conn.execute("DELETE FROM bookmarks WHERE id = ?1", params![id])?;
-        if let Some(cid) = cred_id {
-            conn.execute("DELETE FROM secrets WHERE id = ?1", params![cid])?;
+        {
+            let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+            let cred_id: Option<String> = conn
+                .query_row(
+                    "SELECT credential_id FROM bookmarks WHERE id = ?1",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            conn.execute("DELETE FROM bookmarks WHERE id = ?1", params![id])?;
+            if let Some(cid) = cred_id {
+                conn.execute("DELETE FROM secrets WHERE id = ?1", params![cid])?;
+            }
         }
+        let _ = self.set_sftp_last_local_dir(&format!("bookmark:{id}"), None);
         Ok(())
     }
 
@@ -625,6 +628,10 @@ impl StorageRepository {
         let mut conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
         let tx = conn.transaction()?;
         tx.execute_batch("DELETE FROM bookmarks; DELETE FROM folders; DELETE FROM secrets;")?;
+        tx.execute(
+            "DELETE FROM settings WHERE key IN ('sftp_last_local_dirs', 'sftp_last_local_dir')",
+            [],
+        )?;
         tx.execute(
             "INSERT INTO settings (key, value_json) VALUES ('workspace_state', ?1)
              ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
@@ -776,50 +783,67 @@ impl StorageRepository {
         }
         to_save.sftp_default_local_dir = to_save.sftp_default_local_dir.trim().to_string();
         to_save.master_password_enabled = prev.master_password_enabled;
-        self.save_settings_raw(&to_save)?;
-        if prev.sftp_default_local_dir.trim() != to_save.sftp_default_local_dir {
-            self.set_sftp_last_local_dir(None)?;
-        }
-        Ok(())
+        self.save_settings_raw(&to_save)
     }
 
-    pub fn get_sftp_last_local_dir(&self) -> Result<Option<String>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+    fn load_sftp_last_local_dirs_map(
+        conn: &Connection,
+    ) -> Result<HashMap<String, String>, StorageError> {
         let raw: Option<String> = conn
             .query_row(
-                "SELECT value_json FROM settings WHERE key = 'sftp_last_local_dir'",
+                "SELECT value_json FROM settings WHERE key = 'sftp_last_local_dirs'",
                 [],
                 |row| row.get(0),
             )
             .optional()?;
         match raw {
-            Some(json) => {
-                let parsed: Option<String> = serde_json::from_str(&json).unwrap_or(None);
-                Ok(parsed.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
-            }
-            None => Ok(None),
+            Some(json) => Ok(serde_json::from_str(&json).unwrap_or_default()),
+            None => Ok(HashMap::new()),
         }
     }
 
-    pub fn set_sftp_last_local_dir(&self, path: Option<&str>) -> Result<(), StorageError> {
+    pub fn get_sftp_last_local_dir(
+        &self,
+        session_key: &str,
+    ) -> Result<Option<String>, StorageError> {
+        let key = session_key.trim();
+        if key.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+        let map = Self::load_sftp_last_local_dirs_map(&conn)?;
+        Ok(map
+            .get(key)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()))
+    }
+
+    pub fn set_sftp_last_local_dir(
+        &self,
+        session_key: &str,
+        path: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let key = session_key.trim();
+        if key.is_empty() {
+            return Ok(());
+        }
         let trimmed = path.map(str::trim).filter(|s| !s.is_empty());
         let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+        let mut map = Self::load_sftp_last_local_dirs_map(&conn)?;
         match trimmed {
             Some(dir) => {
-                let json = serde_json::to_string(dir)?;
-                conn.execute(
-                    "INSERT INTO settings (key, value_json) VALUES ('sftp_last_local_dir', ?1)
-                     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-                    params![json],
-                )?;
+                map.insert(key.to_string(), dir.to_string());
             }
             None => {
-                conn.execute(
-                    "DELETE FROM settings WHERE key = 'sftp_last_local_dir'",
-                    [],
-                )?;
+                map.remove(key);
             }
         }
+        let json = serde_json::to_string(&map)?;
+        conn.execute(
+            "INSERT INTO settings (key, value_json) VALUES ('sftp_last_local_dirs', ?1)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+            params![json],
+        )?;
         Ok(())
     }
 
@@ -2150,38 +2174,97 @@ mod tests {
     }
 
     #[test]
-    fn sftp_last_local_dir_persists_and_resets_only_when_default_changes() {
+    fn sftp_last_local_dir_is_scoped_per_session_and_survives_settings_updates() {
         let repo = StorageRepository::open_in_memory().unwrap();
-        assert_eq!(repo.get_sftp_last_local_dir().unwrap(), None);
+        let bm1 = Bookmark {
+            id: "bm-1".into(),
+            name: "Server 1".into(),
+            protocol: "ssh".into(),
+            host: Some("10.0.0.1".into()),
+            port: Some(22),
+            username: Some("root".into()),
+            auth_type: Some("none".into()),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        let bm2 = Bookmark {
+            id: "bm-2".into(),
+            name: "Server 2".into(),
+            protocol: "ssh".into(),
+            host: Some("10.0.0.2".into()),
+            port: Some(22),
+            username: Some("root".into()),
+            auth_type: Some("none".into()),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        repo.upsert_bookmark(&bm1, None).unwrap();
+        repo.upsert_bookmark(&bm2, None).unwrap();
 
-        repo.set_sftp_last_local_dir(Some("  D:\\workspace\\logs  "))
+        assert_eq!(repo.get_sftp_last_local_dir("bookmark:bm-1").unwrap(), None);
+        assert_eq!(repo.get_sftp_last_local_dir("bookmark:bm-2").unwrap(), None);
+
+        repo.set_sftp_last_local_dir("bookmark:bm-1", Some("  D:\\workspace\\logs  "))
+            .unwrap();
+        repo.set_sftp_last_local_dir("bookmark:bm-2", Some("C:\\Users\\dev\\deploy"))
             .unwrap();
         assert_eq!(
-            repo.get_sftp_last_local_dir().unwrap().as_deref(),
+            repo.get_sftp_last_local_dir("bookmark:bm-1")
+                .unwrap()
+                .as_deref(),
             Some("D:\\workspace\\logs")
         );
-
-        // Unrelated settings update preserves the remembered last local dir
-        let mut settings = repo.get_settings().unwrap();
-        settings.font_size = 16;
-        repo.save_settings(&settings).unwrap();
         assert_eq!(
-            repo.get_sftp_last_local_dir().unwrap().as_deref(),
-            Some("D:\\workspace\\logs")
+            repo.get_sftp_last_local_dir("bookmark:bm-2")
+                .unwrap()
+                .as_deref(),
+            Some("C:\\Users\\dev\\deploy")
         );
 
-        // Changing sftp_default_local_dir clears the remembered last local dir
+        // Changing sftp_default_local_dir preserves existing per-session memories
+        let mut settings = repo.get_settings().unwrap();
         settings.sftp_default_local_dir = "  C:\\Users\\dev\\Downloads  ".into();
         repo.save_settings(&settings).unwrap();
         assert_eq!(
             repo.get_settings().unwrap().sftp_default_local_dir,
             "C:\\Users\\dev\\Downloads"
         );
-        assert_eq!(repo.get_sftp_last_local_dir().unwrap(), None);
+        assert_eq!(
+            repo.get_sftp_last_local_dir("bookmark:bm-1")
+                .unwrap()
+                .as_deref(),
+            Some("D:\\workspace\\logs")
+        );
+        assert_eq!(
+            repo.get_sftp_last_local_dir("bookmark:bm-2")
+                .unwrap()
+                .as_deref(),
+            Some("C:\\Users\\dev\\deploy")
+        );
 
-        // Explicit blank/None clears it too
-        repo.set_sftp_last_local_dir(Some("C:\\temp")).unwrap();
-        repo.set_sftp_last_local_dir(Some("   ")).unwrap();
-        assert_eq!(repo.get_sftp_last_local_dir().unwrap(), None);
+        // Clearing one session does not affect the other
+        repo.set_sftp_last_local_dir("bookmark:bm-1", Some("   "))
+            .unwrap();
+        assert_eq!(repo.get_sftp_last_local_dir("bookmark:bm-1").unwrap(), None);
+        assert_eq!(
+            repo.get_sftp_last_local_dir("bookmark:bm-2")
+                .unwrap()
+                .as_deref(),
+            Some("C:\\Users\\dev\\deploy")
+        );
+
+        // Deleting a bookmark cleans up its stored SFTP local dir
+        repo.delete_bookmark("bm-2").unwrap();
+        assert_eq!(repo.get_sftp_last_local_dir("bookmark:bm-2").unwrap(), None);
+
+        // Resetting saved sessions clears all remaining entries
+        repo.set_sftp_last_local_dir("direct:sftp:root@10.0.0.3:22", Some("E:\\data"))
+            .unwrap();
+        repo.reset_saved_sessions().unwrap();
+        assert_eq!(
+            repo.get_sftp_last_local_dir("direct:sftp:root@10.0.0.3:22")
+                .unwrap(),
+            None
+        );
     }
 }

@@ -320,23 +320,27 @@ pub fn save_settings(
 }
 
 #[tauri::command]
-pub fn get_sftp_last_local_dir(state: State<'_, AppState>) -> Result<Option<String>, String> {
+pub fn get_sftp_last_local_dir(
+    state: State<'_, AppState>,
+    session_key: String,
+) -> Result<Option<String>, String> {
     ensure_unlocked(&state)?;
     state
         .storage
-        .get_sftp_last_local_dir()
+        .get_sftp_last_local_dir(&session_key)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn set_sftp_last_local_dir(
     state: State<'_, AppState>,
+    session_key: String,
     path: Option<String>,
 ) -> Result<(), String> {
     ensure_unlocked(&state)?;
     state
         .storage
-        .set_sftp_last_local_dir(path.as_deref())
+        .set_sftp_last_local_dir(&session_key, path.as_deref())
         .map_err(|e| e.to_string())
 }
 

@@ -34,7 +34,10 @@ import {
   formatFontFamilyValue,
   resolveFontDisplayName,
 } from '../utils/fontUtils';
-import { truncatePathMiddle } from '../utils/sftpPathUtils';
+import {
+  truncatePathMiddle,
+  truncatePathMiddleToFit,
+} from '../utils/sftpPathUtils';
 import { CustomThemeModal } from './CustomThemeModal';
 import { SearchableComboBox } from './SearchableComboBox';
 
@@ -207,6 +210,21 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
   },
 ];
 
+let cachedMeasureCtx: CanvasRenderingContext2D | null = null;
+
+function measureElementTextWidth(text: string, font: string): number {
+  if (typeof document !== 'undefined') {
+    if (!cachedMeasureCtx) {
+      cachedMeasureCtx = document.createElement('canvas').getContext('2d');
+    }
+    if (cachedMeasureCtx) {
+      cachedMeasureCtx.font = font;
+      return cachedMeasureCtx.measureText(text).width;
+    }
+  }
+  return text.length * 7.5;
+}
+
 function renderHighlightedText(text: string, query: string): React.ReactNode {
   const q = query.trim();
   if (!q) return text;
@@ -254,6 +272,8 @@ export const SettingsModal: React.FC = () => {
 
   const highlightTimerRef = useRef<number | undefined>(undefined);
   const wasOpenRef = useRef(false);
+  const sftpDefaultLabelRef = useRef<HTMLSpanElement | null>(null);
+  const [sftpDefaultLabelWidth, setSftpDefaultLabelWidth] = useState(0);
 
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [editingCustomTheme, setEditingCustomTheme] =
@@ -360,6 +380,36 @@ export const SettingsModal: React.FC = () => {
   useEffect(() => {
     return () => window.clearTimeout(highlightTimerRef.current);
   }, []);
+
+  useEffect(() => {
+    if (!settingsOpen || activeTab !== 'general') return;
+    const el = sftpDefaultLabelRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      setSftpDefaultLabelWidth(el.clientWidth);
+    };
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [settingsOpen, activeTab, draft.sftp_default_local_dir]);
+
+  const sftpDefaultDir = (draft.sftp_default_local_dir ?? '').trim();
+
+  const sftpDefaultDirLabel = useMemo(() => {
+    if (!sftpDefaultDir) return '';
+    const el = sftpDefaultLabelRef.current;
+    if (sftpDefaultLabelWidth > 0 && el && typeof window !== 'undefined') {
+      const font = window.getComputedStyle(el).font;
+      return truncatePathMiddleToFit(
+        sftpDefaultDir,
+        Math.max(0, sftpDefaultLabelWidth - 2),
+        (text) => measureElementTextWidth(text, font)
+      );
+    }
+    return truncatePathMiddle(sftpDefaultDir, 22);
+  }, [sftpDefaultDir, sftpDefaultLabelWidth]);
 
   const currentFontName = useMemo(
     () => extractPrimaryFontName(draft.font_family),
@@ -827,63 +877,57 @@ export const SettingsModal: React.FC = () => {
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
-                      {(() => {
-                        const sftpDefaultDir = (
-                          draft.sftp_default_local_dir ?? ''
-                        ).trim();
-                        return (
-                          <button
-                            type="button"
-                            className="folder-picker-trigger private-key-picker-trigger"
-                            title={sftpDefaultDir || undefined}
-                            onClick={() => {
-                              void transport
-                                .pickFolderPath()
-                                .then((picked) => {
-                                  if (picked) {
-                                    setDraft((prev) => ({
-                                      ...prev,
-                                      sftp_default_local_dir: picked,
-                                    }));
-                                  }
-                                })
-                                .catch(() => {});
+                      <button
+                        type="button"
+                        className="folder-picker-trigger private-key-picker-trigger"
+                        title={sftpDefaultDir || undefined}
+                        onClick={() => {
+                          void transport
+                            .pickFolderPath()
+                            .then((picked) => {
+                              if (picked) {
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  sftp_default_local_dir: picked,
+                                }));
+                              }
+                            })
+                            .catch(() => {});
+                        }}
+                      >
+                        <span
+                          ref={sftpDefaultLabelRef}
+                          className={`private-key-picker-label ${
+                            sftpDefaultDir ? '' : 'placeholder'
+                          }`}
+                        >
+                          {sftpDefaultDir
+                            ? sftpDefaultDirLabel
+                            : t('sftpDefaultLocalDirPlaceholder')}
+                        </span>
+                        {sftpDefaultDir && (
+                          <span
+                            role="button"
+                            tabIndex={-1}
+                            className="picker-inline-clear"
+                            title={t('clearBtn')}
+                            aria-label={t('clearBtn')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDraft((prev) => ({
+                                ...prev,
+                                sftp_default_local_dir: '',
+                              }));
                             }}
                           >
-                            <span
-                              className={`private-key-picker-label ${
-                                sftpDefaultDir ? '' : 'placeholder'
-                              }`}
-                            >
-                              {sftpDefaultDir
-                                ? truncatePathMiddle(sftpDefaultDir, 24)
-                                : t('sftpDefaultLocalDirPlaceholder')}
-                            </span>
-                            {sftpDefaultDir && (
-                              <span
-                                role="button"
-                                tabIndex={-1}
-                                className="picker-inline-clear"
-                                title={t('clearBtn')}
-                                aria-label={t('clearBtn')}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setDraft((prev) => ({
-                                    ...prev,
-                                    sftp_default_local_dir: '',
-                                  }));
-                                }}
-                              >
-                                <X size={12} />
-                              </span>
-                            )}
-                            <FolderOpen
-                              size={14}
-                              style={{ color: 'var(--text-muted)', flexShrink: 0 }}
-                            />
-                          </button>
-                        );
-                      })()}
+                            <X size={12} />
+                          </span>
+                        )}
+                        <FolderOpen
+                          size={14}
+                          style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+                        />
+                      </button>
                     </div>
                   </div>
                 </div>

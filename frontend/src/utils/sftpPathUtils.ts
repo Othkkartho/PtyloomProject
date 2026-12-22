@@ -55,33 +55,59 @@ export function buildInitialLocalDirCandidates(
   return result;
 }
 
-export function truncatePathMiddle(path: string, maxLength = 24): string {
+export function getSftpSessionStorageKey(tab: {
+  bookmarkId?: string | null;
+  transferProtocol?: string;
+  hostLabel?: string;
+}): string {
+  const bookmarkId = tab.bookmarkId?.trim();
+  if (bookmarkId) {
+    return `bookmark:${bookmarkId}`;
+  }
+  const proto = (tab.transferProtocol || 'sftp').toLowerCase();
+  const host = (tab.hostLabel || '').trim().toLowerCase();
+  return `direct:${proto}:${host}`;
+}
+
+export function truncatePathMiddleToFit(
+  path: string,
+  maxWidth: number,
+  measureWidth: (text: string) => number
+): string {
   const trimmed = path.trim();
   if (!trimmed) return '';
-  if (trimmed.length <= maxLength) return trimmed;
-  if (maxLength <= 5) return trimmed.slice(0, maxLength);
+  if (maxWidth <= 0 || measureWidth(trimmed) <= maxWidth) {
+    return trimmed;
+  }
 
-  const sep = trimmed.includes('\\') ? '\\' : '/';
-  const rawParts = trimmed.split(sep).filter(Boolean);
-  if (rawParts.length >= 3) {
-    const lastSegment = rawParts[rawParts.length - 1];
-    if (sep === '\\' && /^[A-Za-z]:$/.test(rawParts[0])) {
-      const candidate = `${rawParts[0]}\\...\\${lastSegment}`;
-      if (candidate.length <= maxLength) return candidate;
-    } else if (trimmed.startsWith('/')) {
-      const withFirst = `/${rawParts[0]}/.../${lastSegment}`;
-      if (withFirst.length <= maxLength) return withFirst;
-      const rootShort = `/.../${lastSegment}`;
-      if (rootShort.length <= maxLength) return rootShort;
+  const buildCandidate = (keepCount: number): string => {
+    const headLen = Math.floor(keepCount / 2);
+    const tailLen = keepCount - headLen;
+    return `${trimmed.slice(0, headLen)}...${trimmed.slice(trimmed.length - tailLen)}`;
+  };
+
+  let low = 2;
+  let high = trimmed.length - 1;
+  let best: string | null = null;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = buildCandidate(mid);
+    if (measureWidth(candidate) <= maxWidth) {
+      best = candidate;
+      low = mid + 1;
     } else {
-      const candidate = `${rawParts[0]}${sep}...${sep}${lastSegment}`;
-      if (candidate.length <= maxLength) return candidate;
+      high = mid - 1;
     }
   }
 
-  const headLen = Math.ceil((maxLength - 3) / 2);
-  const tailLen = maxLength - 3 - headLen;
-  return `${trimmed.slice(0, headLen)}...${trimmed.slice(-tailLen)}`;
+  if (best !== null) return best;
+  const oneChar = buildCandidate(1);
+  if (measureWidth(oneChar) <= maxWidth) return oneChar;
+  return '...';
+}
+
+export function truncatePathMiddle(path: string, maxLength = 24): string {
+  return truncatePathMiddleToFit(path, maxLength, (s) => s.length);
 }
 
 export function joinLocalPath(base: string, name: string, sep: string): string {

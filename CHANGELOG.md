@@ -16,9 +16,9 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
   - Displayed a `Closed` / `종료됨` status badge in the pane header while disconnected.
 - **Native OS Clipboard Integration (`clipboard.rs`, `commands.rs`, `transport`, `terminalRegistry`)**:
   - Replaced WebView `navigator.clipboard` calls in terminal auto-copy, macOS `Cmd+C`, and right-click paste with direct native OS clipboard Tauri commands (Win32 `CF_UNICODETEXT` FFI on Windows, `pbcopy`/`pbpaste` on macOS, `wl-clipboard`/`xclip`/`xsel` on Linux) so copying/pasting never triggers browser clipboard permission prompts.
-- **Configurable SFTP Default Local Folder & Global Last-Visited Memory (`ptyloom-protocol`, `ptyloom-storage`, `SettingsModal`, `SftpTabView`)**:
-  - Added **SFTP Default Local Folder** (`sftp_default_local_dir`) in **Terminal Settings → General** with folder browser and clear actions.
-  - Persisted the most recently visited local folder (`sftp_last_local_dir`) globally in SQLite so reopening SFTP automatically restores it regardless of session, resolving initial folders in order: `last visited -> configured default -> home directory` (and resetting the remembered folder whenever the configured default changes).
+- **Configurable SFTP Default Local Folder & Per-Session Last-Visited Memory (`ptyloom-protocol`, `ptyloom-storage`, `SettingsModal`, `SftpTabView`)**:
+  - Added **SFTP Default Local Folder** (`sftp_default_local_dir`) in **Terminal Settings → General** using an aligned click-to-browse folder picker with inline clear and overflow-only middle ellipsis truncation (`truncatePathMiddleToFit`).
+  - Persisted the most recently visited local folder per session (`sftp_last_local_dirs`) in SQLite, resolving initial folders in order: `session last visited -> configured default -> home directory` (automatically clearing stale deleted paths and cleaning up entries when bookmarks are deleted or sessions are reset).
 - **Docker Telnet Test Environment (`scripts/telnet-test-env`)**:
   - Added an Alpine BusyBox `telnetd` Docker Compose setup exposed on `127.0.0.1:2323` (`telnettest` / `test00!`) for testing Telnet connections and disconnect/reconnect flows.
 

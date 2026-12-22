@@ -52,6 +52,7 @@ import {
   getRemoteParentPath,
   getRemotePathAncestors,
   getRemoteRoot,
+  getSftpSessionStorageKey,
   joinLocalPath,
   joinRemotePath,
   normalizeLocalPath,
@@ -180,6 +181,10 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const transferProtocol = tab.transferProtocol ?? 'sftp';
+  const sessionStorageKey = useMemo(
+    () => getSftpSessionStorageKey(tab),
+    [tab.bookmarkId, tab.transferProtocol, tab.hostLabel]
+  );
   const panesRef = useRef<HTMLDivElement | null>(null);
   const leftPaneRef = useRef<HTMLDivElement | null>(null);
   const rightPaneRef = useRef<HTMLDivElement | null>(null);
@@ -383,7 +388,9 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           pendingLocalTreeScrollRef.current = normKey;
         }
         if (persistLastDir) {
-          void transport.setSftpLastLocalDir(norm).catch(() => {});
+          void transport
+            .setSftpLastLocalDir(sessionStorageKey, norm)
+            .catch(() => {});
         }
         return true;
       } catch (err: unknown) {
@@ -393,10 +400,10 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
         return false;
       }
     },
-    [localSep, transport]
+    [localSep, sessionStorageKey, transport]
   );
 
-  // Initialize Local site (last visited -> configured default -> home directory)
+  // Initialize Local site (per-session last visited -> configured default -> home directory)
   useEffect(() => {
     let cancelled = false;
     const initLocal = async () => {
@@ -404,7 +411,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
         const [info, loadedSettings, lastLocalDir] = await Promise.all([
           transport.localFsInfo(),
           transport.getSettings().catch(() => useAppStore.getState().settings),
-          transport.getSftpLastLocalDir().catch(() => null),
+          transport.getSftpLastLocalDir(sessionStorageKey).catch(() => null),
         ]);
         if (cancelled) return;
         setLocalSep(info.separator);
@@ -415,6 +422,9 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           info.home_dir,
           info.separator
         );
+        const lastDirKey = lastLocalDir?.trim()
+          ? normalizeLocalTreeKey(lastLocalDir, info.separator)
+          : null;
         for (let i = 0; i < candidates.length; i += 1) {
           const loaded = await loadLocalDir(candidates[i], info.separator, {
             scrollTree: true,
@@ -422,6 +432,15 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             suppressError: i < candidates.length - 1,
           });
           if (loaded || cancelled) break;
+          if (
+            i === 0 &&
+            lastDirKey &&
+            normalizeLocalTreeKey(candidates[0], info.separator) === lastDirKey
+          ) {
+            void transport
+              .setSftpLastLocalDir(sessionStorageKey, null)
+              .catch(() => {});
+          }
         }
       } catch (err: unknown) {
         if (!cancelled) {
@@ -433,7 +452,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     return () => {
       cancelled = true;
     };
-  }, [transport]);
+  }, [transport, sessionStorageKey]);
 
   const loadRemoteDir = useCallback(
     async (
