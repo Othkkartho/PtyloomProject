@@ -62,6 +62,8 @@ export interface AppTransport {
   buildConfigFromBookmark(bookmarkId: string, size: TerminalSize): Promise<SessionConfig>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<void>;
+  getSftpLastLocalDir(): Promise<string | null>;
+  setSftpLastLocalDir(path: string | null): Promise<void>;
   getWorkspaceState(): Promise<WorkspaceState>;
   saveWorkspaceState(workspace: WorkspaceState): Promise<void>;
   getMasterPasswordStatus(): Promise<MasterPasswordStatus>;
@@ -72,6 +74,8 @@ export interface AppTransport {
   // Fonts, Exit & SFTP
   listSystemFonts(): Promise<import('../types').SystemFontInfo[]>;
   confirmAppExit(): Promise<void>;
+  writeClipboardText(text: string): Promise<void>;
+  readClipboardText(): Promise<string>;
   sftpInit(sessionId: SessionId): Promise<SftpSessionInfo>;
   sftpListDir(sessionId: SessionId, path: string): Promise<SftpEntry[]>;
   sftpDownload(sessionId: SessionId, path: string): Promise<Uint8Array>;

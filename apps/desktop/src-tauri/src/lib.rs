@@ -1,3 +1,4 @@
+mod clipboard;
 mod commands;
 
 use commands::AppState;
@@ -330,6 +331,8 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::build_config_from_bookmark,
             commands::get_settings,
             commands::save_settings,
+            commands::get_sftp_last_local_dir,
+            commands::set_sftp_last_local_dir,
             commands::get_workspace_state,
             commands::save_workspace_state,
             commands::get_master_password_status,
@@ -338,6 +341,8 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::disable_master_password,
             commands::list_system_fonts,
             commands::confirm_app_exit,
+            commands::clipboard_write_text,
+            commands::clipboard_read_text,
             commands::sftp_list_dir,
             commands::sftp_download,
             commands::sftp_upload,

@@ -13,9 +13,11 @@ import { useI18n } from '../i18n';
 import {
   canDropOnPane,
   getProtocolBadge,
+  isTerminalTab,
   useAppStore,
 } from '../store/useAppStore';
 import { formatShortcutLabel } from '../utils/platform';
+import { findPane } from '../utils/splitTree';
 import {
   detachTerminal,
   ensureAndAttachTerminal,
@@ -96,8 +98,17 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
       currentSettings,
       {
         onSessionReady: (sid) => setPaneSession(pane.id, sid, 'connected'),
-        onSessionClosed: (sid) => setPaneSession(pane.id, sid, 'closed'),
+        onSessionClosed: () => setPaneSession(pane.id, null, 'closed'),
         onSessionError: (msg) => setPaneSession(pane.id, null, 'error', msg),
+        onReconnecting: () => setPaneSession(pane.id, null, 'connecting'),
+        getLatestConfig: () => {
+          for (const tItem of useAppStore.getState().tabs) {
+            if (!isTerminalTab(tItem)) continue;
+            const found = findPane(tItem.root, pane.id);
+            if (found) return found.config;
+          }
+          return pane.config;
+        },
         onTitleChange: (hostname) => setPaneDetectedHostname(pane.id, hostname),
         onCwdChange: (cwd) => setPaneDetectedCwd(pane.id, cwd),
       }
@@ -282,6 +293,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
           {pane.status === 'error' && (
             <span style={{ color: 'var(--danger)', fontSize: 11 }}>
               {t('error')}
+            </span>
+          )}
+          {pane.status === 'closed' && (
+            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+              {t('closed')}
             </span>
           )}
         </div>
