@@ -184,6 +184,7 @@ export interface AppSettings {
   copy_on_select: boolean;
   right_click_paste: boolean;
   keepalive_interval_secs: number;
+  sftp_default_local_dir: string;
   custom_themes: CustomThemeTemplate[];
   shortcuts: Record<string, string>;
 }

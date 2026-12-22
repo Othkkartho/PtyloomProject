@@ -7,6 +7,12 @@ import { getThemePreset } from '../themes/presets';
 import type { AppTransport } from '../transport';
 import type { AppSettings, SessionConfig, SessionId } from '../types';
 import { isAppShortcutEvent, isMacPlatform } from './platform';
+import {
+  DISCONNECTED_TERMINAL_MESSAGE,
+  RECONNECTING_TERMINAL_MESSAGE,
+  shouldTriggerReconnectOnInput,
+  type TerminalConnectionState,
+} from './terminalReconnect';
 
 import {
   canFitContainer,
@@ -22,7 +28,11 @@ interface RegistryEntry {
   fitAddon: FitAddon;
   searchAddon: SearchAddon;
   hostEl: HTMLDivElement;
+  config: SessionConfig;
+  callbacks: AttachCallbacks;
   sessionId: SessionId | null;
+  connectionState: TerminalConnectionState;
+  connectSeq: number;
   lastSentSize: TerminalDimensions | null;
   pendingSyncTimers: Array<() => void>;
   transport: AppTransport;
@@ -37,32 +47,23 @@ export interface AttachCallbacks {
   onSessionReady: (sessionId: SessionId) => void;
   onSessionClosed: (sessionId: SessionId | null) => void;
   onSessionError: (message: string) => void;
+  onReconnecting?: () => void;
+  getLatestConfig?: () => SessionConfig | null;
   onTitleChange?: (hostname: string) => void;
   onCwdChange?: (cwd: string) => void;
 }
 
 const registry = new Map<string, RegistryEntry>();
 
-async function copyTextToClipboard(text: string): Promise<void> {
+async function copyTextToClipboard(
+  transport: AppTransport,
+  text: string
+): Promise<void> {
   if (!text) return;
   try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return;
-    }
+    await transport.writeClipboardText(text);
   } catch {
-    // Fallback below
-  }
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.style.position = 'fixed';
-  textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
-  textarea.select();
-  try {
-    document.execCommand('copy');
-  } finally {
-    document.body.removeChild(textarea);
+    // Ignore native clipboard errors without falling back to WebView permission prompts
   }
 }
 
@@ -124,6 +125,103 @@ function parseOsc7Cwd(data: string): string | null {
   return null;
 }
 
+function startSessionConnection(paneId: string, entry: RegistryEntry): void {
+  entry.pendingSyncTimers.forEach((cancel) => cancel());
+  entry.pendingSyncTimers = [];
+
+  const seq = ++entry.connectSeq;
+  let attemptExited = false;
+  let ackPendingBytes = 0;
+
+  entry.sessionId = null;
+  entry.connectionState = 'connecting';
+  entry.lastSentSize = null;
+
+  const initialSize = {
+    cols: Math.max(2, entry.term.cols),
+    rows: Math.max(2, entry.term.rows),
+  };
+  const latestConfig = entry.callbacks.getLatestConfig?.() ?? entry.config;
+  entry.config = latestConfig;
+  const effectiveConfig: SessionConfig = { ...latestConfig, size: initialSize };
+
+  entry.transport
+    .createSession(
+      effectiveConfig,
+      (chunk: Uint8Array) => {
+        if (entry.disposed || entry.connectSeq !== seq) return;
+        const chunkLen = chunk.byteLength;
+        entry.term.write(chunk, () => {
+          ackPendingBytes += chunkLen;
+          if (
+            entry.connectSeq === seq &&
+            entry.sessionId !== null &&
+            ackPendingBytes >= LOW_WATERMARK_ACK
+          ) {
+            entry.transport.ack(entry.sessionId, ackPendingBytes);
+            ackPendingBytes = 0;
+          }
+        });
+      },
+      () => {
+        if (entry.disposed || entry.connectSeq !== seq || attemptExited) return;
+        attemptExited = true;
+        const closedSid = entry.sessionId;
+        entry.sessionId = null;
+        entry.connectionState = 'disconnected';
+        if (closedSid !== null) {
+          void entry.transport.close(closedSid).catch(() => {});
+        }
+        entry.term.writeln(
+          `\r\n\x1b[90m[Ptyloom] ${DISCONNECTED_TERMINAL_MESSAGE}\x1b[0m`
+        );
+        entry.callbacks.onSessionClosed(null);
+      }
+    )
+    .then((sid) => {
+      if (entry.disposed || entry.connectSeq !== seq || attemptExited) {
+        void entry.transport.close(sid).catch(() => {});
+        return;
+      }
+      entry.sessionId = sid;
+      entry.connectionState = 'connected';
+      if (ackPendingBytes > 0) {
+        entry.transport.ack(sid, ackPendingBytes);
+        ackPendingBytes = 0;
+      }
+      // Sync remote PTY dimensions immediately after session handshake completes,
+      // then re-sync after layout/font settlement so initial SSH shells wrap cleanly.
+      fitAndResizeTerminal(paneId, true);
+      const rafId = requestAnimationFrame(() => fitAndResizeTerminal(paneId));
+      const timerId = window.setTimeout(() => fitAndResizeTerminal(paneId), 150);
+      let cancelled = false;
+      entry.pendingSyncTimers.push(
+        () => cancelAnimationFrame(rafId),
+        () => window.clearTimeout(timerId),
+        () => {
+          cancelled = true;
+        }
+      );
+      if (document.fonts?.ready) {
+        void document.fonts.ready.then(() => {
+          if (!cancelled) fitAndResizeTerminal(paneId);
+        });
+      }
+      entry.callbacks.onSessionReady(sid);
+    })
+    .catch((err: unknown) => {
+      if (entry.disposed || entry.connectSeq !== seq) return;
+      entry.sessionId = null;
+      entry.connectionState = 'disconnected';
+      const message = err instanceof Error ? err.message : String(err);
+      entry.term.writeln(`\r\n\x1b[31m[Ptyloom Error] ${message}\x1b[0m`);
+      entry.term.writeln(
+        `\r\n\x1b[90m[Ptyloom] ${DISCONNECTED_TERMINAL_MESSAGE}\x1b[0m`
+      );
+      entry.callbacks.onSessionError(message);
+    });
+}
+
 export function ensureAndAttachTerminal(
   paneId: string,
   config: SessionConfig,
@@ -134,6 +232,8 @@ export function ensureAndAttachTerminal(
 ): void {
   const existing = registry.get(paneId);
   if (existing && !existing.disposed) {
+    existing.config = config;
+    existing.callbacks = callbacks;
     if (existing.hostEl.parentElement !== container) {
       container.innerHTML = '';
       container.appendChild(existing.hostEl);
@@ -180,7 +280,7 @@ export function ensureAndAttachTerminal(
     ) {
       const lower = e.key.toLowerCase();
       if (lower === 'c' && term.hasSelection()) {
-        void copyTextToClipboard(term.getSelection());
+        void copyTextToClipboard(transport, term.getSelection());
         return false;
       }
       if (lower === 'v') {
@@ -204,14 +304,17 @@ export function ensureAndAttachTerminal(
   }
 
   const encoder = new TextEncoder();
-  let ackPendingBytes = 0;
 
   const entry: RegistryEntry = {
     term,
     fitAddon,
     searchAddon,
     hostEl,
+    config,
+    callbacks,
     sessionId: null,
+    connectionState: 'connecting',
+    connectSeq: 0,
     lastSentSize: null,
     pendingSyncTimers: [],
     transport,
@@ -229,7 +332,7 @@ export function ensureAndAttachTerminal(
       if (entry.disposed) return;
       const selected = entry.term.getSelection();
       if (selected) {
-        void copyTextToClipboard(selected);
+        void copyTextToClipboard(entry.transport, selected);
       }
     }, 0);
   };
@@ -237,9 +340,8 @@ export function ensureAndAttachTerminal(
   const onContextMenu = (e: MouseEvent) => {
     if (entry.disposed) return;
     e.preventDefault();
-    if (!navigator.clipboard?.readText) return;
-    void navigator.clipboard
-      .readText()
+    void entry.transport
+      .readClipboardText()
       .then((text) => {
         if (text && !entry.disposed) {
           entry.term.paste(text);
@@ -247,7 +349,7 @@ export function ensureAndAttachTerminal(
         }
       })
       .catch(() => {
-        // Ignore clipboard permission errors
+        // Ignore native clipboard errors
       });
   };
 
@@ -259,8 +361,19 @@ export function ensureAndAttachTerminal(
   };
 
   const dataSub = term.onData((text) => {
-    if (entry.disposed || entry.sessionId === null) return;
-    void transport.write(entry.sessionId, encoder.encode(text));
+    if (entry.disposed) return;
+    if (shouldTriggerReconnectOnInput(entry.connectionState, text)) {
+      entry.term.writeln(
+        `\r\n\x1b[90m[Ptyloom] ${RECONNECTING_TERMINAL_MESSAGE}\x1b[0m`
+      );
+      entry.callbacks.onReconnecting?.();
+      startSessionConnection(paneId, entry);
+      return;
+    }
+    if (entry.connectionState !== 'connected' || entry.sessionId === null) {
+      return;
+    }
+    void entry.transport.write(entry.sessionId, encoder.encode(text));
   });
   entry.disposeDataSub = () => dataSub.dispose();
 
@@ -268,11 +381,11 @@ export function ensureAndAttachTerminal(
     if (entry.disposed) return;
     const host = extractHostnameFromTitle(rawTitle);
     if (host) {
-      callbacks.onTitleChange?.(host);
+      entry.callbacks.onTitleChange?.(host);
     }
     const cwd = extractCwdFromTitle(rawTitle);
     if (cwd) {
-      callbacks.onCwdChange?.(cwd);
+      entry.callbacks.onCwdChange?.(cwd);
     }
   });
   entry.disposeTitleSub = () => titleSub.dispose();
@@ -281,7 +394,7 @@ export function ensureAndAttachTerminal(
     if (!entry.disposed) {
       const cwd = parseOsc7Cwd(data);
       if (cwd) {
-        callbacks.onCwdChange?.(cwd);
+        entry.callbacks.onCwdChange?.(cwd);
       }
     }
     return false;
@@ -290,69 +403,7 @@ export function ensureAndAttachTerminal(
 
   registry.set(paneId, entry);
 
-  const initialSize = {
-    cols: Math.max(2, term.cols),
-    rows: Math.max(2, term.rows),
-  };
-  const effectiveConfig: SessionConfig = { ...config, size: initialSize };
-
-  transport
-    .createSession(
-      effectiveConfig,
-      (chunk: Uint8Array) => {
-        if (entry.disposed) return;
-        const chunkLen = chunk.byteLength;
-        term.write(chunk, () => {
-          ackPendingBytes += chunkLen;
-          if (entry.sessionId !== null && ackPendingBytes >= LOW_WATERMARK_ACK) {
-            transport.ack(entry.sessionId, ackPendingBytes);
-            ackPendingBytes = 0;
-          }
-        });
-      },
-      () => {
-        if (!entry.disposed) {
-          term.writeln('\r\n\x1b[90m[Ptyloom] Session closed.\x1b[0m');
-          callbacks.onSessionClosed(entry.sessionId);
-        }
-      }
-    )
-    .then((sid) => {
-      if (entry.disposed) {
-        void transport.close(sid);
-        return;
-      }
-      entry.sessionId = sid;
-      if (ackPendingBytes > 0) {
-        transport.ack(sid, ackPendingBytes);
-        ackPendingBytes = 0;
-      }
-      // Sync remote PTY dimensions immediately after session handshake completes,
-      // then re-sync after layout/font settlement so initial SSH shells wrap cleanly.
-      fitAndResizeTerminal(paneId, true);
-      const rafId = requestAnimationFrame(() => fitAndResizeTerminal(paneId));
-      const timerId = window.setTimeout(() => fitAndResizeTerminal(paneId), 150);
-      let cancelled = false;
-      entry.pendingSyncTimers.push(
-        () => cancelAnimationFrame(rafId),
-        () => window.clearTimeout(timerId),
-        () => {
-          cancelled = true;
-        },
-      );
-      if (document.fonts?.ready) {
-        void document.fonts.ready.then(() => {
-          if (!cancelled) fitAndResizeTerminal(paneId);
-        });
-      }
-      callbacks.onSessionReady(sid);
-    })
-    .catch((err: unknown) => {
-      if (entry.disposed) return;
-      const message = err instanceof Error ? err.message : String(err);
-      term.writeln(`\r\n\x1b[31m[Ptyloom Error] ${message}\x1b[0m`);
-      callbacks.onSessionError(message);
-    });
+  startSessionConnection(paneId, entry);
 }
 
 export function detachTerminal(paneId: string): void {

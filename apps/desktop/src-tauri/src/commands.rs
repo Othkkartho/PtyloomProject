@@ -320,6 +320,31 @@ pub fn save_settings(
 }
 
 #[tauri::command]
+pub fn get_sftp_last_local_dir(
+    state: State<'_, AppState>,
+    session_key: String,
+) -> Result<Option<String>, String> {
+    ensure_unlocked(&state)?;
+    state
+        .storage
+        .get_sftp_last_local_dir(&session_key)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_sftp_last_local_dir(
+    state: State<'_, AppState>,
+    session_key: String,
+    path: Option<String>,
+) -> Result<(), String> {
+    ensure_unlocked(&state)?;
+    state
+        .storage
+        .set_sftp_last_local_dir(&session_key, path.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn get_workspace_state(state: State<'_, AppState>) -> Result<WorkspaceState, String> {
     ensure_unlocked(&state)?;
     state
@@ -412,6 +437,20 @@ pub fn confirm_app_exit(app: tauri::AppHandle, state: State<'_, AppState>) {
         let _ = win.destroy();
     }
     app.exit(0);
+}
+
+#[tauri::command]
+pub async fn clipboard_write_text(text: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || crate::clipboard::write_text(&text))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn clipboard_read_text() -> Result<String, String> {
+    tokio::task::spawn_blocking(crate::clipboard::read_text)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -2250,10 +2250,27 @@ textarea:focus {
 .obsidian-setting-control > input[type='text'],
 .obsidian-setting-control > input[type='number'],
 .obsidian-setting-control > input[type='password'],
-.obsidian-setting-control > select {
+.obsidian-setting-control > select,
+.obsidian-setting-control > .private-key-picker-trigger {
   width: 210px;
   min-width: 210px;
   max-width: 210px;
+}
+
+.picker-inline-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.picker-inline-clear:hover {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
 }
 
 .session-modal .obsidian-setting-control > input[type='text'],
@@ -2565,6 +2582,11 @@ textarea:focus {
 
 .sftp-table tbody td:not([data-name-cell='true']) {
   cursor: default;
+}
+
+.sftp-dual-list-box .sftp-table tbody tr.sftp-parent-row,
+.sftp-dual-list-box .sftp-table tbody tr.sftp-parent-row td {
+  cursor: pointer;
 }
 
 .sftp-row-selected,

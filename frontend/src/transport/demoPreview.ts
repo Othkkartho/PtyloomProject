@@ -175,9 +175,12 @@ export class DemoPreviewTransport implements AppTransport {
     copy_on_select: true,
     right_click_paste: true,
     keepalive_interval_secs: 30,
+    sftp_default_local_dir: '',
     custom_themes: [],
     shortcuts: {},
   };
+  private sftpLastLocalDirs = new Map<string, string>();
+  private clipboardText = '';
 
   async createSession(
     config: SessionConfig,
@@ -262,7 +265,26 @@ export class DemoPreviewTransport implements AppTransport {
     return this.settings;
   }
   async saveSettings(settings: AppSettings): Promise<void> {
-    this.settings = settings;
+    const nextDefault = (settings.sftp_default_local_dir ?? '').trim();
+    this.settings = { ...settings, sftp_default_local_dir: nextDefault };
+  }
+  async getSftpLastLocalDir(sessionKey: string): Promise<string | null> {
+    const key = sessionKey.trim();
+    if (!key) return null;
+    return this.sftpLastLocalDirs.get(key) ?? null;
+  }
+  async setSftpLastLocalDir(
+    sessionKey: string,
+    path: string | null
+  ): Promise<void> {
+    const key = sessionKey.trim();
+    if (!key) return;
+    const trimmed = path?.trim() ?? '';
+    if (trimmed) {
+      this.sftpLastLocalDirs.set(key, trimmed);
+    } else {
+      this.sftpLastLocalDirs.delete(key);
+    }
   }
 
   async getWorkspaceState(): Promise<WorkspaceState> {
@@ -375,6 +397,26 @@ export class DemoPreviewTransport implements AppTransport {
     ];
   }
   async confirmAppExit(): Promise<void> {}
+  async writeClipboardText(text: string): Promise<void> {
+    this.clipboardText = text;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+    } catch {
+      // Ignore in demo preview mode
+    }
+  }
+  async readClipboardText(): Promise<string> {
+    try {
+      if (navigator.clipboard?.readText) {
+        return await navigator.clipboard.readText();
+      }
+    } catch {
+      // Fallback to in-memory clipboard
+    }
+    return this.clipboardText;
+  }
 
   async sftpInit(): Promise<SftpSessionInfo> {
     return {

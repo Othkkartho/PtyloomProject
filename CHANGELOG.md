@@ -8,6 +8,26 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.10.0] - 2026-12-22
+
+### Added
+- **Terminal Enter-to-Reconnect (`terminalReconnect`, `terminalRegistry`, `TerminalPane`)**:
+  - Updated disconnected terminal output to display `[Ptyloom] Session disconnected. Press Enter to reconnect.` and enabled pressing `Enter` in a disconnected pane to reconnect in-place using the latest pane configuration (with connection-attempt sequence guards to avoid race conditions).
+  - Displayed a `Closed` / `종료됨` status badge in the pane header while disconnected.
+- **Native OS Clipboard Integration (`clipboard.rs`, `commands.rs`, `transport`, `terminalRegistry`)**:
+  - Replaced WebView `navigator.clipboard` calls in terminal auto-copy, macOS `Cmd+C`, and right-click paste with direct native OS clipboard Tauri commands (Win32 `CF_UNICODETEXT` FFI on Windows, `pbcopy`/`pbpaste` on macOS, `wl-clipboard`/`xclip`/`xsel` on Linux) so copying/pasting never triggers browser clipboard permission prompts.
+- **Configurable SFTP Default Local Folder & Per-Session Last-Visited Memory (`ptyloom-protocol`, `ptyloom-storage`, `SettingsModal`, `SftpTabView`)**:
+  - Added **SFTP Default Local Folder** (`sftp_default_local_dir`) in **Terminal Settings → General** using an aligned click-to-browse folder picker with inline clear and overflow-only middle ellipsis truncation (`truncatePathMiddleToFit`).
+  - Persisted the most recently visited local folder per session (`sftp_last_local_dirs`) in SQLite, resolving initial folders in order: `session last visited -> configured default -> home directory` (automatically clearing stale deleted paths and cleaning up entries when bookmarks are deleted or sessions are reset).
+- **Docker Telnet Test Environment (`scripts/telnet-test-env`)**:
+  - Added an Alpine BusyBox `telnetd` Docker Compose setup exposed on `127.0.0.1:2323` (`telnettest` / `test00!`) for testing Telnet connections and disconnect/reconnect flows.
+
+### Fixed
+- **SFTP Folder Tree Synchronization on Direct Path Entry (`SftpTabView`, `sftpPathUtils`)**:
+  - Uppercased Windows drive letters during path normalization, keyed local folder tree state case-insensitively on Windows, awaited ancestor directory loads, and scrolled the selected tree node into view when navigating via direct path input, parent navigation, or double-click.
+- **SFTP Parent (`..`) Row Cursor (`SftpTabView`, `app.css`)**:
+  - Applied `cursor: pointer` across the entire parent (`..`) row in both Local and Remote SFTP panes so clickability is visually clear on hover.
+
 ## [0.9.6] - 2026-12-20
 
 ### Added

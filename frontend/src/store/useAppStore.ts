@@ -91,6 +91,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   copy_on_select: true,
   right_click_paste: true,
   keepalive_interval_secs: 0,
+  sftp_default_local_dir: '',
   custom_themes: [],
   shortcuts: {
     manual: 'F1',
@@ -224,6 +225,10 @@ function normalizeSettings(
       0,
       Number(loaded.keepalive_interval_secs ?? 0) || 0
     ),
+    sftp_default_local_dir:
+      typeof loaded.sftp_default_local_dir === 'string'
+        ? loaded.sftp_default_local_dir.trim()
+        : '',
     custom_themes: Array.isArray(loaded.custom_themes)
       ? loaded.custom_themes.slice(0, 6)
       : [],

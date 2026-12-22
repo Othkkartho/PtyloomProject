@@ -1,0 +1,11 @@
+services:
+  telnet:
+    build:
+      context: .
+    container_name: ptyloom-test-telnet
+    environment:
+      TELNET_USER: telnettest
+      TELNET_PASSWORD: "test00!"
+    ports:
+      - "127.0.0.1:2323:23"
+    restart: unless-stopped

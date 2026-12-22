@@ -426,6 +426,12 @@ export const EN_MESSAGES = {
   fieldKeepaliveInterval: 'Keep-Alive Input Interval (sec)',
   keepaliveIntervalHint:
     'Sends periodic Enter input to keep idle sessions alive (0 = disabled).',
+  fieldSftpDefaultLocalDir: 'SFTP Default Local Folder',
+  fieldSftpDefaultLocalDirDesc:
+    'Default local folder opened when launching SFTP (falls back to home directory when empty).',
+  sftpDefaultLocalDirPlaceholder: 'Home directory (Default)',
+  browseFolderBtn: 'Browse Folder',
+  clearBtn: 'Clear',
   optCursorBlink: 'Cursor Blink',
 
   // Settings - Colors
@@ -974,6 +980,12 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   fieldKeepaliveInterval: '세션 유지 입력 주기 (초)',
   keepaliveIntervalHint:
     '세션이 끊기지 않도록 지정된 초마다 Enter 입력을 전송합니다 (0 = 비활성화).',
+  fieldSftpDefaultLocalDir: 'SFTP 기본 로컬 폴더',
+  fieldSftpDefaultLocalDirDesc:
+    'SFTP를 열 때 기본으로 표시할 로컬 폴더 위치입니다 (비워두면 홈 폴더 사용).',
+  sftpDefaultLocalDirPlaceholder: '홈 디렉토리 (기본값)',
+  browseFolderBtn: '폴더 찾아보기',
+  clearBtn: '지우기',
   optCursorBlink: '커서 깜빡임',
 
   // Settings - Colors
