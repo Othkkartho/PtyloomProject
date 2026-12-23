@@ -148,8 +148,9 @@ export const SessionManagerWindowApp: React.FC = () => {
   } | null>(null);
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [dragPayload, setDragPayload] = useState<SessionManagerDragPayload | null>(null);
+  const dragPayloadRef = useRef<SessionManagerDragPayload | null>(null);
   const [dropHint, setDropHint] = useState<{
-    scope: 'table-row' | 'table-parent' | 'tree-folder' | 'tree-root';
+    scope: 'table-row' | 'table-parent' | 'table-empty' | 'tree-folder' | 'tree-root';
     id: string | null;
     position: 'before' | 'inside' | 'after';
   } | null>(null);
@@ -434,9 +435,29 @@ export const SessionManagerWindowApp: React.FC = () => {
     [selectedKeys, displayedRows]
   );
 
+  const startDrag = useCallback(
+    (e: React.DragEvent, payload: SessionManagerDragPayload) => {
+      dragPayloadRef.current = payload;
+      setDragPayload(payload);
+      e.dataTransfer.effectAllowed = 'move';
+      const fallbackText =
+        [...payload.folderIds, ...payload.bookmarkIds].join(',') || 'ptyloom-item';
+      e.dataTransfer.setData('text/plain', fallbackText);
+      e.dataTransfer.setData(SM_DRAG_MIME, JSON.stringify(payload));
+    },
+    []
+  );
+
+  const clearDrag = useCallback(() => {
+    dragPayloadRef.current = null;
+    setDragPayload(null);
+    setDropHint(null);
+  }, []);
+
   const readDragPayload = useCallback(
     (e: React.DragEvent): SessionManagerDragPayload | null => {
-      if (dragPayload) return dragPayload;
+      const current = dragPayloadRef.current ?? dragPayload;
+      if (current) return current;
       try {
         const raw = e.dataTransfer.getData(SM_DRAG_MIME);
         if (raw) {
@@ -456,14 +477,23 @@ export const SessionManagerWindowApp: React.FC = () => {
     [dragPayload]
   );
 
+  const isDragActive = useCallback(
+    (e: React.DragEvent): boolean =>
+      Boolean(
+        dragPayloadRef.current ||
+          dragPayload ||
+          e.dataTransfer.types.includes(SM_DRAG_MIME)
+      ),
+    [dragPayload]
+  );
+
   const executeDrop = useCallback(
     async (
       target: SessionManagerDropTarget,
       overridePayload?: SessionManagerDragPayload | null
     ) => {
-      const payload = overridePayload ?? dragPayload;
-      setDragPayload(null);
-      setDropHint(null);
+      const payload = overridePayload ?? dragPayloadRef.current ?? dragPayload;
+      clearDrag();
       if (!payload) return;
 
       const res = computeSessionManagerDropReorder(
@@ -509,6 +539,7 @@ export const SessionManagerWindowApp: React.FC = () => {
     },
     [
       dragPayload,
+      clearDrag,
       bookmarkTree.folders,
       bookmarkTree.bookmarks,
       reorderBookmarkTree,
@@ -841,23 +872,39 @@ export const SessionManagerWindowApp: React.FC = () => {
               folderIds: [folder.id],
               bookmarkIds: [],
             };
-            setDragPayload(payload);
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData(SM_DRAG_MIME, JSON.stringify(payload));
+            startDrag(e, payload);
           }}
-          onDragEnd={() => {
-            setDragPayload(null);
-            setDropHint(null);
+          onDragEnd={clearDrag}
+          onDragEnter={(e) => {
+            if (!isDragActive(e)) return;
+            const payload = dragPayloadRef.current ?? dragPayload;
+            if (
+              payload &&
+              payload.folderIds.includes(folder.id) &&
+              payload.bookmarkIds.length === 0 &&
+              payload.folderIds.length === 1
+            ) {
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
           }}
           onDragOver={(e) => {
-            if (!dragPayload && !e.dataTransfer.types.includes(SM_DRAG_MIME)) {
+            if (!isDragActive(e)) return;
+            const payload = dragPayloadRef.current ?? dragPayload;
+            if (
+              payload &&
+              payload.folderIds.includes(folder.id) &&
+              payload.bookmarkIds.length === 0 &&
+              payload.folderIds.length === 1
+            ) {
               return;
             }
             e.preventDefault();
             e.stopPropagation();
             e.dataTransfer.dropEffect = 'move';
             let pos: 'before' | 'inside' | 'after' = 'inside';
-            if ((dragPayload?.folderIds.length ?? 0) > 0) {
+            if ((payload?.folderIds.length ?? 0) > 0) {
               const rect = e.currentTarget.getBoundingClientRect();
               const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
               if (ratio < 0.25) pos = 'before';
@@ -1105,10 +1152,12 @@ export const SessionManagerWindowApp: React.FC = () => {
               ? 'tree-drop-root'
               : ''
           }`}
+          onDragEnter={(e) => {
+            if (!isDragActive(e)) return;
+            e.preventDefault();
+          }}
           onDragOver={(e) => {
-            if (!dragPayload && !e.dataTransfer.types.includes(SM_DRAG_MIME)) {
-              return;
-            }
+            if (!isDragActive(e)) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
             setDropHint({ scope: 'tree-root', id: 'pane', position: 'inside' });
@@ -1135,10 +1184,13 @@ export const SessionManagerWindowApp: React.FC = () => {
             }`}
             style={{ paddingLeft: 6 }}
             onClick={() => navigateToFolder(null)}
+            onDragEnter={(e) => {
+              if (!isDragActive(e)) return;
+              e.preventDefault();
+              e.stopPropagation();
+            }}
             onDragOver={(e) => {
-              if (!dragPayload && !e.dataTransfer.types.includes(SM_DRAG_MIME)) {
-                return;
-              }
+              if (!isDragActive(e)) return;
               e.preventDefault();
               e.stopPropagation();
               e.dataTransfer.dropEffect = 'move';
@@ -1173,7 +1225,40 @@ export const SessionManagerWindowApp: React.FC = () => {
 
         <main
           ref={tableContainerRef}
-          className="sm-table-pane"
+          className={`sm-table-pane ${
+            dropHint?.scope === 'table-empty' ? 'tree-drop-root' : ''
+          }`}
+          onDragEnter={(e) => {
+            if (searchQuery.trim() || !isDragActive(e)) return;
+            e.preventDefault();
+          }}
+          onDragOver={(e) => {
+            if (searchQuery.trim() || !isDragActive(e)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            setDropHint({
+              scope: 'table-empty',
+              id: currentFolderId,
+              position: 'inside',
+            });
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDropHint((prev) =>
+                prev?.scope === 'table-empty' ? null : prev
+              );
+            }
+          }}
+          onDrop={(e) => {
+            if (searchQuery.trim()) return;
+            const payload = readDragPayload(e);
+            if (!payload) return;
+            e.preventDefault();
+            void executeDrop(
+              { kind: 'container', folderId: currentFolderId },
+              payload
+            );
+          }}
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setSelectedKeys(new Set());
@@ -1227,13 +1312,13 @@ export const SessionManagerWindowApp: React.FC = () => {
                     dropHint?.scope === 'table-parent' ? 'tree-drop-inside' : ''
                   }`}
                   onDoubleClick={() => navigateToFolder(parentFolderId)}
+                  onDragEnter={(e) => {
+                    if (!isDragActive(e)) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
                   onDragOver={(e) => {
-                    if (
-                      !dragPayload &&
-                      !e.dataTransfer.types.includes(SM_DRAG_MIME)
-                    ) {
-                      return;
-                    }
+                    if (!isDragActive(e)) return;
                     e.preventDefault();
                     e.stopPropagation();
                     e.dataTransfer.dropEffect = 'move';
@@ -1301,24 +1386,33 @@ export const SessionManagerWindowApp: React.FC = () => {
                     }`}
                     onDragStart={(e) => {
                       const payload = buildDragPayloadForRow(row);
-                      setDragPayload(payload);
-                      e.dataTransfer.effectAllowed = 'move';
-                      e.dataTransfer.setData(
-                        SM_DRAG_MIME,
-                        JSON.stringify(payload)
-                      );
+                      startDrag(e, payload);
                     }}
-                    onDragEnd={() => {
-                      setDragPayload(null);
-                      setDropHint(null);
+                    onDragEnd={clearDrag}
+                    onDragEnter={(e) => {
+                      if (!isDragActive(e)) return;
+                      const payload = dragPayloadRef.current ?? dragPayload;
+                      const isSelf = Boolean(
+                        payload &&
+                          (row.kind === 'folder'
+                            ? payload.folderIds.includes(row.id)
+                            : payload.bookmarkIds.includes(row.id))
+                      );
+                      if (isSelf) return;
+                      if (row.kind === 'bookmark' && searchQuery.trim()) return;
+                      e.preventDefault();
+                      e.stopPropagation();
                     }}
                     onDragOver={(e) => {
-                      if (
-                        !dragPayload &&
-                        !e.dataTransfer.types.includes(SM_DRAG_MIME)
-                      ) {
-                        return;
-                      }
+                      if (!isDragActive(e)) return;
+                      const payload = dragPayloadRef.current ?? dragPayload;
+                      const isSelf = Boolean(
+                        payload &&
+                          (row.kind === 'folder'
+                            ? payload.folderIds.includes(row.id)
+                            : payload.bookmarkIds.includes(row.id))
+                      );
+                      if (isSelf) return;
                       const searching = Boolean(searchQuery.trim());
                       if (row.kind === 'bookmark' && searching) {
                         return;
@@ -1333,7 +1427,7 @@ export const SessionManagerWindowApp: React.FC = () => {
                       if (row.kind === 'folder') {
                         if (
                           !searching &&
-                          (dragPayload?.folderIds.length ?? 0) > 0
+                          (payload?.folderIds.length ?? 0) > 0
                         ) {
                           pos =
                             ratio < 0.25
