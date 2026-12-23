@@ -10,6 +10,7 @@ import {
   File as FileIcon,
   Folder,
   FolderPlus,
+  FolderSymlink,
   History,
   RefreshCw,
   Shield,
@@ -1175,10 +1176,17 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
                             }
                           >
                             {entry.is_dir ? (
-                              <Folder
-                                size={14}
-                                style={{ color: 'var(--accent)', flexShrink: 0 }}
-                              />
+                              entry.is_symlink ? (
+                                <FolderSymlink
+                                  size={14}
+                                  style={{ color: 'var(--accent)', flexShrink: 0 }}
+                                />
+                              ) : (
+                                <Folder
+                                  size={14}
+                                  style={{ color: 'var(--accent)', flexShrink: 0 }}
+                                />
+                              )
                             ) : (
                               <FileIcon size={14} style={{ flexShrink: 0 }} />
                             )}

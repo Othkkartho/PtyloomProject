@@ -185,7 +185,7 @@ function parseIniSections(text: string): Map<string, Map<string, string>> {
   const sections = new Map<string, Map<string, string>>();
   let currentSection = '';
 
-  const lines = text.split(/\r?\n/);
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line || line.startsWith(';') || line.startsWith('#')) {
@@ -285,15 +285,25 @@ export function parseXshellSession(
   const { folderSegments, baseName } = splitRelativeFolderAndBasename(relativePath, /\.xsh$/i);
 
   const rawProtocol = (
-    getIniValue(sections, ['connection'], ['protocol']) ??
-    (sections.has('connection:ssh') ? 'SSH' : '')
+    getIniValue(sections, ['connection', 'connection:ssh', 'ssh'], ['protocol']) ??
+    (sections.has('connection:ssh') || sections.has('ssh') ? 'SSH' : '')
   )
     .trim()
     .toUpperCase();
 
   let protocol: ProtocolType;
-  if (!rawProtocol || rawProtocol === 'SSH' || rawProtocol === 'SSH2' || rawProtocol === 'SSH1') {
+  let ftpTlsMode: 'none' | 'implicit' | null = null;
+  if (
+    !rawProtocol ||
+    rawProtocol === 'SSH' ||
+    rawProtocol === 'SSH2' ||
+    rawProtocol === 'SSH1' ||
+    rawProtocol === 'SFTP'
+  ) {
     protocol = 'ssh';
+  } else if (rawProtocol === 'FTP' || rawProtocol === 'FTPS') {
+    protocol = 'ftp';
+    ftpTlsMode = rawProtocol === 'FTPS' ? 'implicit' : 'none';
   } else if (rawProtocol === 'TELNET') {
     protocol = 'telnet';
   } else if (rawProtocol === 'LOCAL' || rawProtocol === 'LOCALSHELL') {
@@ -302,14 +312,24 @@ export function parseXshellSession(
     return null;
   }
 
-  const host = getIniValue(sections, ['connection'], ['host', 'hostname']) ?? null;
+  const host =
+    getIniValue(sections, ['connection', 'connection:ssh', 'ssh'], ['host', 'hostname']) ?? null;
 
-  if ((protocol === 'ssh' || protocol === 'telnet') && !host) {
+  if ((protocol === 'ssh' || protocol === 'telnet' || protocol === 'ftp') && !host) {
     return null;
   }
 
-  const port = parsePositiveInt(getIniValue(sections, ['connection'], ['port'])) ??
-    (protocol === 'ssh' ? 22 : protocol === 'telnet' ? 23 : null);
+  const port =
+    parsePositiveInt(getIniValue(sections, ['connection', 'connection:ssh', 'ssh'], ['port'])) ??
+    (protocol === 'ssh'
+      ? 22
+      : protocol === 'ftp'
+        ? ftpTlsMode === 'implicit'
+          ? 990
+          : 21
+        : protocol === 'telnet'
+          ? 23
+          : null);
 
   const username =
     getIniValue(sections, ['connection:authentication', 'connection'], ['username', 'user']) ?? null;
@@ -665,7 +685,7 @@ export function buildBookmarkBundleFromParsedSessions(
   };
 
   const usedNamesLower = new Set<string>();
-  if (options.mode === 'merge') {
+  if (options.mode === 'merge' || options.mode === 'new_folder') {
     for (const bm of options.existingBookmarks) {
       usedNamesLower.add(bm.name.trim().toLowerCase());
     }
@@ -707,6 +727,174 @@ export function buildBookmarkBundleFromParsedSessions(
     exported_at: new Date().toISOString(),
     folders,
     bookmarks,
+  };
+}
+
+/**
+ * Returns the default root folder name for new-folder import mode.
+ */
+export function getDefaultImportFolderName(
+  source: 'ptyloom' | 'xshell' | 'putty' | null,
+): string {
+  if (source === 'xshell') return 'xshell_import';
+  if (source === 'putty') return 'putty_import';
+  return 'ptyloom_import';
+}
+
+function disambiguateName(name: string, usedNamesLower: Set<string>, fallback: string): string {
+  const trimmed = name.trim() || fallback;
+  const baseLower = trimmed.toLowerCase();
+  if (!usedNamesLower.has(baseLower)) {
+    usedNamesLower.add(baseLower);
+    return trimmed;
+  }
+  let counter = 2;
+  while (true) {
+    const candidate = `${trimmed} (${counter})`;
+    const candidateLower = candidate.toLowerCase();
+    if (!usedNamesLower.has(candidateLower)) {
+      usedNamesLower.add(candidateLower);
+      return candidate;
+    }
+    counter += 1;
+  }
+}
+
+/**
+ * Wraps an imported bookmark bundle inside a newly created root folder with fresh UUIDs,
+ * clamping folder depth to MAX_FOLDER_DEPTH (3) and disambiguating duplicate names.
+ */
+export function wrapBundleInImportFolder(
+  bundle: BookmarkExportBundle,
+  requestedFolderName: string,
+  existingFolders: Folder[],
+  existingBookmarks: Bookmark[],
+): BookmarkExportBundle {
+  const existingRootNames = new Set(
+    existingFolders
+      .filter((f) => !f.parent_id)
+      .map((f) => f.name.trim().toLowerCase()),
+  );
+  const rootFolderName = disambiguateName(
+    requestedFolderName,
+    existingRootNames,
+    'ptyloom_import',
+  );
+  const existingRootCount = existingFolders.filter((f) => !f.parent_id).length;
+  const rootFolderId = createUuid();
+  const rootFolder: Folder = {
+    id: rootFolderId,
+    parent_id: null,
+    name: rootFolderName,
+    sort_order: existingRootCount,
+  };
+
+  const sourceFolderMap = new Map<string, Folder>();
+  for (const folder of bundle.folders) {
+    sourceFolderMap.set(folder.id, folder);
+  }
+
+  const getRelativeSegments = (folderId: string): string[] => {
+    const segments: string[] = [];
+    const seen = new Set<string>();
+    let curId: string | null = folderId;
+    while (curId && !seen.has(curId)) {
+      seen.add(curId);
+      const node = sourceFolderMap.get(curId);
+      if (!node) break;
+      segments.unshift(node.name.trim() || 'Folder');
+      curId = node.parent_id ?? null;
+    }
+    return segments;
+  };
+
+  const remappedFolderId = new Map<string, string>();
+  const clampedFolderIdByPath = new Map<string, string>();
+  const sortOrderByParent = new Map<string | null, number>();
+  const wrappedFolders: Folder[] = [rootFolder];
+
+  const ensureWrappedFolder = (relSegments: string[]): string => {
+    const cleaned = relSegments.map((s) => s.trim()).filter(Boolean);
+    if (cleaned.length === 0) return rootFolderId;
+
+    // Root import folder occupies depth 1, leaving depth 2 and 3 (at most 2 nested levels).
+    const maxNested = MAX_FOLDER_DEPTH - 1;
+    const clamped =
+      cleaned.length <= maxNested
+        ? cleaned
+        : [cleaned[0], cleaned.slice(1).join(' / ')];
+
+    let parentId = rootFolderId;
+    let keyPath = '';
+    for (const seg of clamped) {
+      keyPath = keyPath ? `${keyPath}\0${seg.toLowerCase()}` : seg.toLowerCase();
+      const existingId = clampedFolderIdByPath.get(keyPath);
+      if (existingId) {
+        parentId = existingId;
+        continue;
+      }
+      const id = createUuid();
+      const sortOrder = sortOrderByParent.get(parentId) ?? 0;
+      sortOrderByParent.set(parentId, sortOrder + 1);
+      wrappedFolders.push({
+        id,
+        parent_id: parentId,
+        name: seg,
+        sort_order: sortOrder,
+      });
+      clampedFolderIdByPath.set(keyPath, id);
+      parentId = id;
+    }
+    return parentId;
+  };
+
+  const folderIdsWithChildren = new Set<string>();
+  for (const folder of bundle.folders) {
+    if (folder.parent_id && sourceFolderMap.has(folder.parent_id)) {
+      folderIdsWithChildren.add(folder.parent_id);
+    }
+  }
+  const folderIdsWithBookmarks = new Set<string>();
+  for (const bm of bundle.bookmarks) {
+    if (bm.folder_id && sourceFolderMap.has(bm.folder_id)) {
+      folderIdsWithBookmarks.add(bm.folder_id);
+    }
+  }
+
+  for (const folder of bundle.folders) {
+    if (!folderIdsWithBookmarks.has(folder.id) && folderIdsWithChildren.has(folder.id)) {
+      continue;
+    }
+    const relSegments = getRelativeSegments(folder.id);
+    remappedFolderId.set(folder.id, ensureWrappedFolder(relSegments));
+  }
+
+  const usedBookmarkNames = new Set(
+    existingBookmarks.map((b) => b.name.trim().toLowerCase()),
+  );
+  const bmSortByFolder = new Map<string, number>();
+
+  const wrappedBookmarks: ExportedBookmark[] = bundle.bookmarks.map((bm) => {
+    const targetFolderId =
+      bm.folder_id && remappedFolderId.has(bm.folder_id)
+        ? remappedFolderId.get(bm.folder_id)!
+        : rootFolderId;
+    const sortOrder = bmSortByFolder.get(targetFolderId) ?? 0;
+    bmSortByFolder.set(targetFolderId, sortOrder + 1);
+    return {
+      ...bm,
+      id: createUuid(),
+      folder_id: targetFolderId,
+      name: disambiguateName(bm.name, usedBookmarkNames, 'Imported Session'),
+      sort_order: sortOrder,
+    };
+  });
+
+  return {
+    version: bundle.version || 1,
+    exported_at: bundle.exported_at || new Date().toISOString(),
+    folders: wrappedFolders,
+    bookmarks: wrappedBookmarks,
   };
 }
 
@@ -781,7 +969,12 @@ export function parseExternalImportFiles(
     const lowerPath = file.relativePath.toLowerCase();
 
     if (options.sourceFormat === 'xshell' || (options.sourceFormat === 'auto' && lowerPath.endsWith('.xsh'))) {
-      if (options.sourceFormat === 'xshell' && !lowerPath.endsWith('.xsh') && !text.includes('[CONNECTION')) {
+      if (
+        options.sourceFormat === 'xshell' &&
+        !lowerPath.endsWith('.xsh') &&
+        !/\[connection/i.test(text) &&
+        !/\[ssh\]/i.test(text)
+      ) {
         continue;
       }
       const parsed = parseXshellSession(text, file.relativePath);

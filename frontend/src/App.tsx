@@ -1,4 +1,7 @@
 import React, { useEffect } from 'react';
+import iconDark from './assets/icon-dark.png';
+import iconLight from './assets/icon-light.png';
+import { AboutModal } from './components/AboutModal';
 import { ActivityBar } from './components/ActivityBar';
 import { BookmarkTransferModal } from './components/BookmarkTransferModal';
 import { ConfirmCloseModal } from './components/ConfirmCloseModal';
@@ -34,10 +37,14 @@ export const App: React.FC = () => {
     openLocalTab,
     cycleTab,
     openQuickSshModal,
+    connectBookmarks,
+    draggingItem,
+    setDraggingItem,
     openSaveBookmarkFromPane,
     toggleZoneOpen,
     toggleView,
     setSettingsOpen,
+    setAboutOpen,
     openManual,
     toggleSearchPane,
     getActivePane,
@@ -74,6 +81,14 @@ export const App: React.FC = () => {
       '--scrollbar-thumb-hover',
       preset.isLight ? 'rgba(31, 35, 40, 0.42)' : 'rgba(205, 214, 244, 0.38)'
     );
+    let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!iconLink) {
+      iconLink = document.createElement('link');
+      iconLink.rel = 'icon';
+      iconLink.type = 'image/png';
+      document.head.appendChild(iconLink);
+    }
+    iconLink.href = preset.isLight ? iconLight : iconDark;
   }, [settings.theme, settings.custom_themes]);
 
   // Native Desktop menu bar & window close events
@@ -90,6 +105,9 @@ export const App: React.FC = () => {
         switch (event) {
           case 'open-user-manual':
             openManual();
+            break;
+          case 'open-about':
+            setAboutOpen(true);
             break;
           case 'open-settings':
             setSettingsOpen(true);
@@ -134,6 +152,7 @@ export const App: React.FC = () => {
     requestAppExit,
     requestCloseActiveSession,
     openManual,
+    setAboutOpen,
     setSettingsOpen,
     openQuickSshModal,
     openSaveBookmarkFromPane,
@@ -265,6 +284,7 @@ export const App: React.FC = () => {
     appLockState,
     cycleTab,
     openManual,
+    setAboutOpen,
     setSettingsOpen,
     requestCloseActiveSession,
     openLocalTab,
@@ -300,7 +320,26 @@ export const App: React.FC = () => {
         <SidePanel zone="left" />
 
         <main className="center-column">
-          <div className="terminal-stage">
+          <div
+            className="terminal-stage"
+            onDragOver={(e) => {
+              if (!activeTab && draggingItem?.kind === 'bookmark') {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+              }
+            }}
+            onDrop={(e) => {
+              if (!activeTab && draggingItem?.kind === 'bookmark') {
+                e.preventDefault();
+                const list =
+                  draggingItem.bookmarks && draggingItem.bookmarks.length > 0
+                    ? draggingItem.bookmarks
+                    : [draggingItem.bookmark];
+                setDraggingItem(null);
+                void connectBookmarks(list);
+              }
+            }}
+          >
             {activeTab && isSftpTab(activeTab) ? (
               <SftpTabView key={activeTab.id} tab={activeTab} />
             ) : activeTab && isTerminalTab(activeTab) ? (
@@ -339,6 +378,7 @@ export const App: React.FC = () => {
       <QuickConnectModal />
       <SshPasswordModal />
       <SettingsModal />
+      <AboutModal />
       <UserManualModal />
       <ConfirmCloseModal />
       <ConfirmDeleteModal />

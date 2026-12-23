@@ -155,18 +155,10 @@ pub fn select_release_asset<'a>(
                     n.contains("macos") || n.contains("darwin")
                 })
                 .collect();
-            let dmg_universal = candidates.iter().copied().find(|a| {
+            let tar_universal = candidates.iter().copied().find(|a| {
                 let n = a.name.to_ascii_lowercase();
-                n.ends_with(".dmg") && n.contains("universal")
+                (n.ends_with(".tar.gz") || n.ends_with(".tgz")) && n.contains("universal")
             });
-            let dmg_arch = candidates.iter().copied().find(|a| {
-                let n = a.name.to_ascii_lowercase();
-                n.ends_with(".dmg") && arch_matches(&n, target_arch)
-            });
-            let dmg_any = candidates
-                .iter()
-                .copied()
-                .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"));
             let tar_arch = candidates.iter().copied().find(|a| {
                 let n = a.name.to_ascii_lowercase();
                 (n.ends_with(".tar.gz") || n.ends_with(".tgz")) && arch_matches(&n, target_arch)
@@ -183,13 +175,26 @@ pub fn select_release_asset<'a>(
                 .iter()
                 .copied()
                 .find(|a| a.name.to_ascii_lowercase().ends_with(".zip"));
-            dmg_universal
+            let dmg_universal = candidates.iter().copied().find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with(".dmg") && n.contains("universal")
+            });
+            let dmg_arch = candidates.iter().copied().find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with(".dmg") && arch_matches(&n, target_arch)
+            });
+            let dmg_any = candidates
+                .iter()
+                .copied()
+                .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"));
+            tar_universal
+                .or(tar_arch)
+                .or(tar_any)
+                .or(zip_arch)
+                .or(zip_any)
+                .or(dmg_universal)
                 .or(dmg_arch)
                 .or(dmg_any)
-                .or(tar_arch)
-                .or(zip_arch)
-                .or(tar_any)
-                .or(zip_any)
         }
         "linux" => {
             let candidates: Vec<&GithubAsset> = assets
@@ -919,6 +924,29 @@ mod tests {
                 .unwrap()
                 .name,
             "ptyloom-v0.9.4-macos-universal.dmg"
+        );
+
+        let v0101_assets = vec![
+            GithubAsset {
+                name: "ptyloom-v0.10.1-macos-universal.dmg".into(),
+                browser_download_url: "https://example.com/mac-universal.dmg".into(),
+            },
+            GithubAsset {
+                name: "ptyloom-v0.10.1-macos-universal.tar.gz".into(),
+                browser_download_url: "https://example.com/mac-universal.tar.gz".into(),
+            },
+        ];
+        assert_eq!(
+            select_release_asset(&v0101_assets, "macos", "aarch64")
+                .unwrap()
+                .name,
+            "ptyloom-v0.10.1-macos-universal.tar.gz"
+        );
+        assert_eq!(
+            select_release_asset(&v0101_assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "ptyloom-v0.10.1-macos-universal.tar.gz"
         );
     }
 

@@ -531,7 +531,10 @@ export class DemoPreviewTransport implements AppTransport {
     return '';
   }
   async getAppVersion(): Promise<string> {
-    return '0.8.3';
+    return '0.10.1';
+  }
+  async openExternalUrl(url: string): Promise<void> {
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
   async isStoreManagedInstall(): Promise<boolean> {
     return false;

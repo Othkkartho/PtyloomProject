@@ -22,6 +22,7 @@ import {
   matchesBookmarkFilter,
   type BookmarkProtocolFilter,
 } from '../utils/bookmarkFilter';
+import { computeClickSelection } from '../utils/fileSelection';
 import type {
   Bookmark,
   BookmarkPosition,
@@ -55,6 +56,7 @@ export const Sidebar: React.FC = () => {
     requestDeleteFolder,
     requestDeleteBookmark,
     connectBookmark,
+    connectBookmarks,
     connectBookmarkSftp,
     openQuickConnect,
     openBookmarkTransfer,
@@ -65,6 +67,10 @@ export const Sidebar: React.FC = () => {
   const [protocolFilter, setProtocolFilter] =
     useState<BookmarkProtocolFilter>('all');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [selectedBookmarkIds, setSelectedBookmarkIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [bookmarkAnchorId, setBookmarkAnchorId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [dropHint, setDropHint] = useState<TreeDropHint>(null);
   const [floatingTooltip, setFloatingTooltip] = useState<{
@@ -220,6 +226,53 @@ export const Sidebar: React.FC = () => {
     );
     return map;
   }, [filteredBookmarks]);
+
+  const visibleOrderedBookmarks = useMemo(() => {
+    const ordered: Bookmark[] = [];
+    const visitFolder = (folder: Folder, visited: Set<string>) => {
+      if (visited.has(folder.id)) return;
+      if (visibleFolderIds && !visibleFolderIds.has(folder.id)) return;
+      const nextVisited = new Set(visited);
+      nextVisited.add(folder.id);
+      const isCollapsed = hasActiveFilter ? false : collapsed.has(folder.id);
+      if (isCollapsed) return;
+      for (const cf of foldersByParent.get(folder.id) ?? []) {
+        visitFolder(cf, nextVisited);
+      }
+      for (const b of bookmarksByFolder.get(folder.id) ?? []) {
+        ordered.push(b);
+      }
+    };
+    for (const f of foldersByParent.get(null) ?? []) {
+      visitFolder(f, new Set());
+    }
+    for (const b of bookmarksByFolder.get(null) ?? []) {
+      ordered.push(b);
+    }
+    return ordered;
+  }, [foldersByParent, bookmarksByFolder, visibleFolderIds, hasActiveFilter, collapsed]);
+
+  useEffect(() => {
+    const validIds = new Set(bookmarkTree.bookmarks.map((b) => b.id));
+    setSelectedBookmarkIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [bookmarkTree.bookmarks]);
+
+  const getSelectedOrderedBookmarks = (fallback?: Bookmark): Bookmark[] => {
+    const selected = visibleOrderedBookmarks.filter((b) =>
+      selectedBookmarkIds.has(b.id)
+    );
+    if (selected.length > 0) return selected;
+    return fallback ? [fallback] : [];
+  };
 
   const getFolderDepth = (folderId: string | null): number => {
     let depth = 0;
@@ -397,12 +450,16 @@ export const Sidebar: React.FC = () => {
     }
 
     if (payload.kind === 'bookmark') {
-      const dragged = payload.bookmark;
+      const draggedList =
+        payload.bookmarks && payload.bookmarks.length > 0
+          ? payload.bookmarks
+          : [payload.bookmark];
+      const draggedIds = new Set(draggedList.map((b) => b.id));
       const destFolderId =
         pos === 'inside' ? target.id : target.parent_id ?? null;
       const siblings = bookmarkTree.bookmarks
         .filter(
-          (b) => (b.folder_id ?? null) === destFolderId && b.id !== dragged.id
+          (b) => (b.folder_id ?? null) === destFolderId && !draggedIds.has(b.id)
         )
         .sort(
           (a, b) =>
@@ -415,11 +472,11 @@ export const Sidebar: React.FC = () => {
           folder_id: destFolderId,
           sort_order: idx,
         })),
-        {
-          id: dragged.id,
+        ...draggedList.map((b, idx) => ({
+          id: b.id,
           folder_id: destFolderId,
-          sort_order: siblings.length,
-        },
+          sort_order: siblings.length + idx,
+        })),
       ];
       if (pos === 'inside') expandFolder(target.id);
       await reorderBookmarkTree({ folders: [], bookmarks: bookmarkPositions });
@@ -432,12 +489,16 @@ export const Sidebar: React.FC = () => {
     payload: DragPayload
   ) => {
     if (payload.kind === 'bookmark') {
-      const dragged = payload.bookmark;
-      if (dragged.id === target.id) return;
+      const draggedList =
+        payload.bookmarks && payload.bookmarks.length > 0
+          ? payload.bookmarks
+          : [payload.bookmark];
+      const draggedIds = new Set(draggedList.map((b) => b.id));
+      if (draggedIds.has(target.id)) return;
       const destFolderId = target.folder_id ?? null;
       const siblings = bookmarkTree.bookmarks
         .filter(
-          (b) => (b.folder_id ?? null) === destFolderId && b.id !== dragged.id
+          (b) => (b.folder_id ?? null) === destFolderId && !draggedIds.has(b.id)
         )
         .sort(
           (a, b) =>
@@ -451,7 +512,7 @@ export const Sidebar: React.FC = () => {
           : pos === 'before'
             ? targetIdx
             : targetIdx + 1;
-      siblings.splice(insertAt, 0, dragged);
+      siblings.splice(insertAt, 0, ...draggedList);
       const bookmarkPositions: BookmarkPosition[] = siblings.map((b, idx) => ({
         id: b.id,
         folder_id: destFolderId,
@@ -496,9 +557,13 @@ export const Sidebar: React.FC = () => {
       ];
       await reorderBookmarkTree({ folders: folderPositions, bookmarks: [] });
     } else if (payload.kind === 'bookmark') {
-      const dragged = payload.bookmark;
+      const draggedList =
+        payload.bookmarks && payload.bookmarks.length > 0
+          ? payload.bookmarks
+          : [payload.bookmark];
+      const draggedIds = new Set(draggedList.map((b) => b.id));
       const siblings = bookmarkTree.bookmarks
-        .filter((b) => (b.folder_id ?? null) === null && b.id !== dragged.id)
+        .filter((b) => (b.folder_id ?? null) === null && !draggedIds.has(b.id))
         .sort(
           (a, b) =>
             (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
@@ -510,7 +575,11 @@ export const Sidebar: React.FC = () => {
           folder_id: null,
           sort_order: idx,
         })),
-        { id: dragged.id, folder_id: null, sort_order: siblings.length },
+        ...draggedList.map((b, idx) => ({
+          id: b.id,
+          folder_id: null,
+          sort_order: siblings.length + idx,
+        })),
       ];
       await reorderBookmarkTree({ folders: [], bookmarks: bookmarkPositions });
     }
@@ -521,19 +590,40 @@ export const Sidebar: React.FC = () => {
       dropHint?.kind === 'bookmark' && dropHint.id === bm.id
         ? dropHint.pos
         : null;
+    const isSelected = selectedBookmarkIds.has(bm.id);
 
     return (
       <div
         key={bm.id}
-        className={`bookmark-row ${
+        className={`bookmark-row ${isSelected ? 'selected' : ''} ${
           hintPos ? `tree-drop-${hintPos}` : ''
         }`}
         draggable
         onDragStart={(e) => {
           e.stopPropagation();
           e.dataTransfer.effectAllowed = 'copyMove';
-          e.dataTransfer.setData('text/plain', bm.id);
-          setDraggingItem({ kind: 'bookmark', bookmark: bm });
+          const dragList =
+            selectedBookmarkIds.has(bm.id) && selectedBookmarkIds.size > 1
+              ? getSelectedOrderedBookmarks(bm)
+              : [bm];
+          if (dragList.length === 1 && !selectedBookmarkIds.has(bm.id)) {
+            setSelectedBookmarkIds(new Set([bm.id]));
+            setBookmarkAnchorId(bm.id);
+          }
+          e.dataTransfer.setData(
+            'text/plain',
+            dragList.map((item) => item.id).join(',')
+          );
+          if (dragList.length > 1) {
+            const ghost = document.createElement('div');
+            ghost.textContent = `${dragList.length} sessions`;
+            ghost.style.cssText =
+              'position:fixed;top:-1000px;left:-1000px;padding:4px 10px;border-radius:6px;background:#7aa2f7;color:#111;font-size:12px;font-weight:700;';
+            document.body.appendChild(ghost);
+            e.dataTransfer.setDragImage(ghost, 12, 12);
+            window.setTimeout(() => ghost.remove(), 0);
+          }
+          setDraggingItem({ kind: 'bookmark', bookmark: bm, bookmarks: dragList });
         }}
         onDragEnd={() => {
           setDraggingItem(null);
@@ -588,6 +678,10 @@ export const Sidebar: React.FC = () => {
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
+          if (!selectedBookmarkIds.has(bm.id)) {
+            setSelectedBookmarkIds(new Set([bm.id]));
+            setBookmarkAnchorId(bm.id);
+          }
           setContextMenu({
             kind: 'bookmark',
             x: e.clientX,
@@ -598,7 +692,22 @@ export const Sidebar: React.FC = () => {
       >
         <div
           className="row-main"
-          onClick={() => void connectBookmark(bm)}
+          onClick={(e) => {
+            const orderedIds = visibleOrderedBookmarks.map((b) => b.id);
+            const result = computeClickSelection(
+              orderedIds,
+              selectedBookmarkIds,
+              bookmarkAnchorId,
+              bm.id,
+              {
+                shiftKey: e.shiftKey,
+                ctrlOrMetaKey: e.ctrlKey || e.metaKey,
+              }
+            );
+            setSelectedBookmarkIds(result.selected);
+            setBookmarkAnchorId(result.anchor);
+          }}
+          onDoubleClick={() => void connectBookmark(bm)}
           title={bm.name}
         >
           {bm.protocol === 'ftp' || (bm.protocol as string) === 'ftps' ? (
@@ -846,7 +955,7 @@ export const Sidebar: React.FC = () => {
             onClick={() => openBookmarkTransfer('export')}
             title={t('exportBookmarksTooltip')}
           >
-            <Download size={13} />
+            <Upload size={13} />
           </button>
           <button
             className="icon-btn"
@@ -854,7 +963,7 @@ export const Sidebar: React.FC = () => {
             onClick={() => openBookmarkTransfer('import')}
             title={t('importBookmarksTooltip')}
           >
-            <Upload size={13} />
+            <Download size={13} />
           </button>
           <button
             className="icon-btn"
@@ -917,6 +1026,34 @@ export const Sidebar: React.FC = () => {
         className={`sidebar-tree ${
           dropHint?.kind === 'root' ? 'tree-drop-root' : ''
         }`}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && selectedBookmarkIds.size > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            void connectBookmarks(getSelectedOrderedBookmarks());
+          } else if (
+            (e.ctrlKey || e.metaKey) &&
+            !e.shiftKey &&
+            !e.altKey &&
+            e.key.toLowerCase() === 'a'
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            setSelectedBookmarkIds(
+              new Set(visibleOrderedBookmarks.map((b) => b.id))
+            );
+          } else if (e.key === 'Escape' && selectedBookmarkIds.size > 0) {
+            setSelectedBookmarkIds(new Set());
+            setBookmarkAnchorId(null);
+          }
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            setSelectedBookmarkIds(new Set());
+            setBookmarkAnchorId(null);
+          }
+        }}
         onScroll={hideMaxDepthTooltip}
         onDragEnter={(e) => {
           if (isTreeDrag) e.preventDefault();
@@ -1047,6 +1184,26 @@ export const Sidebar: React.FC = () => {
               <div className="context-menu-title">
                 {t('contextSessionPrefix', { name: contextMenu.bookmark.name })}
               </div>
+              {selectedBookmarkIds.has(contextMenu.bookmark.id) &&
+                selectedBookmarkIds.size > 1 && (
+                  <button
+                    className="context-menu-item"
+                    onClick={() => {
+                      const list = getSelectedOrderedBookmarks(
+                        contextMenu.bookmark
+                      );
+                      setContextMenu(null);
+                      void connectBookmarks(list);
+                    }}
+                  >
+                    <Server size={13} />
+                    <span>
+                      {t('openSelectedSessions', {
+                        count: selectedBookmarkIds.size,
+                      })}
+                    </span>
+                  </button>
+                )}
               {contextMenu.bookmark.protocol === 'ssh' && (
                 <button
                   className="context-menu-item"

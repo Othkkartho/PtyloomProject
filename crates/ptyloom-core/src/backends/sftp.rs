@@ -10,10 +10,35 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const SFTP_STREAM_CHUNK_SIZE: usize = 64 * 1024;
+pub const TRANSFER_PROGRESS_INTERVAL: Duration = Duration::from_millis(80);
+
+pub type TransferProgressCallback = Arc<dyn Fn(u64, u64) + Send + Sync>;
+
+pub fn compute_local_path_size<'a>(
+    local_path: &'a Path,
+) -> Pin<Box<dyn Future<Output = u64> + Send + 'a>> {
+    Box::pin(async move {
+        let Ok(meta) = tokio::fs::metadata(local_path).await else {
+            return 0;
+        };
+        if !meta.is_dir() {
+            return meta.len();
+        }
+        let Ok(mut dir) = tokio::fs::read_dir(local_path).await else {
+            return 0;
+        };
+        let mut total = 0u64;
+        while let Ok(Some(entry)) = dir.next_entry().await {
+            total += compute_local_path_size(&entry.path()).await;
+        }
+        total
+    })
+}
 
 pub fn parse_etc_passwd_or_group(content: &str) -> HashMap<u32, String> {
     let mut map = HashMap::new();
@@ -153,7 +178,16 @@ impl SftpClient {
                 continue;
             }
             let meta = item.metadata();
+            let is_symlink = meta.is_symlink();
             let full_path = join_remote_path(target, &raw_name);
+            let is_dir = if is_symlink {
+                match self.session.metadata(&full_path).await {
+                    Ok(target_meta) => target_meta.is_dir(),
+                    Err(_) => meta.is_dir(),
+                }
+            } else {
+                meta.is_dir()
+            };
             let name = normalize_nfc(&raw_name);
             let owner = if self.remote_os == RemoteOsKind::Windows {
                 meta.user.clone()
@@ -182,8 +216,9 @@ impl SftpClient {
             entries.push(SftpEntry {
                 name,
                 path: full_path,
-                is_dir: meta.is_dir(),
-                size: meta.size.unwrap_or(0),
+                is_dir,
+                is_symlink,
+                size: if is_dir { 0 } else { meta.size.unwrap_or(0) },
                 modified: meta.mtime.map(|m| m as u64),
                 permissions: meta.permissions,
                 owner,
@@ -245,9 +280,27 @@ impl SftpClient {
                     .await
                     .map_err(|e| SessionError::Sftp(e.to_string()));
             }
+            // Check symlink_metadata so deleting a symlinked directory unlinks it
+            // instead of recursing into the target directory.
+            if let Ok(meta) = self.session.symlink_metadata(path).await {
+                if meta.is_symlink() {
+                    return self
+                        .session
+                        .remove_file(path)
+                        .await
+                        .map_err(|e| SessionError::Sftp(e.to_string()));
+                }
+            }
             let children = self.list_dir(path).await?;
             for child in children {
-                self.remove_recursive(&child.path, child.is_dir).await?;
+                if child.is_symlink {
+                    self.session
+                        .remove_file(&child.path)
+                        .await
+                        .map_err(|e| SessionError::Sftp(e.to_string()))?;
+                } else {
+                    self.remove_recursive(&child.path, child.is_dir).await?;
+                }
             }
             self.session
                 .remove_dir(path)
@@ -352,6 +405,16 @@ impl SftpClient {
         stream_upload_from_path(&self.session, local_path, remote_path).await
     }
 
+    pub async fn upload_from_local_with_progress(
+        &self,
+        local_path: &Path,
+        remote_path: &str,
+        on_progress: Option<TransferProgressCallback>,
+    ) -> Result<u64, SessionError> {
+        stream_upload_from_path_with_progress(&self.session, local_path, remote_path, on_progress)
+            .await
+    }
+
     pub fn download_to_local<'a>(
         &'a self,
         remote_path: &'a str,
@@ -360,6 +423,24 @@ impl SftpClient {
     ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
         stream_download_to_local(&self.session, remote_path, local_path, is_dir)
     }
+
+    pub fn download_to_local_with_progress<'a>(
+        &'a self,
+        remote_path: &'a str,
+        local_path: &'a Path,
+        is_dir: bool,
+        expected_total: u64,
+        on_progress: Option<TransferProgressCallback>,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
+        stream_download_to_local_with_progress(
+            &self.session,
+            remote_path,
+            local_path,
+            is_dir,
+            expected_total,
+            on_progress,
+        )
+    }
 }
 
 pub async fn stream_upload_from_path<'a>(
@@ -367,13 +448,49 @@ pub async fn stream_upload_from_path<'a>(
     local_path: &'a Path,
     remote_path: &'a str,
 ) -> Result<u64, SessionError> {
-    stream_upload_from_path_inner(session, local_path, remote_path).await
+    stream_upload_from_path_with_progress(session, local_path, remote_path, None).await
+}
+
+pub async fn stream_upload_from_path_with_progress<'a>(
+    session: &'a SftpSession,
+    local_path: &'a Path,
+    remote_path: &'a str,
+    on_progress: Option<TransferProgressCallback>,
+) -> Result<u64, SessionError> {
+    let expected_total = if on_progress.is_some() {
+        compute_local_path_size(local_path).await
+    } else {
+        0
+    };
+    let mut transferred = 0u64;
+    let mut last_emit = Instant::now() - TRANSFER_PROGRESS_INTERVAL;
+    if let Some(cb) = on_progress.as_ref() {
+        cb(0, expected_total);
+    }
+    let res = stream_upload_from_path_inner(
+        session,
+        local_path,
+        remote_path,
+        expected_total,
+        &mut transferred,
+        &mut last_emit,
+        on_progress.as_deref(),
+    )
+    .await?;
+    if let Some(cb) = on_progress.as_ref() {
+        cb(transferred, expected_total.max(transferred));
+    }
+    Ok(res)
 }
 
 fn stream_upload_from_path_inner<'a>(
     session: &'a SftpSession,
     local_path: &'a Path,
     remote_path: &'a str,
+    expected_total: u64,
+    transferred: &'a mut u64,
+    last_emit: &'a mut Instant,
+    on_progress: Option<&'a (dyn Fn(u64, u64) + Send + Sync)>,
 ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
     Box::pin(async move {
         let normalized_remote = normalize_remote_path_nfc(remote_path);
@@ -386,7 +503,16 @@ fn stream_upload_from_path_inner<'a>(
                 let name = normalize_nfc(&entry.file_name().to_string_lossy());
                 let child_remote = join_remote_path(&normalized_remote, &name);
                 let child_local = entry.path();
-                total += stream_upload_from_path_inner(session, &child_local, &child_remote).await?;
+                total += stream_upload_from_path_inner(
+                    session,
+                    &child_local,
+                    &child_remote,
+                    expected_total,
+                    transferred,
+                    last_emit,
+                    on_progress,
+                )
+                .await?;
             }
             return Ok(total);
         }
@@ -409,6 +535,13 @@ fn stream_upload_from_path_inner<'a>(
                 .await
                 .map_err(|e| SessionError::Sftp(e.to_string()))?;
             total += n as u64;
+            *transferred += n as u64;
+            if let Some(cb) = on_progress {
+                if last_emit.elapsed() >= TRANSFER_PROGRESS_INTERVAL {
+                    cb(*transferred, expected_total.max(*transferred));
+                    *last_emit = Instant::now();
+                }
+            }
         }
         remote_file
             .shutdown()
@@ -423,6 +556,52 @@ pub fn stream_download_to_local<'a>(
     remote_path: &'a str,
     local_path: &'a Path,
     is_dir: bool,
+) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
+    stream_download_to_local_with_progress(session, remote_path, local_path, is_dir, 0, None)
+}
+
+pub fn stream_download_to_local_with_progress<'a>(
+    session: &'a SftpSession,
+    remote_path: &'a str,
+    local_path: &'a Path,
+    is_dir: bool,
+    expected_total: u64,
+    on_progress: Option<TransferProgressCallback>,
+) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
+    Box::pin(async move {
+        let mut transferred = 0u64;
+        let mut last_emit = Instant::now() - TRANSFER_PROGRESS_INTERVAL;
+        if let Some(cb) = on_progress.as_ref() {
+            cb(0, expected_total);
+        }
+        let res = stream_download_to_local_inner(
+            session,
+            remote_path,
+            local_path,
+            is_dir,
+            expected_total,
+            &mut transferred,
+            &mut last_emit,
+            on_progress.as_deref(),
+        )
+        .await?;
+        if let Some(cb) = on_progress.as_ref() {
+            cb(transferred, expected_total.max(transferred));
+        }
+        Ok(res)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stream_download_to_local_inner<'a>(
+    session: &'a SftpSession,
+    remote_path: &'a str,
+    local_path: &'a Path,
+    is_dir: bool,
+    expected_total: u64,
+    transferred: &'a mut u64,
+    last_emit: &'a mut Instant,
+    on_progress: Option<&'a (dyn Fn(u64, u64) + Send + Sync)>,
 ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
     Box::pin(async move {
         let target_local = normalize_local_target_path(local_path);
@@ -449,6 +628,13 @@ pub fn stream_download_to_local<'a>(
                 }
                 local_file.write_all(&buf[..n]).await?;
                 total += n as u64;
+                *transferred += n as u64;
+                if let Some(cb) = on_progress {
+                    if last_emit.elapsed() >= TRANSFER_PROGRESS_INTERVAL {
+                        cb(*transferred, expected_total.max(*transferred));
+                        *last_emit = Instant::now();
+                    }
+                }
             }
             local_file.flush().await?;
             return Ok(total);
@@ -473,8 +659,17 @@ pub fn stream_download_to_local<'a>(
         for (name, child_is_dir) in children {
             let child_remote = join_remote_path(remote_path, &name);
             let child_local = target_local.join(normalize_nfc(&name));
-            total += stream_download_to_local(session, &child_remote, &child_local, child_is_dir)
-                .await?;
+            total += stream_download_to_local_inner(
+                session,
+                &child_remote,
+                &child_local,
+                child_is_dir,
+                expected_total,
+                transferred,
+                last_emit,
+                on_progress,
+            )
+            .await?;
         }
         Ok(total)
     })

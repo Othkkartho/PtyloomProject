@@ -1,4 +1,4 @@
-# Ptyloom — Multi-Protocol Desktop Terminal Emulator & Session Manager (`v0.10.0`)
+# Ptyloom — Multi-Protocol Desktop Terminal Emulator & Session Manager (`v0.10.1`)
 
 > Language: **English (Default)** | [한국어 (Korean)](README.ko.md)
 
@@ -8,7 +8,7 @@ Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator a
 
 ---
 
-## Key Features (`v0.10.0`)
+## Key Features (`v0.10.1`)
 
 ### 1. Multi-Protocol Session Management & Credential Safety
 - **Local PTY**: Native OS shells including Windows PowerShell / CMD, macOS Zsh, and Linux Bash (`portable-pty`).

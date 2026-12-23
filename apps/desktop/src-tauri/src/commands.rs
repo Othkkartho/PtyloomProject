@@ -14,7 +14,7 @@ use ptyloom_protocol::{
     AppSettings, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult, BookmarkTree,
     BookmarkUpsertRequest, Folder, FtpConnectionConfig, LocalFsEntry, LocalFsInfo,
     MasterPasswordStatus, SessionConfig, SessionId, SftpEntry, SftpSessionInfo, SshAuth,
-    TerminalSize, TreeReorderRequest, WorkspaceState,
+    TerminalSize, TransferProgressEvent, TreeReorderRequest, WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
 use serde::{Deserialize, Serialize};
@@ -563,15 +563,38 @@ pub async fn sftp_chmod(
 
 #[tauri::command]
 pub async fn sftp_download_to_path(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     session_id: SessionId,
     remote_path: String,
     local_path: String,
     is_dir: bool,
+    transfer_id: Option<String>,
+    expected_total: Option<u64>,
 ) -> Result<u64, String> {
+    let on_progress = transfer_id.map(|tid| {
+        let app_handle = app.clone();
+        Arc::new(move |transferred: u64, total: u64| {
+            let _ = app_handle.emit(
+                "sftp-transfer-progress",
+                TransferProgressEvent {
+                    transfer_id: tid.clone(),
+                    transferred,
+                    total,
+                },
+            );
+        }) as ptyloom_core::backends::sftp::TransferProgressCallback
+    });
     state
         .sessions
-        .sftp_download_to_path(session_id, &remote_path, &PathBuf::from(local_path), is_dir)
+        .sftp_download_to_path_with_progress(
+            session_id,
+            &remote_path,
+            &PathBuf::from(local_path),
+            is_dir,
+            expected_total.unwrap_or(0),
+            on_progress,
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -644,6 +667,41 @@ pub async fn pick_private_key_file() -> Result<Option<String>, String> {
 #[tauri::command]
 pub fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs are allowed.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd.exe")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to open URL: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open URL: {e}"))?;
+        Ok(())
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open URL: {e}"))?;
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -889,14 +947,34 @@ pub async fn get_local_path_meta(path: String) -> Result<LocalUploadFile, String
 
 #[tauri::command]
 pub async fn sftp_upload_from_path(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     session_id: SessionId,
     local_path: String,
     remote_path: String,
+    transfer_id: Option<String>,
 ) -> Result<u64, String> {
+    let on_progress = transfer_id.map(|tid| {
+        let app_handle = app.clone();
+        Arc::new(move |transferred: u64, total: u64| {
+            let _ = app_handle.emit(
+                "sftp-transfer-progress",
+                TransferProgressEvent {
+                    transfer_id: tid.clone(),
+                    transferred,
+                    total,
+                },
+            );
+        }) as ptyloom_core::backends::sftp::TransferProgressCallback
+    });
     state
         .sessions
-        .sftp_upload_from_path(session_id, &PathBuf::from(local_path), &remote_path)
+        .sftp_upload_from_path_with_progress(
+            session_id,
+            &PathBuf::from(local_path),
+            &remote_path,
+            on_progress,
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -932,12 +1010,25 @@ pub async fn sftp_upload_chunk_write(
 
 #[tauri::command]
 pub async fn sftp_upload_chunk_finish(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     transfer_id: String,
 ) -> Result<(), String> {
+    let tid = transfer_id.clone();
+    let app_handle = app.clone();
+    let on_progress = Arc::new(move |transferred: u64, total: u64| {
+        let _ = app_handle.emit(
+            "sftp-transfer-progress",
+            TransferProgressEvent {
+                transfer_id: tid.clone(),
+                transferred,
+                total,
+            },
+        );
+    }) as ptyloom_core::backends::sftp::TransferProgressCallback;
     state
         .sessions
-        .sftp_upload_chunk_finish(&transfer_id)
+        .sftp_upload_chunk_finish_with_progress(&transfer_id, Some(on_progress))
         .await
         .map_err(|e| e.to_string())
 }
@@ -1081,7 +1172,7 @@ pub struct ImportedRawFile {
 }
 
 const MAX_IMPORT_FILES: usize = 2000;
-const MAX_IMPORT_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_IMPORT_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
 fn is_ignored_import_filename(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();

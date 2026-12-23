@@ -12,6 +12,7 @@ import {
   File as FileIcon,
   Folder,
   FolderPlus,
+  FolderSymlink,
   HardDrive,
   RefreshCw,
   RotateCcw,
@@ -43,6 +44,14 @@ import {
   hasDuplicateEntryName,
   type SftpConflictAction,
 } from '../utils/sftpConflict';
+import {
+  createInitialProgress,
+  formatTransferBytes,
+  formatTransferSpeed,
+  getProgressPercent,
+  updateTransferProgress,
+  type TransferProgressState,
+} from '../utils/transferProgress';
 import { ChmodModal } from './ChmodModal';
 import { SftpConflictModal } from './SftpConflictModal';
 import {
@@ -263,6 +272,10 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
 
   // Queue & History
   const [jobs, setJobs] = useState<DualTransferJob[]>([]);
+  const [progressByJobId, setProgressByJobId] = useState<
+    Record<string, TransferProgressState>
+  >({});
+  const chunkTransferToJobRef = useRef<Map<string, string>>(new Map());
   const [queueTab, setQueueTab] = useState<QueueSubTab>('queued');
   const activeWorkerRef = useRef(false);
   const sessionConflictPolicyRef = useRef<SftpConflictAction | null>(null);
@@ -293,6 +306,30 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   const [chmodTarget, setChmodTarget] = useState<SftpEntry | null>(null);
 
   const localPathRef = useRef(localPath);
+
+  useEffect(() => {
+    if (!transport.onTransferProgress) return;
+    let cleanup: (() => void) | undefined;
+    void transport
+      .onTransferProgress((ev) => {
+        const mappedJobId =
+          chunkTransferToJobRef.current.get(ev.transfer_id) ?? ev.transfer_id;
+        const nowMs = Date.now();
+        setProgressByJobId((prev) => ({
+          ...prev,
+          [mappedJobId]: updateTransferProgress(
+            prev[mappedJobId],
+            ev.transferred,
+            ev.total,
+            nowMs
+          ),
+        }));
+      })
+      .then((unlisten) => {
+        cleanup = unlisten;
+      });
+    return () => cleanup?.();
+  }, [transport]);
   localPathRef.current = localPath;
   const remotePathRef = useRef(remotePath);
   remotePathRef.current = remotePath;
@@ -875,6 +912,10 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             );
           }
 
+          setProgressByJobId((prev) => ({
+            ...prev,
+            [nextJob.id]: createInitialProgress(nextJob.size, Date.now()),
+          }));
           if (nextJob.rawFile) {
             let transferId: string | null = null;
             try {
@@ -882,6 +923,8 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                 sid,
                 finalRemotePath
               );
+              chunkTransferToJobRef.current.set(transferId, nextJob.id);
+              let uploadedBytes = 0;
               for (
                 let offset = 0;
                 offset < nextJob.rawFile.size;
@@ -896,6 +939,17 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                   transferId,
                   uint8ToBase64(bytes)
                 );
+                uploadedBytes += bytes.byteLength;
+                const nowMs = Date.now();
+                setProgressByJobId((prev) => ({
+                  ...prev,
+                  [nextJob.id]: updateTransferProgress(
+                    prev[nextJob.id],
+                    uploadedBytes,
+                    nextJob.rawFile!.size,
+                    nowMs
+                  ),
+                }));
               }
               await transport.sftpUploadChunkFinish(transferId);
               transferredBytes = nextJob.rawFile.size;
@@ -904,12 +958,17 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                 void transport.sftpUploadChunkAbort(transferId);
               }
               throw err;
+            } finally {
+              if (transferId) {
+                chunkTransferToJobRef.current.delete(transferId);
+              }
             }
           } else {
             transferredBytes = await transport.sftpUploadFromPath(
               sid,
               nextJob.localPath,
-              finalRemotePath
+              finalRemotePath,
+              nextJob.id
             );
           }
           const parentRemote = getRemoteParentPath(finalRemotePath);
@@ -917,11 +976,17 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             void loadRemoteDir(parentRemote, sid);
           }
         } else {
+          setProgressByJobId((prev) => ({
+            ...prev,
+            [nextJob.id]: createInitialProgress(nextJob.size, Date.now()),
+          }));
           transferredBytes = await transport.sftpDownloadToPath(
             sid,
             nextJob.remotePath,
             nextJob.localPath,
-            nextJob.isDir
+            nextJob.isDir,
+            nextJob.id,
+            nextJob.size
           );
           const parentLocal = getLocalParentPath(nextJob.localPath, localSep);
           if (parentLocal && parentLocal === localPathRef.current) {
@@ -943,6 +1008,12 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           )
         );
       } finally {
+        setProgressByJobId((prev) => {
+          if (!(nextJob.id in prev)) return prev;
+          const next = { ...prev };
+          delete next[nextJob.id];
+          return next;
+        });
         activeWorkerRef.current = false;
       }
     };
@@ -1232,7 +1303,8 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   const renderLocalTreeNode = (
     nodePath: string,
     depth: number,
-    isRoot = false
+    isRoot = false,
+    isSymlink = false
   ): React.ReactNode => {
     const nodeKey = normalizeLocalTreeKey(nodePath, localSep);
     const expanded = localExpanded.has(nodeKey);
@@ -1285,6 +1357,8 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           </button>
           {isRoot ? (
             <HardDrive size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          ) : isSymlink ? (
+            <FolderSymlink size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
           ) : (
             <Folder size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
           )}
@@ -1293,7 +1367,9 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           </span>
         </div>
         {expanded &&
-          children.map((child) => renderLocalTreeNode(child.path, depth + 1))}
+          children.map((child) =>
+            renderLocalTreeNode(child.path, depth + 1, false, child.is_symlink)
+          )}
       </div>
     );
   };
@@ -1301,7 +1377,8 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   const renderRemoteTreeNode = (
     nodePath: string,
     depth: number,
-    isRoot = false
+    isRoot = false,
+    isSymlink = false
   ): React.ReactNode => {
     const expanded = remoteExpanded.has(nodePath);
     const selected = remotePath === nodePath;
@@ -1356,13 +1433,19 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           >
             {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </button>
-          <Folder size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          {isSymlink ? (
+            <FolderSymlink size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          ) : (
+            <Folder size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          )}
           <span className="sftp-tree-label" title={nodePath}>
             {label}
           </span>
         </div>
         {expanded &&
-          children.map((child) => renderRemoteTreeNode(child.path, depth + 1))}
+          children.map((child) =>
+            renderRemoteTreeNode(child.path, depth + 1, false, child.is_symlink)
+          )}
       </div>
     );
   };
@@ -1889,10 +1972,17 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     >
                       <div className="sftp-name-cell">
                         {entry.is_dir ? (
-                          <Folder
-                            size={14}
-                            style={{ color: 'var(--accent)', flexShrink: 0 }}
-                          />
+                          entry.is_symlink ? (
+                            <FolderSymlink
+                              size={14}
+                              style={{ color: 'var(--accent)', flexShrink: 0 }}
+                            />
+                          ) : (
+                            <Folder
+                              size={14}
+                              style={{ color: 'var(--accent)', flexShrink: 0 }}
+                            />
+                          )
                         ) : (
                           <FileIcon size={14} style={{ flexShrink: 0 }} />
                         )}
@@ -2343,10 +2433,17 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     >
                       <div className="sftp-name-cell">
                         {entry.is_dir ? (
-                          <Folder
-                            size={14}
-                            style={{ color: 'var(--accent)', flexShrink: 0 }}
-                          />
+                          entry.is_symlink ? (
+                            <FolderSymlink
+                              size={14}
+                              style={{ color: 'var(--accent)', flexShrink: 0 }}
+                            />
+                          ) : (
+                            <Folder
+                              size={14}
+                              style={{ color: 'var(--accent)', flexShrink: 0 }}
+                            />
+                          )
                         ) : (
                           <FileIcon size={14} style={{ flexShrink: 0 }} />
                         )}
@@ -2517,56 +2614,81 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                   </td>
                 </tr>
               ) : (
-                displayedJobs.map((job) => (
-                  <tr
-                    key={job.id}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setContextMenu({
-                        kind: 'queue-row',
-                        x: e.clientX,
-                        y: e.clientY,
-                        job,
-                      });
-                    }}
-                  >
-                    <td title={job.localPath}>{job.localPath}</td>
-                    <td style={{ textAlign: 'center' }}>
-                      {job.direction === 'upload' ? (
-                        <ArrowRight size={13} style={{ color: 'var(--accent)' }} />
-                      ) : (
-                        <ArrowLeft size={13} style={{ color: '#22c55e' }} />
+                displayedJobs.map((job) => {
+                  const prog =
+                    job.status === 'active' ? progressByJobId[job.id] : undefined;
+                  const totalBytes = prog?.total || job.size;
+                  const transferredBytes = prog?.transferred ?? 0;
+                  const pct = getProgressPercent(transferredBytes, totalBytes);
+                  return (
+                    <React.Fragment key={job.id}>
+                      <tr
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setContextMenu({
+                            kind: 'queue-row',
+                            x: e.clientX,
+                            y: e.clientY,
+                            job,
+                          });
+                        }}
+                      >
+                        <td title={job.localPath}>{job.localPath}</td>
+                        <td style={{ textAlign: 'center' }}>
+                          {job.direction === 'upload' ? (
+                            <ArrowRight size={13} style={{ color: 'var(--accent)' }} />
+                          ) : (
+                            <ArrowLeft size={13} style={{ color: '#22c55e' }} />
+                          )}
+                        </td>
+                        <td title={job.remotePath}>{job.remotePath}</td>
+                        <td>{formatSize(job.size, sizeUnit)}</td>
+                        <td>
+                          <span className={`sftp-tx-status status-${job.status === 'active' ? 'pending' : job.status === 'queued' ? 'pending' : job.status}`}>
+                            {job.status === 'queued'
+                              ? t('sftpStatusQueued')
+                              : job.status === 'active'
+                                ? t('sftpStatusActive')
+                                : job.status === 'success'
+                                  ? t('sftpHistorySuccess')
+                                  : job.status === 'skipped'
+                                    ? t('sftpStatusSkipped')
+                                    : t('sftpHistoryFailed')}
+                          </span>
+                          {job.error && (
+                            <span
+                              style={{
+                                marginLeft: 6,
+                                fontSize: 11,
+                                color: 'var(--danger)',
+                              }}
+                              title={job.error}
+                            >
+                              ({job.error})
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                      {job.status === 'active' && (
+                        <tr className="sftp-progress-subrow">
+                          <td colSpan={5}>
+                            <div className="sftp-progress-wrap">
+                              <div className="sftp-progress-track">
+                                <div
+                                  className="sftp-progress-fill"
+                                  style={{ width: `${pct.toFixed(1)}%` }}
+                                />
+                              </div>
+                              <span className="sftp-progress-text">
+                                {`${pct.toFixed(1)}% ${formatTransferBytes(transferredBytes)}/${formatTransferBytes(totalBytes)} (${formatTransferSpeed(prog?.bytesPerSec ?? 0)})`}
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                    <td title={job.remotePath}>{job.remotePath}</td>
-                    <td>{formatSize(job.size, sizeUnit)}</td>
-                    <td>
-                      <span className={`sftp-tx-status status-${job.status === 'active' ? 'pending' : job.status === 'queued' ? 'pending' : job.status}`}>
-                        {job.status === 'queued'
-                          ? t('sftpStatusQueued')
-                          : job.status === 'active'
-                            ? t('sftpStatusActive')
-                            : job.status === 'success'
-                              ? t('sftpHistorySuccess')
-                              : job.status === 'skipped'
-                                ? t('sftpStatusSkipped')
-                                : t('sftpHistoryFailed')}
-                      </span>
-                      {job.error && (
-                        <span
-                          style={{
-                            marginLeft: 6,
-                            fontSize: 11,
-                            color: 'var(--danger)',
-                          }}
-                          title={job.error}
-                        >
-                          ({job.error})
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                    </React.Fragment>
+                  );
+                })
               )}
             </tbody>
           </table>

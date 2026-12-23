@@ -2,7 +2,10 @@ use crate::backend::{SessionBackend, SessionError};
 use crate::backends::{
     ftp::FtpClient,
     pty::PtyBackend,
-    sftp::{stream_download_to_local, stream_upload_from_path, ActiveChunkedUpload, SftpClient},
+    sftp::{
+        stream_download_to_local_with_progress, stream_upload_from_path_with_progress,
+        ActiveChunkedUpload, SftpClient, TransferProgressCallback,
+    },
     ssh::SshBackend,
     telnet::TelnetBackend,
 };
@@ -629,8 +632,29 @@ impl SessionManager {
         local_path: &Path,
         is_dir: bool,
     ) -> Result<u64, SessionError> {
+        self.sftp_download_to_path_with_progress(id, remote_path, local_path, is_dir, 0, None)
+            .await
+    }
+
+    pub async fn sftp_download_to_path_with_progress(
+        &self,
+        id: SessionId,
+        remote_path: &str,
+        local_path: &Path,
+        is_dir: bool,
+        expected_total: u64,
+        on_progress: Option<TransferProgressCallback>,
+    ) -> Result<u64, SessionError> {
         if let Some(ftp) = self.get_ftp(id) {
-            return ftp.download_to_local(remote_path, local_path, is_dir).await;
+            return ftp
+                .download_to_local_with_progress(
+                    remote_path,
+                    local_path,
+                    is_dir,
+                    expected_total,
+                    on_progress,
+                )
+                .await;
         }
         let backend = self
             .sessions
@@ -638,13 +662,26 @@ impl SessionManager {
             .map(|e| Arc::clone(&e.backend))
             .ok_or(SessionError::NotFound(id))?;
         if let Ok(transfer_session) = backend.open_sftp_transfer_session().await {
-            return stream_download_to_local(&transfer_session, remote_path, local_path, is_dir)
-                .await;
+            return stream_download_to_local_with_progress(
+                &transfer_session,
+                remote_path,
+                local_path,
+                is_dir,
+                expected_total,
+                on_progress,
+            )
+            .await;
         }
         backend
             .sftp()
             .await?
-            .download_to_local(remote_path, local_path, is_dir)
+            .download_to_local_with_progress(
+                remote_path,
+                local_path,
+                is_dir,
+                expected_total,
+                on_progress,
+            )
             .await
     }
 
@@ -654,8 +691,21 @@ impl SessionManager {
         local_path: &Path,
         remote_path: &str,
     ) -> Result<u64, SessionError> {
+        self.sftp_upload_from_path_with_progress(id, local_path, remote_path, None)
+            .await
+    }
+
+    pub async fn sftp_upload_from_path_with_progress(
+        &self,
+        id: SessionId,
+        local_path: &Path,
+        remote_path: &str,
+        on_progress: Option<TransferProgressCallback>,
+    ) -> Result<u64, SessionError> {
         if let Some(ftp) = self.get_ftp(id) {
-            return ftp.upload_from_local(local_path, remote_path).await;
+            return ftp
+                .upload_from_local_with_progress(local_path, remote_path, on_progress)
+                .await;
         }
         let backend = self
             .sessions
@@ -663,12 +713,18 @@ impl SessionManager {
             .map(|e| Arc::clone(&e.backend))
             .ok_or(SessionError::NotFound(id))?;
         if let Ok(transfer_session) = backend.open_sftp_transfer_session().await {
-            return stream_upload_from_path(&transfer_session, local_path, remote_path).await;
+            return stream_upload_from_path_with_progress(
+                &transfer_session,
+                local_path,
+                remote_path,
+                on_progress,
+            )
+            .await;
         }
         backend
             .sftp()
             .await?
-            .upload_from_local(local_path, remote_path)
+            .upload_from_local_with_progress(local_path, remote_path, on_progress)
             .await
     }
 
@@ -732,6 +788,15 @@ impl SessionManager {
     }
 
     pub async fn sftp_upload_chunk_finish(&self, transfer_id: &str) -> Result<(), SessionError> {
+        self.sftp_upload_chunk_finish_with_progress(transfer_id, None)
+            .await
+    }
+
+    pub async fn sftp_upload_chunk_finish_with_progress(
+        &self,
+        transfer_id: &str,
+        on_progress: Option<TransferProgressCallback>,
+    ) -> Result<(), SessionError> {
         let (_, holder) = self
             .active_uploads
             .remove(transfer_id)
@@ -749,7 +814,10 @@ impl SessionManager {
                     file.flush().await?;
                     drop(file);
                     let res = match self.get_ftp(session_id) {
-                        Some(ftp) => ftp.upload_from_local(&temp_path, &remote_path).await.map(|_| ()),
+                        Some(ftp) => ftp
+                            .upload_from_local_with_progress(&temp_path, &remote_path, on_progress)
+                            .await
+                            .map(|_| ()),
                         None => Err(SessionError::NotFound(session_id)),
                     };
                     let _ = tokio::fs::remove_file(&temp_path).await;

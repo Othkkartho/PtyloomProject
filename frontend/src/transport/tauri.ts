@@ -24,6 +24,7 @@ import type {
   SftpSessionInfo,
   SftpWindowMeta,
   TerminalSize,
+  TransferProgressEvent,
   TreeReorderRequest,
   UpdateCheckResult,
   WorkspaceState,
@@ -227,13 +228,17 @@ export class TauriTransport implements AppTransport {
     sessionId: SessionId,
     remotePath: string,
     localPath: string,
-    isDir: boolean
+    isDir: boolean,
+    transferId?: string,
+    expectedTotal?: number
   ): Promise<number> {
     return invoke<number>('sftp_download_to_path', {
       sessionId,
       remotePath,
       localPath,
       isDir,
+      transferId: transferId ?? null,
+      expectedTotal: expectedTotal ?? null,
     });
   }
 
@@ -344,12 +349,14 @@ export class TauriTransport implements AppTransport {
   async sftpUploadFromPath(
     sessionId: SessionId,
     localPath: string,
-    remotePath: string
+    remotePath: string,
+    transferId?: string
   ): Promise<number> {
     return invoke<number>('sftp_upload_from_path', {
       sessionId,
       localPath,
       remotePath,
+      transferId: transferId ?? null,
     });
   }
 
@@ -475,6 +482,10 @@ export class TauriTransport implements AppTransport {
     return invoke<string>('get_app_version');
   }
 
+  async openExternalUrl(url: string): Promise<void> {
+    await invoke('open_external_url', { url });
+  }
+
   async isStoreManagedInstall(): Promise<boolean> {
     return invoke<boolean>('is_store_managed_install');
   }
@@ -495,6 +506,7 @@ export class TauriTransport implements AppTransport {
   ): Promise<() => void> {
     const events: HostMenuEvent[] = [
       'open-user-manual',
+      'open-about',
       'open-settings',
       'open-quick-ssh',
       'save-bookmark-from-pane',
@@ -533,6 +545,14 @@ export class TauriTransport implements AppTransport {
     handler: (meta: DualSftpWindowMeta) => void
   ): Promise<() => void> {
     return listen<DualSftpWindowMeta>('dual-sftp-meta-updated', (ev) =>
+      handler(ev.payload)
+    );
+  }
+
+  async onTransferProgress(
+    handler: (event: TransferProgressEvent) => void
+  ): Promise<() => void> {
+    return listen<TransferProgressEvent>('sftp-transfer-progress', (ev) =>
       handler(ev.payload)
     );
   }

@@ -4,11 +4,13 @@ import {
   buildBookmarkBundleFromParsedSessions,
   clampFolderSegments,
   decodeTextBytes,
+  getDefaultImportFolderName,
   normalizeEncodingName,
   parseExternalImportFiles,
   parsePuttyRegExport,
   parsePuttySessionFile,
   parseXshellSession,
+  wrapBundleInImportFolder,
 } from '../src/utils/sessionImporter.ts';
 
 function toUtf8Bytes(text) {
@@ -194,4 +196,93 @@ test('parseExternalImportFiles auto-detects Ptyloom JSON, Xshell .xsh, and UTF-1
   assert.equal(res.detectedSource, 'putty');
   assert.equal(res.bundle.bookmarks.length, 1);
   assert.equal(res.bundle.bookmarks[0].name, 'MyBox');
+});
+
+test('parseXshellSession handles BOM, mixed-case [Connection], SFTP, and FTP', () => {
+  const sftpXsh = `\uFEFF[Connection]\r\nProtocol=SFTP\r\nHost=sftp.example.com\r\n[Connection:Authentication]\r\nUserName=alice\r\n`;
+  const parsedSftp = parseXshellSession(sftpXsh, 'Files/sftp-box.xsh');
+  assert.ok(parsedSftp);
+  assert.equal(parsedSftp.protocol, 'ssh');
+  assert.equal(parsedSftp.port, 22);
+  assert.equal(parsedSftp.username, 'alice');
+
+  const ftpXsh = `[connection]\nprotocol=FTP\nhost=ftp.example.com\n`;
+  const parsedFtp = parseXshellSession(ftpXsh, 'ftp-box.xsh');
+  assert.ok(parsedFtp);
+  assert.equal(parsedFtp.protocol, 'ftp');
+  assert.equal(parsedFtp.port, 21);
+
+  const res = parseExternalImportFiles(
+    [{ relativePath: 'mixed.txt', bytes: toUtf8Bytes(sftpXsh) }],
+    { sourceFormat: 'xshell', existingBookmarks: [], mode: 'new_folder' },
+  );
+  assert.equal(res.detectedSource, 'xshell');
+  assert.equal(res.bundle.bookmarks.length, 1);
+});
+
+test('getDefaultImportFolderName and wrapBundleInImportFolder clamp depth and disambiguate names', () => {
+  assert.equal(getDefaultImportFolderName('xshell'), 'xshell_import');
+  assert.equal(getDefaultImportFolderName('putty'), 'putty_import');
+  assert.equal(getDefaultImportFolderName('ptyloom'), 'ptyloom_import');
+
+  const baseBundle = {
+    version: 1,
+    exported_at: '2026-12-23T00:00:00Z',
+    folders: [
+      { id: 'f1', parent_id: null, name: 'L1', sort_order: 0 },
+      { id: 'f2', parent_id: 'f1', name: 'L2', sort_order: 0 },
+      { id: 'f3', parent_id: 'f2', name: 'L3', sort_order: 0 },
+    ],
+    bookmarks: [
+      {
+        id: 'b1',
+        folder_id: 'f3',
+        name: 'web01',
+        protocol: 'ssh',
+        host: '10.0.0.1',
+        port: 22,
+        port_forwards: [],
+        notes: '',
+      },
+      {
+        id: 'b2',
+        folder_id: null,
+        name: 'root-box',
+        protocol: 'ssh',
+        host: '10.0.0.2',
+        port: 22,
+        port_forwards: [],
+        notes: '',
+      },
+    ],
+  };
+
+  const wrapped = wrapBundleInImportFolder(
+    baseBundle,
+    'xshell_import',
+    [{ id: 'existing-root', parent_id: null, name: 'xshell_import', sort_order: 0 }],
+    [
+      {
+        id: 'existing-bm',
+        folder_id: null,
+        name: 'web01',
+        protocol: 'ssh',
+        port_forwards: [],
+        notes: '',
+      },
+    ],
+  );
+
+  const newRoot = wrapped.folders.find((f) => f.parent_id === null);
+  assert.ok(newRoot);
+  assert.equal(newRoot.name, 'xshell_import (2)');
+  assert.equal(wrapped.folders.length, 3);
+  assert.equal(wrapped.folders[1].name, 'L1');
+  assert.equal(wrapped.folders[1].parent_id, newRoot.id);
+  assert.equal(wrapped.folders[2].name, 'L2 / L3');
+  assert.equal(wrapped.folders[2].parent_id, wrapped.folders[1].id);
+  assert.notEqual(wrapped.bookmarks[0].id, 'b1');
+  assert.equal(wrapped.bookmarks[0].name, 'web01 (2)');
+  assert.equal(wrapped.bookmarks[0].folder_id, wrapped.folders[2].id);
+  assert.equal(wrapped.bookmarks[1].folder_id, newRoot.id);
 });

@@ -193,7 +193,7 @@ jobs:
           ICONSET="staging/AppIcon.iconset"
           rm -rf "${ICONSET}"
           mkdir -p "${ICONSET}"
-          SRC_ICON="apps/desktop/src-tauri/icons/128x128@2x.png"
+          SRC_ICON="apps/desktop/src-tauri/icons/icon-1024.png"
           sips -z 16 16     "${SRC_ICON}" --out "${ICONSET}/icon_16x16.png" >/dev/null
           sips -z 32 32     "${SRC_ICON}" --out "${ICONSET}/icon_16x16@2x.png" >/dev/null
           sips -z 32 32     "${SRC_ICON}" --out "${ICONSET}/icon_32x32.png" >/dev/null
@@ -203,8 +203,9 @@ jobs:
           sips -z 256 256   "${SRC_ICON}" --out "${ICONSET}/icon_256x256.png" >/dev/null
           sips -z 512 512   "${SRC_ICON}" --out "${ICONSET}/icon_256x256@2x.png" >/dev/null
           sips -z 512 512   "${SRC_ICON}" --out "${ICONSET}/icon_512x512.png" >/dev/null
-          sips -z 512 512   "${SRC_ICON}" --out "${ICONSET}/icon_512x512@2x.png" >/dev/null
-          iconutil -c icns "${ICONSET}" -o "${APP}/Contents/Resources/AppIcon.icns" || cp apps/desktop/src-tauri/icons/icon.png "${APP}/Contents/Resources/icon.png"
+          sips -z 1024 1024 "${SRC_ICON}" --out "${ICONSET}/icon_512x512@2x.png" >/dev/null
+          iconutil -c icns "${ICONSET}" -o "${APP}/Contents/Resources/AppIcon.icns"
+          test -s "${APP}/Contents/Resources/AppIcon.icns"
 
           cat > "${APP}/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -217,7 +218,8 @@ jobs:
             <key>CFBundleVersion</key><string>${VERSION}</string>
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>CFBundleExecutable</key><string>ptyloom-desktop</string>
-            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+            <key>CFBundleIconName</key><string>AppIcon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>LSArchitecturePriority</key>
             <array>
@@ -231,11 +233,12 @@ jobs:
           PLIST
           printf 'APPL????' > "${APP}/Contents/PkgInfo"
           cp README.md LICENSE "${STAGE}/"
-          ln -s /Applications "${STAGE}/Applications"
           xattr -cr "${STAGE}"
           codesign --force --deep --sign - --identifier "dev.ptyloom.terminal" "${APP}"
           codesign --force --sign - "${STAGE}/uninstaller"
           codesign --verify --deep --strict --verbose=2 "${APP}"
+          COPYFILE_DISABLE=1 tar -czf "artifacts/${PKG}.tar.gz" -C staging "${PKG}"
+          ln -s /Applications "${STAGE}/Applications"
           hdiutil create \
             -volname "Ptyloom Terminal v${VERSION}" \
             -srcfolder "${STAGE}" \
@@ -284,7 +287,7 @@ jobs:
               "## 실행 방법",
               "- **Windows (`x86_64`)**: 설치형 `ptyloom-" + tag + "-windows-x86_64.msi` (Microsoft Store MSIX 변환 호환) 또는 포터블 `ptyloom-" + tag + "-windows-x86_64.zip` (`ptyloom.exe`, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
               "- **Windows (`arm64`)**: 설치형 `ptyloom-" + tag + "-windows-arm64.msi` (Microsoft Store MSIX 변환 호환) 또는 포터블 `ptyloom-" + tag + "-windows-arm64.zip` (`ptyloom.exe`, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
-              "- **macOS Universal (`arm64` + `x86_64`, Apple Silicon & Intel)**: `ptyloom-" + tag + "-macos-universal.dmg`를 열어 `Ptyloom Terminal.app`을 Applications로 드래그하여 실행 (Ad-hoc 서명 적용 — 최초 실행 시 경고가 뜨면 **시스템 설정 → 개인정보 보호 및 보안 → \"확인 없이 열기\"**로 실행 허용, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)"
+              "- **macOS Universal (`arm64` + `x86_64`, Apple Silicon & Intel)**: 설치형 `ptyloom-" + tag + "-macos-universal.dmg`를 열어 `Ptyloom Terminal.app`을 Applications로 드래그하여 실행하거나, 자동 업데이트용 아카이브 `ptyloom-" + tag + "-macos-universal.tar.gz` 사용 (Ad-hoc 서명 적용 — 최초 실행 시 경고가 뜨면 **시스템 설정 → 개인정보 보호 및 보안 → \"확인 없이 열기\"**로 실행 허용, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)"
             ].join("\n");
             fs.writeFileSync("release-notes.md", section + "\n" + usage + "\n");
           '

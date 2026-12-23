@@ -160,12 +160,29 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
     }
   };
 
+  const isMultiBookmarkDrag =
+    draggingItem?.kind === 'bookmark' &&
+    (draggingItem.bookmarks?.length ?? 1) > 1;
+  const multiBookmarkCount =
+    draggingItem?.kind === 'bookmark'
+      ? draggingItem.bookmarks?.length ?? 1
+      : 0;
   const zoneLabel: Record<DropZone, string> = {
-    left: t('zoneLeft'),
-    right: t('zoneRight'),
-    top: t('zoneTop'),
-    bottom: t('zoneBottom'),
-    center: t('zoneCenter'),
+    left: isMultiBookmarkDrag
+      ? t('openSelectedSessionsDrop', { count: multiBookmarkCount })
+      : t('zoneLeft'),
+    right: isMultiBookmarkDrag
+      ? t('openSelectedSessionsDrop', { count: multiBookmarkCount })
+      : t('zoneRight'),
+    top: isMultiBookmarkDrag
+      ? t('openSelectedSessionsDrop', { count: multiBookmarkCount })
+      : t('zoneTop'),
+    bottom: isMultiBookmarkDrag
+      ? t('openSelectedSessionsDrop', { count: multiBookmarkCount })
+      : t('zoneBottom'),
+    center: isMultiBookmarkDrag
+      ? t('openSelectedSessionsDrop', { count: multiBookmarkCount })
+      : t('zoneCenter'),
   };
 
   const handleDragOver = (e: React.DragEvent) => {

@@ -105,6 +105,7 @@ pub struct BookmarkExportBundle {
 #[serde(rename_all = "snake_case")]
 pub enum ImportMode {
     #[default]
+    NewFolder,
     Merge,
     Replace,
 }
@@ -231,7 +232,7 @@ impl Default for AppSettings {
             font_family: "\"Cascadia Code\", \"JetBrainsMono Nerd Font\", \"FiraCode Nerd Font\", monospace".into(),
             font_size: 14,
             ligatures: true,
-            cursor_style: "block".into(),
+            cursor_style: "bar".into(),
             cursor_blink: true,
             scrollback: 10000,
             confirm_on_close: true,
@@ -356,6 +357,7 @@ mod tests {
         assert_eq!(settings.theme, "tokyo-night");
         assert_eq!(settings.language, "en");
         assert_eq!(settings.font_size, 14);
+        assert_eq!(settings.cursor_style, "bar");
         assert!(settings.confirm_on_close);
         assert!(settings.copy_on_select);
         assert!(settings.right_click_paste);

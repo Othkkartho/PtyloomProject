@@ -22,6 +22,7 @@ import type {
   SftpSessionInfo,
   SftpWindowMeta,
   TerminalSize,
+  TransferProgressEvent,
   TreeReorderRequest,
   UpdateCheckResult,
   WorkspaceState,
@@ -83,7 +84,9 @@ export interface AppTransport {
     sessionId: SessionId,
     remotePath: string,
     localPath: string,
-    isDir: boolean
+    isDir: boolean,
+    transferId?: string,
+    expectedTotal?: number
   ): Promise<number>;
   sftpUpload(sessionId: SessionId, path: string, data: Uint8Array): Promise<void>;
   sftpMkdir(sessionId: SessionId, path: string): Promise<void>;
@@ -118,7 +121,8 @@ export interface AppTransport {
   sftpUploadFromPath(
     sessionId: SessionId,
     localPath: string,
-    remotePath: string
+    remotePath: string,
+    transferId?: string
   ): Promise<number>;
   sftpUploadChunkBegin(sessionId: SessionId, remotePath: string): Promise<string>;
   sftpUploadChunkWrite(transferId: string, chunkB64: string): Promise<void>;
@@ -159,6 +163,7 @@ export interface AppTransport {
   readImportFolderFiles(dirPath: string): Promise<ImportedRawFile[]>;
   readPuttyRegistrySessions(): Promise<string>;
   getAppVersion(): Promise<string>;
+  openExternalUrl?(url: string): Promise<void>;
   isStoreManagedInstall(): Promise<boolean>;
   checkForUpdates(): Promise<UpdateCheckResult>;
   installAppUpdate(downloadUrl: string, assetName: string): Promise<void>;
@@ -169,5 +174,8 @@ export interface AppTransport {
   onSftpSessionClosed?(handler: (sessionId: SessionId) => void): Promise<() => void>;
   onDualSftpMetaUpdated?(
     handler: (meta: DualSftpWindowMeta) => void
+  ): Promise<() => void>;
+  onTransferProgress?(
+    handler: (event: TransferProgressEvent) => void
   ): Promise<() => void>;
 }

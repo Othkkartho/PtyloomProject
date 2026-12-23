@@ -310,24 +310,74 @@ impl StorageRepository {
     }
 
     pub fn delete_folder(&self, folder_id: &str) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
-        let parent_id: Option<String> = conn
-            .query_row(
-                "SELECT parent_id FROM folders WHERE id = ?1",
-                params![folder_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
-        conn.execute(
-            "UPDATE bookmarks SET folder_id = ?1 WHERE folder_id = ?2",
-            params![parent_id, folder_id],
-        )?;
-        conn.execute(
-            "UPDATE folders SET parent_id = ?1 WHERE parent_id = ?2",
-            params![parent_id, folder_id],
-        )?;
-        conn.execute("DELETE FROM folders WHERE id = ?1", params![folder_id])?;
+        let deleted_bookmark_ids: Vec<String> = {
+            let mut conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+            let mut children_by_parent: HashMap<String, Vec<String>> = HashMap::new();
+            {
+                let mut stmt = conn.prepare("SELECT id, parent_id FROM folders")?;
+                let rows = stmt.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })?;
+                for row in rows {
+                    let (id, parent_id) = row?;
+                    if let Some(pid) = parent_id {
+                        children_by_parent.entry(pid).or_default().push(id);
+                    }
+                }
+            }
+
+            let mut to_delete_folders: Vec<String> = Vec::new();
+            let mut folder_set: HashSet<String> = HashSet::new();
+            let mut queue: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+            folder_set.insert(folder_id.to_string());
+            queue.push_back(folder_id.to_string());
+
+            while let Some(current) = queue.pop_front() {
+                to_delete_folders.push(current.clone());
+                if let Some(children) = children_by_parent.get(&current) {
+                    for child in children {
+                        if folder_set.insert(child.clone()) {
+                            queue.push_back(child.clone());
+                        }
+                    }
+                }
+            }
+
+            let tx = conn.transaction()?;
+            let mut bm_ids: Vec<String> = Vec::new();
+            let mut cred_ids: Vec<String> = Vec::new();
+            {
+                let mut stmt = tx.prepare("SELECT id, credential_id FROM bookmarks WHERE folder_id = ?1")?;
+                for fid in &to_delete_folders {
+                    let rows = stmt.query_map(params![fid], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                    })?;
+                    for row in rows {
+                        let (bm_id, cred_id) = row?;
+                        bm_ids.push(bm_id);
+                        if let Some(cid) = cred_id {
+                            cred_ids.push(cid);
+                        }
+                    }
+                }
+            }
+
+            for bm_id in &bm_ids {
+                tx.execute("DELETE FROM bookmarks WHERE id = ?1", params![bm_id])?;
+            }
+            for cid in &cred_ids {
+                tx.execute("DELETE FROM secrets WHERE id = ?1", params![cid])?;
+            }
+            for fid in &to_delete_folders {
+                tx.execute("DELETE FROM folders WHERE id = ?1", params![fid])?;
+            }
+            tx.commit()?;
+            bm_ids
+        };
+
+        for bm_id in deleted_bookmark_ids {
+            let _ = self.set_sftp_last_local_dir(&format!("bookmark:{bm_id}"), None);
+        }
         Ok(())
     }
 
@@ -1201,7 +1251,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_folders_crud_and_reparent_on_delete() {
+    fn nested_folders_crud_and_cascade_delete() {
         let repo = StorageRepository::open_in_memory().unwrap();
         repo.upsert_folder(&Folder {
             id: "root".into(),
@@ -1226,6 +1276,22 @@ mod tests {
         .unwrap();
         repo.upsert_bookmark(
             &Bookmark {
+                id: "bm-root-sibling".into(),
+                folder_id: Some("root".into()),
+                name: "Root Sibling".into(),
+                protocol: "ssh".into(),
+                host: Some("192.168.0.5".into()),
+                port: Some(22),
+                username: Some("test".into()),
+                auth_type: Some("password".into()),
+                encoding: "utf-8".into(),
+                ..Default::default()
+            },
+            Some("root-pw"),
+        )
+        .unwrap();
+        repo.upsert_bookmark(
+            &Bookmark {
                 id: "bm-nested".into(),
                 folder_id: Some("child".into()),
                 name: "Nested SSH".into(),
@@ -1246,16 +1312,61 @@ mod tests {
                 keepalive_interval_secs: None,
                 ..Default::default()
             },
-            None,
+            Some("child-pw"),
         )
         .unwrap();
+        repo.upsert_bookmark(
+            &Bookmark {
+                id: "bm-grandchild".into(),
+                folder_id: Some("grandchild".into()),
+                name: "Grandchild SSH".into(),
+                protocol: "ssh".into(),
+                host: Some("192.168.0.20".into()),
+                port: Some(22),
+                username: Some("test".into()),
+                auth_type: Some("password".into()),
+                encoding: "utf-8".into(),
+                ..Default::default()
+            },
+            Some("grandchild-pw"),
+        )
+        .unwrap();
+        repo.set_sftp_last_local_dir("bookmark:bm-nested", Some("/tmp/nested"))
+            .unwrap();
+        repo.set_sftp_last_local_dir("bookmark:bm-grandchild", Some("/tmp/grandchild"))
+            .unwrap();
+        repo.set_sftp_last_local_dir("bookmark:bm-root-sibling", Some("/tmp/root"))
+            .unwrap();
 
         repo.delete_folder("child").unwrap();
+
         let tree = repo.list_tree().unwrap();
-        let grandchild = tree.folders.iter().find(|f| f.id == "grandchild").unwrap();
-        assert_eq!(grandchild.parent_id.as_deref(), Some("root"));
-        let bm = tree.bookmarks.iter().find(|b| b.id == "bm-nested").unwrap();
-        assert_eq!(bm.folder_id.as_deref(), Some("root"));
+        assert_eq!(tree.folders.len(), 1);
+        assert_eq!(tree.folders[0].id, "root");
+        assert_eq!(tree.bookmarks.len(), 1);
+        assert_eq!(tree.bookmarks[0].id, "bm-root-sibling");
+
+        let secrets_count: i64 = {
+            let conn = repo.conn.lock().unwrap();
+            conn.query_row("SELECT COUNT(*) FROM secrets", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(secrets_count, 1);
+
+        assert_eq!(
+            repo.get_sftp_last_local_dir("bookmark:bm-nested").unwrap(),
+            None
+        );
+        assert_eq!(
+            repo.get_sftp_last_local_dir("bookmark:bm-grandchild").unwrap(),
+            None
+        );
+        assert_eq!(
+            repo.get_sftp_last_local_dir("bookmark:bm-root-sibling")
+                .unwrap()
+                .as_deref(),
+            Some("/tmp/root")
+        );
     }
 
     #[test]

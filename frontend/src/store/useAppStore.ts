@@ -82,7 +82,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   font_family: '"Cascadia Code", monospace',
   font_size: 14,
   ligatures: true,
-  cursor_style: 'block',
+  cursor_style: 'bar',
   cursor_blink: true,
   scrollback: 10000,
   confirm_on_close: true,
@@ -177,6 +177,13 @@ export function canDropOnPane(
   }
 
   if (payload.kind === 'bookmark') {
+    const list =
+      payload.bookmarks && payload.bookmarks.length > 0
+        ? payload.bookmarks
+        : [payload.bookmark];
+    if (list.length > 1) {
+      return { allowed: true };
+    }
     if (zone === 'center') return { allowed: false };
     const bmProto = payload.bookmark.protocol as string;
     if (bmProto === 'ftp' || bmProto === 'ftps') {
@@ -524,6 +531,7 @@ interface AppState {
 
   // Modals, password prompt, close confirmation & search
   settingsOpen: boolean;
+  aboutOpen: boolean;
   manualOpen: boolean;
   manualSectionId: string;
   quickConnectOpen: boolean;
@@ -610,6 +618,7 @@ interface AppState {
 
   // Modals & SSH Quick Password Prompt
   setSettingsOpen: (open: boolean) => void;
+  setAboutOpen: (open: boolean) => void;
   openManual: (sectionId?: string) => void;
   setManualOpen: (open: boolean) => void;
   setManualSection: (sectionId: string) => void;
@@ -663,6 +672,7 @@ interface AppState {
     mode: ImportMode
   ) => Promise<BookmarkImportResult>;
   connectBookmark: (bookmark: Bookmark) => Promise<void>;
+  connectBookmarks: (bookmarks: Bookmark[]) => Promise<void>;
   connectBookmarkSftp: (bookmark: Bookmark) => Promise<void>;
   openFtpTab: (bookmark: Bookmark, passwordOverride?: string | null) => Promise<void>;
   openFtpDirectTab: (config: FtpConnectionConfig, title?: string) => Promise<void>;
@@ -845,6 +855,7 @@ export const useAppStore = create<AppState>((set, get) => {
     broadcastMode: 'visible',
 
     settingsOpen: false,
+    aboutOpen: false,
     manualOpen: false,
     manualSectionId: 'getting-started',
     quickConnectOpen: false,
@@ -1208,6 +1219,7 @@ export const useAppStore = create<AppState>((set, get) => {
         s.pendingClose ||
         s.pendingDelete ||
         s.settingsOpen ||
+        s.aboutOpen ||
         s.manualOpen ||
         s.quickConnectOpen ||
         s.quickSshModal ||
@@ -1646,6 +1658,14 @@ export const useAppStore = create<AppState>((set, get) => {
       }
 
       if (payload.kind === 'bookmark') {
+        const list =
+          payload.bookmarks && payload.bookmarks.length > 0
+            ? payload.bookmarks
+            : [payload.bookmark];
+        if (list.length > 1) {
+          await get().connectBookmarks(list);
+          return;
+        }
         if (bookmarkNeedsPasswordPrompt(payload.bookmark)) {
           set({
             quickSshModal: {
@@ -1947,6 +1967,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setSettingsOpen: (open) => set({ settingsOpen: open }),
+    setAboutOpen: (open) => set({ aboutOpen: open }),
     openManual: (sectionId) =>
       set((s) => ({
         manualOpen: true,
@@ -2448,9 +2469,22 @@ export const useAppStore = create<AppState>((set, get) => {
 
     requestDeleteFolder: (folder) => {
       const tree = get().bookmarkTree;
-      const childCount =
-        tree.folders.filter((f) => f.parent_id === folder.id).length +
-        tree.bookmarks.filter((b) => b.folder_id === folder.id).length;
+      const folderIds = new Set<string>([folder.id]);
+      const queue: string[] = [folder.id];
+      while (queue.length > 0) {
+        const currentId = queue.shift()!;
+        for (const f of tree.folders) {
+          if (f.parent_id === currentId && !folderIds.has(f.id)) {
+            folderIds.add(f.id);
+            queue.push(f.id);
+          }
+        }
+      }
+      const descendantFolderCount = Math.max(0, folderIds.size - 1);
+      const descendantBookmarkCount = tree.bookmarks.filter(
+        (b) => b.folder_id !== null && folderIds.has(b.folder_id)
+      ).length;
+      const childCount = descendantFolderCount + descendantBookmarkCount;
       set({
         pendingDelete: {
           kind: 'folder',
@@ -2803,6 +2837,25 @@ export const useAppStore = create<AppState>((set, get) => {
         rows: 30,
       });
       get().openSessionTab(bookmark.name, cfg, bookmark.id);
+    },
+
+    connectBookmarks: async (bookmarks) => {
+      if (bookmarks.length === 0) return;
+      if (bookmarks.length === 1) {
+        await get().connectBookmark(bookmarks[0]);
+        return;
+      }
+      let firstNeedingPassword: Bookmark | null = null;
+      for (const bm of bookmarks) {
+        if (bookmarkNeedsPasswordPrompt(bm)) {
+          if (!firstNeedingPassword) firstNeedingPassword = bm;
+          continue;
+        }
+        await get().connectBookmark(bm);
+      }
+      if (firstNeedingPassword) {
+        await get().connectBookmark(firstNeedingPassword);
+      }
     },
 
     connectBookmarkSftp: async (bookmark) => {

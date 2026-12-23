@@ -12,17 +12,29 @@ export const UserManualModal: React.FC = () => {
     manualSectionId,
     setManualOpen,
     setManualSection,
+    transport,
   } = useAppStore();
   const [filter, setFilter] = useState('');
+  const [appVersion, setAppVersion] = useState('0.10.1');
 
   React.useEffect(() => {
     if (!manualOpen) return;
+    let active = true;
+    void transport
+      .getAppVersion()
+      .then((v) => {
+        if (active && v) setAppVersion(v);
+      })
+      .catch(() => {});
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setManualOpen(false);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [manualOpen, setManualOpen]);
+    return () => {
+      active = false;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [manualOpen, setManualOpen, transport]);
 
   const sections = useMemo(() => getManualSections(language), [language]);
 
@@ -55,7 +67,7 @@ export const UserManualModal: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <BookOpen size={16} />
             <span>{t('manualModalTitle')}</span>
-            <span className="mode-badge">v0.8.3</span>
+            <span className="mode-badge">v{appVersion}</span>
           </div>
           <button className="icon-btn" onClick={() => setManualOpen(false)}>
             <X size={16} />

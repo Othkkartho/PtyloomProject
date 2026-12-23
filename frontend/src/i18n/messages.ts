@@ -72,6 +72,8 @@ export const EN_MESSAGES = {
   // Sidebar (Bookmarks)
   exportBookmarksTooltip: 'Export Bookmarks',
   importBookmarksTooltip: 'Import Bookmarks',
+  openSelectedSessions: 'Open {count} Selected Sessions',
+  openSelectedSessionsDrop: 'Open {count} Selected Sessions',
   addRootFolderTooltip: 'Add folder at root',
   addNewBookmarkTooltip: 'New Bookmark / Connection',
   searchBookmarksPlaceholder: 'Search host or name...',
@@ -323,7 +325,7 @@ export const EN_MESSAGES = {
     'Delete bookmark "{name}"? Any stored password/credentials will also be permanently deleted.',
   confirmDeleteFolderMsg: 'Delete folder "{name}"?',
   confirmDeleteFolderChildrenHint:
-    '{count} item(s) inside this folder will be moved to the parent folder (or root).',
+    'All {count} item(s) inside this folder (including subfolders, sessions, and stored credentials) will be permanently deleted.',
   confirmDeleteSftpMsg: 'Delete remote {kind} "{name}"?',
   confirmDeleteSftpMultiMsg: 'Delete {count} selected remote item(s)?',
   remoteFolder: 'folder',
@@ -343,12 +345,15 @@ export const EN_MESSAGES = {
   includeSecretsWarning:
     'Passwords will be written in plaintext JSON. Store and share the exported file carefully.',
   importModeLabel: 'Import Mode',
+  importModeNewFolder: 'Create a new folder for imported data',
   importModeMerge: 'Merge with existing bookmarks',
   importModeReplace: 'Replace all existing bookmarks',
+  importFolderNameLabel: 'Import Folder Name',
+  importFolderNamePlaceholder: 'e.g. xshell_import',
   importSourceLabel: 'Import Source',
   importSourceAuto: 'Auto-detect (Ptyloom JSON / Xshell / PuTTY)',
   importSourcePtyloom: 'Ptyloom JSON (.json)',
-  importSourceXshell: 'Xshell (.xsh / Sessions folder)',
+  importSourceXshell: 'Xshell (.xsh / .xts / .zip / Sessions folder)',
   importSourcePutty: 'PuTTY (.reg / session files)',
   importSelectFolderBtn: 'Select Folder...',
   importPuttyRegistryBtn: 'Load from PuTTY (Windows)',
@@ -356,8 +361,10 @@ export const EN_MESSAGES = {
     '{fileName} ({source}) — {folders} folder(s), {bookmarks} bookmark(s)',
   noValidSessionsErr:
     'No importable Xshell, PuTTY, or Ptyloom sessions found.',
+  importEncryptedArchiveErr:
+    'Encrypted Xshell/ZIP archives are not supported. Export without password protection and try again.',
   transferDropzoneHint:
-    'Click here or drag & drop files (.json, .xsh, .reg) or folders',
+    'Click here or drag & drop files (.json, .xsh, .xts, .zip, .reg) or folders',
   transferParsedSummary:
     '{fileName} — {folders} folder(s), {bookmarks} bookmark(s)',
   exportDoneMsg:
@@ -536,6 +543,18 @@ export const EN_MESSAGES = {
   manualModalTitle: 'Ptyloom User Manual',
   manualSearchPlaceholder: 'Search manual...',
 
+  // About / Software Info
+  aboutBtn: 'About',
+  aboutTooltip: 'Software Information',
+  aboutModalTitle: 'About Ptyloom',
+  aboutLicenseLabel: 'MIT License',
+  aboutTagline: 'High-performance multi-protocol terminal emulator & session manager.',
+  aboutRepoLabel: 'GitHub Repository',
+  aboutIssuesLabel: 'Report an Issue',
+  aboutReleasesLabel: 'Releases & Downloads',
+  aboutManualLabel: 'User Manual',
+  aboutManualHint: 'Open built-in guide (F1)',
+
   // Bookmark Protocol Filter
   filterAll: 'All',
   filterLocal: 'Local',
@@ -628,6 +647,8 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   // Sidebar (Bookmarks)
   exportBookmarksTooltip: '북마크 내보내기 (Export)',
   importBookmarksTooltip: '북마크 가져오기 (Import)',
+  openSelectedSessions: '선택한 {count}개 세션 모두 열기',
+  openSelectedSessionsDrop: '선택한 {count}개 세션 열기',
   addRootFolderTooltip: '루트에 폴더 추가',
   addNewBookmarkTooltip: '새 북마크 / 연결',
   searchBookmarksPlaceholder: '호스트, 이름 검색...',
@@ -879,7 +900,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
     '"{name}" 북마크를 정말 삭제하시겠습니까? 저장된 비밀번호·자격 증명도 함께 삭제됩니다.',
   confirmDeleteFolderMsg: '"{name}" 폴더를 정말 삭제하시겠습니까?',
   confirmDeleteFolderChildrenHint:
-    '폴더 안의 {count}개 항목은 상위 폴더(또는 루트)로 이동됩니다.',
+    '폴더 안의 모든 하위 폴더와 세션({count}개 항목, 저장된 자격 증명 포함)이 함께 영구 삭제됩니다.',
   confirmDeleteSftpMsg: '원격 {kind} "{name}"을(를) 정말 삭제하시겠습니까?',
   confirmDeleteSftpMultiMsg: '선택한 원격 {count}개 항목을 정말 삭제하시겠습니까?',
   remoteFolder: '폴더',
@@ -899,12 +920,15 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   includeSecretsWarning:
     '비밀번호가 평문 JSON으로 포함되므로 파일 보관 및 공유에 주의하세요.',
   importModeLabel: '가져오기 방식',
+  importModeNewFolder: '새 폴더를 만들어 가져오기 (권장)',
   importModeMerge: '기존 북마크와 병합 (Merge)',
   importModeReplace: '기존 북마크 모두 덮어쓰기 (Replace)',
+  importFolderNameLabel: '새 폴더 이름',
+  importFolderNamePlaceholder: '예: xshell_import',
   importSourceLabel: '가져오기 원본',
   importSourceAuto: '자동 감지 (Ptyloom JSON / Xshell / PuTTY)',
   importSourcePtyloom: 'Ptyloom JSON (.json)',
-  importSourceXshell: 'Xshell (.xsh / Sessions 폴더)',
+  importSourceXshell: 'Xshell (.xsh / .xts / .zip / Sessions 폴더)',
   importSourcePutty: 'PuTTY (.reg / 세션 파일)',
   importSelectFolderBtn: '폴더 선택...',
   importPuttyRegistryBtn: 'PuTTY에서 불러오기 (Windows)',
@@ -912,8 +936,10 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
     '{fileName} ({source}) — 폴더 {folders}개, 북마크 {bookmarks}개',
   noValidSessionsErr:
     '가져올 수 있는 Xshell, PuTTY 또는 Ptyloom 세션을 찾지 못했습니다.',
+  importEncryptedArchiveErr:
+    '암호화된 Xshell/ZIP 압축 파일은 지원하지 않습니다. 암호 없이 다시 내보낸 후 시도해 주세요.',
   transferDropzoneHint:
-    '여기를 클릭하거나 파일(.json, .xsh, .reg) 또는 폴더를 드래그하여 놓으세요',
+    '여기를 클릭하거나 파일(.json, .xsh, .xts, .zip, .reg) 또는 폴더를 드래그하여 놓으세요',
   transferParsedSummary:
     '{fileName} — 폴더 {folders}개, 북마크 {bookmarks}개',
   exportDoneMsg:
@@ -1089,6 +1115,18 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   // User Manual
   manualModalTitle: 'Ptyloom 사용자 매뉴얼',
   manualSearchPlaceholder: '매뉴얼 검색...',
+
+  // About / Software Info
+  aboutBtn: '정보',
+  aboutTooltip: '소프트웨어 정보',
+  aboutModalTitle: '소프트웨어 정보',
+  aboutLicenseLabel: 'MIT 라이선스',
+  aboutTagline: '고성능 멀티 프로토콜 터미널 에뮬레이터 및 세션 매니저.',
+  aboutRepoLabel: 'GitHub 저장소',
+  aboutIssuesLabel: '이슈 등록',
+  aboutReleasesLabel: '릴리즈 및 다운로드',
+  aboutManualLabel: '사용자 매뉴얼',
+  aboutManualHint: '내장 가이드 열기 (F1)',
 
   // Bookmark Protocol Filter
   filterAll: '전체',
