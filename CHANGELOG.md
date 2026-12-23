@@ -8,6 +8,38 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.10.1] - 2026-12-23
+
+### Added
+- **macOS `.tar.gz` + `.dmg` Release Assets (`.github/workflows/release.yml`, `updater.rs`)**:
+  - Added `ptyloom-v<version>-macos-universal.tar.gz` alongside `.dmg` in macOS release builds and prioritized `.tar.gz` over `.zip`/`.dmg` in the in-app updater so macOS auto-updates install cleanly while manual downloads still offer `.dmg`.
+- **Software Info / About Modal (`AboutModal`, `TopBar`, `lib.rs`, `commands.rs`)**:
+  - Added **About Ptyloom** / **소프트웨어 정보** under the Help menu and top bar displaying the theme-adaptive icon, version, MIT license, GitHub repository/issues/releases links (opened via validated `open_external_url`), and a shortcut to the User Manual (`F1`).
+- **Session Bookmark Multi-Select Connect (`Sidebar`, `useAppStore`, `TopBar`, `TerminalPane`, `App`)**:
+  - Added multi-selection (`Click`, `Shift+Click`, `Ctrl/Cmd+Click`, `Ctrl/Cmd+A`, `Escape`) in Session Bookmarks with `Enter`, double-click, context menu, and drag-and-drop multi-session launch (plus multi-bookmark folder reordering).
+- **SFTP & FTP Transfer Progress Sub-Row (`sftp.rs`, `ftp.rs`, `manager.rs`, `commands.rs`, `SftpTabView`, `transferProgress.ts`)**:
+  - Emitted throttled `sftp-transfer-progress` events for streaming uploads/downloads and chunked uploads, displaying a progress bar, percentage, `transferred/total` sizes, and transfer speed directly beneath active transfer rows.
+- **New Folder Import Mode (Default) (`bookmark.rs`, `sessionImporter.ts`, `BookmarkTransferModal`)**:
+  - Added `new_folder` as the default import mode, wrapping imported bookmarks and folders inside an editable root folder (e.g., `xshell_import`) with depth-3 clamping and duplicate name disambiguation.
+- **Theme-Adaptive App Icons (`apps/desktop/src-tauri/icons`, `frontend/src/assets`, `TopBar`, `App`)**:
+  - Replaced placeholder icons with rounded-corner light and dark app icons, multi-resolution `icon.ico` (16–256px), theme-adaptive top bar icon, and dynamic favicon switching.
+
+### Changed
+- **Cursor Style Defaults & Bar Position (`bookmark.rs`, `useAppStore`, `app.css`)**:
+  - Set `bar` as the default cursor style and moved the Bar cursor preview glyph to the right side of the character.
+
+### Fixed
+- **macOS App Icon Not Displaying (`.github/workflows/release.yml`, `scripts/generate-icons.mjs`)**:
+  - Fixed `icon_512x512@2x.png` resize dimensions (`512` → `1024`), used `icon-1024.png` as the `.icns` source, removed the silent `icon.png` fallback, asserted `AppIcon.icns` exists, and set `CFBundleIconFile` to `AppIcon.icns` with `CFBundleIconName = AppIcon`.
+- **Persistent Cursor Blink in `vi` and After `:q` (`cursorBlinkFilter.ts`, `terminalRegistry.ts`)**:
+  - Added a streaming CSI filter stripping `DECRST 12` and mapping steady `DECSCUSR` (`2/4/6`) to blinking (`1/3/5`) whenever `cursor_blink` is enabled, resetting cursor mode on settings apply.
+- **Xshell `.xts` / `.zip` / `.xsh` Import (`zipExtractor.ts`, `sessionImporter.ts`, `commands.rs`)**:
+  - Added zero-dependency `.xts`/`.zip` archive extraction using `DecompressionStream('deflate-raw')` (with EUC-KR filename fallback, `Sessions/` prefix stripping, and encrypted-archive detection), hardened `.xsh` parsing for BOM, mixed-case `[Connection]`, `SFTP`/`FTP`/`FTPS`, and raised `MAX_IMPORT_FILE_BYTES` to `20 MB`.
+- **Swapped Import & Export Icons (`Sidebar`, `BookmarkTransferModal`)**:
+  - Fixed swapped icons so Export uses `Upload` and Import uses `Download` across the sidebar toolbar, modal tabs, and import dropzone.
+- **Symlinked Folders Hidden in SFTP/FTP/Local (`sftp.rs`, `ftp.rs`, `local_fs.rs`, `SftpTabView`, `SftpDrawer`)**:
+  - Resolved symlink targets to detect symlinked directories safely, unlinked symlinked directories without recursing on deletion, and rendered them with the `FolderSymlink` shortcut icon in both file lists and folder trees.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added
