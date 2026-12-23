@@ -263,6 +263,7 @@ function serializePane(pane: PaneNode): SavedPaneNode {
   } else if (cfg.protocol === 'telnet') {
     base.host = cfg.host;
     base.port = cfg.port;
+    base.username = cfg.username ?? null;
   } else {
     base.shell = cfg.shell ?? null;
     base.cwd = cfg.cwd ?? null;
@@ -469,6 +470,7 @@ async function restoreSplitNode(
         port: saved.port || 23,
         size,
         encoding,
+        username: saved.username ?? null,
         startup_command,
         keepalive_interval_secs,
       },
@@ -2010,6 +2012,7 @@ export const useAppStore = create<AppState>((set, get) => {
           name: pane.detectedHostname?.trim() || pane.config.host,
           host: pane.config.host,
           port: pane.config.port,
+          username: pane.config.username ?? undefined,
           encoding,
           startup_command,
           keepalive_interval_secs,
@@ -2296,7 +2299,9 @@ export const useAppStore = create<AppState>((set, get) => {
         const cfg: SessionConfig =
           baseCfg.protocol === 'ssh'
             ? { ...baseCfg, auth: { auth_type: 'password', password } }
-            : baseCfg;
+            : baseCfg.protocol === 'telnet'
+              ? { ...baseCfg, password }
+              : baseCfg;
 
         if (prompt.connectMode === 'drop-split' && prompt.dropTarget) {
           const { targetTabId, targetPaneId, zone } = prompt.dropTarget;
@@ -2818,13 +2823,14 @@ export const useAppStore = create<AppState>((set, get) => {
       }
 
       if (bookmarkNeedsPasswordPrompt(bookmark)) {
+        const isTelnet = bookmark.protocol === 'telnet';
         set({
           quickSshModal: {
             step: 'password',
             target: {
               host: bookmark.host?.trim() || '127.0.0.1',
-              port: bookmark.port || 22,
-              username: bookmark.username?.trim() || 'root',
+              port: bookmark.port || (isTelnet ? 23 : 22),
+              username: bookmark.username?.trim() || (isTelnet ? '' : 'root'),
               bookmark,
               connectMode: 'terminal',
             },

@@ -8,6 +8,9 @@ export function bookmarkSupportsSavedPassword(
     const authType = bookmark.auth_type ?? 'password';
     return authType === 'password';
   }
+  if (protocol === 'telnet') {
+    return bookmark.auth_type === 'password';
+  }
   return false;
 }
 

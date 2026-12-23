@@ -39,6 +39,10 @@ pub struct TelnetConfig {
     #[serde(default = "default_encoding")]
     pub encoding: String,
     #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
     pub startup_command: Option<String>,
     #[serde(default)]
     pub keepalive_interval_secs: Option<u32>,
