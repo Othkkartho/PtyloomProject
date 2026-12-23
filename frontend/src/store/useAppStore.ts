@@ -2469,9 +2469,22 @@ export const useAppStore = create<AppState>((set, get) => {
 
     requestDeleteFolder: (folder) => {
       const tree = get().bookmarkTree;
-      const childCount =
-        tree.folders.filter((f) => f.parent_id === folder.id).length +
-        tree.bookmarks.filter((b) => b.folder_id === folder.id).length;
+      const folderIds = new Set<string>([folder.id]);
+      const queue: string[] = [folder.id];
+      while (queue.length > 0) {
+        const currentId = queue.shift()!;
+        for (const f of tree.folders) {
+          if (f.parent_id === currentId && !folderIds.has(f.id)) {
+            folderIds.add(f.id);
+            queue.push(f.id);
+          }
+        }
+      }
+      const descendantFolderCount = Math.max(0, folderIds.size - 1);
+      const descendantBookmarkCount = tree.bookmarks.filter(
+        (b) => b.folder_id !== null && folderIds.has(b.folder_id)
+      ).length;
+      const childCount = descendantFolderCount + descendantBookmarkCount;
       set({
         pendingDelete: {
           kind: 'folder',

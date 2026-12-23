@@ -325,7 +325,7 @@ export const EN_MESSAGES = {
     'Delete bookmark "{name}"? Any stored password/credentials will also be permanently deleted.',
   confirmDeleteFolderMsg: 'Delete folder "{name}"?',
   confirmDeleteFolderChildrenHint:
-    '{count} item(s) inside this folder will be moved to the parent folder (or root).',
+    'All {count} item(s) inside this folder (including subfolders, sessions, and stored credentials) will be permanently deleted.',
   confirmDeleteSftpMsg: 'Delete remote {kind} "{name}"?',
   confirmDeleteSftpMultiMsg: 'Delete {count} selected remote item(s)?',
   remoteFolder: 'folder',
@@ -900,7 +900,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
     '"{name}" 북마크를 정말 삭제하시겠습니까? 저장된 비밀번호·자격 증명도 함께 삭제됩니다.',
   confirmDeleteFolderMsg: '"{name}" 폴더를 정말 삭제하시겠습니까?',
   confirmDeleteFolderChildrenHint:
-    '폴더 안의 {count}개 항목은 상위 폴더(또는 루트)로 이동됩니다.',
+    '폴더 안의 모든 하위 폴더와 세션({count}개 항목, 저장된 자격 증명 포함)이 함께 영구 삭제됩니다.',
   confirmDeleteSftpMsg: '원격 {kind} "{name}"을(를) 정말 삭제하시겠습니까?',
   confirmDeleteSftpMultiMsg: '선택한 원격 {count}개 항목을 정말 삭제하시겠습니까?',
   remoteFolder: '폴더',

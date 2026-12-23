@@ -22,9 +22,11 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 - **New Folder Import Mode (Default) (`bookmark.rs`, `sessionImporter.ts`, `BookmarkTransferModal`)**:
   - Added `new_folder` as the default import mode, wrapping imported bookmarks and folders inside an editable root folder (e.g., `xshell_import`) with depth-3 clamping and duplicate name disambiguation.
 - **Theme-Adaptive App Icons (`apps/desktop/src-tauri/icons`, `frontend/src/assets`, `TopBar`, `App`)**:
-  - Replaced placeholder icons with rounded-corner light and dark app icons, multi-resolution `icon.ico` (16–256px), theme-adaptive top bar icon, and dynamic favicon switching.
+  - Replaced placeholder icons with rounded-corner light and dark app icons, multi-resolution `icon.ico` (16–256px), high-contrast top bar brand icon (light icon on dark themes, dark icon on light themes), and dynamic favicon switching.
 
 ### Changed
+- **Cascade Delete for Bookmark Folders (`ptyloom-storage`, `useAppStore`, `ConfirmDeleteModal`, `messages.ts`)**:
+  - Deleting a bookmark folder now recursively deletes all nested subfolders, bookmarks, stored credentials, and per-session SFTP last-local-dir records inside a single transaction, with an updated warning showing the total descendant count.
 - **Cursor Style Defaults & Bar Position (`bookmark.rs`, `useAppStore`, `app.css`)**:
   - Set `bar` as the default cursor style and moved the Bar cursor preview glyph to the right side of the character.
 

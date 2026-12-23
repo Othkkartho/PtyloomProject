@@ -50,7 +50,7 @@ export const ConfirmDeleteModal: React.FC = () => {
                 {t('confirmDeleteFolderMsg', { name: pendingDelete.name })}
               </p>
               {pendingDelete.childCount > 0 && (
-                <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12 }}>
+                <p style={{ margin: 0, color: 'var(--danger)', fontSize: 12 }}>
                   {t('confirmDeleteFolderChildrenHint', {
                     count: pendingDelete.childCount,
                   })}

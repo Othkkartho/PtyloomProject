@@ -104,7 +104,7 @@ export const TopBar: React.FC = () => {
   } | null>(null);
 
   const isLightTheme = getThemePreset(settings.theme, settings.custom_themes).isLight;
-  const appIconSrc = isLightTheme ? iconLight : iconDark;
+  const appIconSrc = isLightTheme ? iconDark : iconLight;
 
   return (
     <header className="topbar">
