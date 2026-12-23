@@ -71,7 +71,15 @@ pub fn list_local_dir(path: &str) -> Result<Vec<LocalFsEntry>, SessionError> {
         if name.is_empty() {
             continue;
         }
-        let Ok(meta) = entry.metadata() else { continue };
+        let file_type_meta = entry.file_type().ok();
+        let is_symlink = file_type_meta.is_some_and(|ft| ft.is_symlink());
+        let entry_path = entry.path();
+        let meta = if is_symlink {
+            std::fs::metadata(&entry_path).ok()
+        } else {
+            entry.metadata().ok()
+        };
+        let Some(meta) = meta else { continue };
         let is_dir = meta.is_dir();
         let size = if is_dir { 0 } else { meta.len() };
         let modified = meta
@@ -80,12 +88,13 @@ pub fn list_local_dir(path: &str) -> Result<Vec<LocalFsEntry>, SessionError> {
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs());
         let file_type = classify_local_file_type(&name, is_dir);
-        let full_path = entry.path().to_string_lossy().into_owned();
+        let full_path = entry_path.to_string_lossy().into_owned();
 
         entries.push(LocalFsEntry {
             name,
             path: full_path,
             is_dir,
+            is_symlink,
             size,
             modified,
             file_type,
@@ -114,6 +123,15 @@ pub fn local_rename(from: &str, to: &str) -> Result<(), SessionError> {
 
 pub fn local_remove(path: &str, is_dir: bool) -> Result<(), SessionError> {
     if is_dir {
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if meta.file_type().is_symlink() {
+                if std::fs::remove_file(path).is_ok() {
+                    return Ok(());
+                }
+                std::fs::remove_dir(path)?;
+                return Ok(());
+            }
+        }
         std::fs::remove_dir_all(path)?;
     } else {
         std::fs::remove_file(path)?;

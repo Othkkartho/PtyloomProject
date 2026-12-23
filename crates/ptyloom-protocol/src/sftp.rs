@@ -36,6 +36,8 @@ pub struct SftpEntry {
     pub name: String,
     pub path: String,
     pub is_dir: bool,
+    #[serde(default)]
+    pub is_symlink: bool,
     pub size: u64,
     pub modified: Option<u64>,
     pub permissions: Option<u32>,
@@ -43,6 +45,13 @@ pub struct SftpEntry {
     pub owner: Option<String>,
     #[serde(default)]
     pub group: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferProgressEvent {
+    pub transfer_id: String,
+    pub transferred: u64,
+    pub total: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +66,8 @@ pub struct LocalFsEntry {
     pub name: String,
     pub path: String,
     pub is_dir: bool,
+    #[serde(default)]
+    pub is_symlink: bool,
     pub size: u64,
     pub modified: Option<u64>,
     pub file_type: String,

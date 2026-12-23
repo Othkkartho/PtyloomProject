@@ -1,5 +1,8 @@
 use crate::backend::SessionError;
-use crate::backends::sftp::{detect_remote_os, join_remote_path};
+use crate::backends::sftp::{
+    compute_local_path_size, detect_remote_os, join_remote_path, TransferProgressCallback,
+    TRANSFER_PROGRESS_INTERVAL,
+};
 use crate::filename_norm::{
     normalize_local_target_path, normalize_nfc, normalize_remote_path_nfc,
 };
@@ -15,7 +18,7 @@ use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use suppaftp::list::{File as FtpListFile, PosixPexQuery};
 use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
 use suppaftp::tokio_rustls::TlsConnector;
@@ -144,6 +147,7 @@ pub fn parse_mlsd_line(line: &str, parent_dir: &str) -> Option<SftpEntry> {
     }
 
     let mut is_dir = false;
+    let mut is_symlink = false;
     let mut size: u64 = 0;
     let mut modified: Option<u64> = None;
     let mut permissions: Option<u32> = None;
@@ -167,6 +171,8 @@ pub fn parse_mlsd_line(line: &str, parent_dir: &str) -> Option<SftpEntry> {
                 }
                 if t == "dir" {
                     is_dir = true;
+                } else if t == "os.unix=symlink" || t == "symlink" || t == "link" {
+                    is_symlink = true;
                 }
             }
             "size" | "sizd" => {
@@ -212,6 +218,7 @@ pub fn parse_mlsd_line(line: &str, parent_dir: &str) -> Option<SftpEntry> {
         name: display_name,
         path: full_path,
         is_dir,
+        is_symlink,
         size: if is_dir { 0 } else { size },
         modified,
         permissions,
@@ -221,7 +228,9 @@ pub fn parse_mlsd_line(line: &str, parent_dir: &str) -> Option<SftpEntry> {
 }
 
 fn parse_list_line(line: &str, parent_dir: &str) -> Option<SftpEntry> {
-    let parsed = FtpListFile::from_str(line.trim_end_matches(['\r', '\n'])).ok()?;
+    let trimmed = line.trim_end_matches(['\r', '\n']);
+    let is_symlink = trimmed.starts_with('l');
+    let parsed = FtpListFile::from_str(trimmed).ok()?;
     let raw_name = parsed.name();
     if raw_name.is_empty() || raw_name == "." || raw_name == ".." {
         return None;
@@ -256,6 +265,7 @@ fn parse_list_line(line: &str, parent_dir: &str) -> Option<SftpEntry> {
         name: normalize_nfc(raw_name),
         path: full_path,
         is_dir,
+        is_symlink,
         size: if is_dir { 0 } else { parsed.size() as u64 },
         modified,
         permissions,
@@ -624,6 +634,19 @@ impl FtpClient {
                     .collect::<Vec<_>>()
             }
         };
+        let mut probed_any = false;
+        for entry in &mut entries {
+            if entry.is_symlink && !entry.is_dir {
+                probed_any = true;
+                if stream.cwd(&entry.path).await.is_ok() {
+                    entry.is_dir = true;
+                    entry.size = 0;
+                }
+            }
+        }
+        if probed_any {
+            let _ = stream.cwd(target).await;
+        }
         drop(stream);
 
         self.set_last_path(target.to_string());
@@ -763,6 +786,53 @@ impl FtpClient {
         local_path: &'a Path,
         remote_path: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
+        self.upload_from_local_with_progress(local_path, remote_path, None)
+    }
+
+    pub fn upload_from_local_with_progress<'a>(
+        &'a self,
+        local_path: &'a Path,
+        remote_path: &'a str,
+        on_progress: Option<TransferProgressCallback>,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
+        Box::pin(async move {
+            let expected_total = if on_progress.is_some() {
+                compute_local_path_size(local_path).await
+            } else {
+                0
+            };
+            let mut transferred = 0u64;
+            let mut last_emit = Instant::now() - TRANSFER_PROGRESS_INTERVAL;
+            if let Some(cb) = on_progress.as_ref() {
+                cb(0, expected_total);
+            }
+            let res = self
+                .upload_from_local_inner(
+                    local_path,
+                    remote_path,
+                    expected_total,
+                    &mut transferred,
+                    &mut last_emit,
+                    on_progress.as_deref(),
+                )
+                .await?;
+            if let Some(cb) = on_progress.as_ref() {
+                cb(transferred, expected_total.max(transferred));
+            }
+            Ok(res)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn upload_from_local_inner<'a>(
+        &'a self,
+        local_path: &'a Path,
+        remote_path: &'a str,
+        expected_total: u64,
+        transferred: &'a mut u64,
+        last_emit: &'a mut Instant,
+        on_progress: Option<&'a (dyn Fn(u64, u64) + Send + Sync)>,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
         Box::pin(async move {
             let normalized_remote = normalize_remote_path_nfc(remote_path);
             let meta = tokio::fs::metadata(local_path).await?;
@@ -774,7 +844,16 @@ impl FtpClient {
                     let name = normalize_nfc(&entry.file_name().to_string_lossy());
                     let child_remote = join_remote_path(&normalized_remote, &name);
                     let child_local = entry.path();
-                    total += self.upload_from_local(&child_local, &child_remote).await?;
+                    total += self
+                        .upload_from_local_inner(
+                            &child_local,
+                            &child_remote,
+                            expected_total,
+                            transferred,
+                            last_emit,
+                            on_progress,
+                        )
+                        .await?;
                 }
                 return Ok(total);
             }
@@ -798,6 +877,13 @@ impl FtpClient {
                     return Err(SessionError::Ftp(err.to_string()));
                 }
                 total += n as u64;
+                *transferred += n as u64;
+                if let Some(cb) = on_progress {
+                    if last_emit.elapsed() >= TRANSFER_PROGRESS_INTERVAL {
+                        cb(*transferred, expected_total.max(*transferred));
+                        *last_emit = Instant::now();
+                    }
+                }
             }
             data_stream
                 .finish()
@@ -812,6 +898,52 @@ impl FtpClient {
         remote_path: &'a str,
         local_path: &'a Path,
         is_dir: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
+        self.download_to_local_with_progress(remote_path, local_path, is_dir, 0, None)
+    }
+
+    pub fn download_to_local_with_progress<'a>(
+        &'a self,
+        remote_path: &'a str,
+        local_path: &'a Path,
+        is_dir: bool,
+        expected_total: u64,
+        on_progress: Option<TransferProgressCallback>,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut transferred = 0u64;
+            let mut last_emit = Instant::now() - TRANSFER_PROGRESS_INTERVAL;
+            if let Some(cb) = on_progress.as_ref() {
+                cb(0, expected_total);
+            }
+            let res = self
+                .download_to_local_inner(
+                    remote_path,
+                    local_path,
+                    is_dir,
+                    expected_total,
+                    &mut transferred,
+                    &mut last_emit,
+                    on_progress.as_deref(),
+                )
+                .await?;
+            if let Some(cb) = on_progress.as_ref() {
+                cb(transferred, expected_total.max(transferred));
+            }
+            Ok(res)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn download_to_local_inner<'a>(
+        &'a self,
+        remote_path: &'a str,
+        local_path: &'a Path,
+        is_dir: bool,
+        expected_total: u64,
+        transferred: &'a mut u64,
+        last_emit: &'a mut Instant,
+        on_progress: Option<&'a (dyn Fn(u64, u64) + Send + Sync)>,
     ) -> Pin<Box<dyn Future<Output = Result<u64, SessionError>> + Send + 'a>> {
         Box::pin(async move {
             let target_local = normalize_local_target_path(local_path);
@@ -842,6 +974,13 @@ impl FtpClient {
                     }
                     local_file.write_all(&buf[..n]).await?;
                     total += n as u64;
+                    *transferred += n as u64;
+                    if let Some(cb) = on_progress {
+                        if last_emit.elapsed() >= TRANSFER_PROGRESS_INTERVAL {
+                            cb(*transferred, expected_total.max(*transferred));
+                            *last_emit = Instant::now();
+                        }
+                    }
                 }
                 local_file.flush().await?;
                 data_stream
@@ -857,7 +996,15 @@ impl FtpClient {
             for child in children {
                 let child_local = target_local.join(normalize_nfc(&child.name));
                 total += self
-                    .download_to_local(&child.path, &child_local, child.is_dir)
+                    .download_to_local_inner(
+                        &child.path,
+                        &child_local,
+                        child.is_dir,
+                        expected_total,
+                        transferred,
+                        last_emit,
+                        on_progress,
+                    )
                     .await?;
             }
             Ok(total)
@@ -917,6 +1064,17 @@ mod tests {
         let dos_entry = parse_list_line(dos, "/").unwrap();
         assert_eq!(dos_entry.name, "Backup");
         assert!(dos_entry.is_dir);
+        assert!(!dos_entry.is_symlink);
+
+        let symlink_line = "lrwxrwxrwx 1 alice dev 11 Dec 13 04:00 latest -> releases/v2";
+        let symlink_entry = parse_list_line(symlink_line, "/app").unwrap();
+        assert_eq!(symlink_entry.name, "latest");
+        assert!(symlink_entry.is_symlink);
+
+        let mlsd_link = "type=OS.unix=symlink;modify=20261213040000; current";
+        let mlsd_entry = parse_mlsd_line(mlsd_link, "/app").unwrap();
+        assert_eq!(mlsd_entry.name, "current");
+        assert!(mlsd_entry.is_symlink);
     }
 
     #[test]
