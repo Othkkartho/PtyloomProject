@@ -8,6 +8,10 @@ import type { AppTransport } from '../transport';
 import type { AppSettings, SessionConfig, SessionId } from '../types';
 import { isAppShortcutEvent, isMacPlatform } from './platform';
 import {
+  createCursorBlinkFilter,
+  type CursorBlinkFilter,
+} from './cursorBlinkFilter';
+import {
   DISCONNECTED_TERMINAL_MESSAGE,
   RECONNECTING_TERMINAL_MESSAGE,
   shouldTriggerReconnectOnInput,
@@ -36,6 +40,8 @@ interface RegistryEntry {
   lastSentSize: TerminalDimensions | null;
   pendingSyncTimers: Array<() => void>;
   transport: AppTransport;
+  blinkFilter: CursorBlinkFilter;
+  keepBlink: boolean;
   disposed: boolean;
   disposeDataSub: () => void;
   disposeTitleSub: () => void;
@@ -151,7 +157,20 @@ function startSessionConnection(paneId: string, entry: RegistryEntry): void {
       (chunk: Uint8Array) => {
         if (entry.disposed || entry.connectSeq !== seq) return;
         const chunkLen = chunk.byteLength;
-        entry.term.write(chunk, () => {
+        const filtered = entry.blinkFilter.process(chunk, entry.keepBlink);
+        if (filtered.byteLength === 0) {
+          ackPendingBytes += chunkLen;
+          if (
+            entry.connectSeq === seq &&
+            entry.sessionId !== null &&
+            ackPendingBytes >= LOW_WATERMARK_ACK
+          ) {
+            entry.transport.ack(entry.sessionId, ackPendingBytes);
+            ackPendingBytes = 0;
+          }
+          return;
+        }
+        entry.term.write(filtered, () => {
           ackPendingBytes += chunkLen;
           if (
             entry.connectSeq === seq &&
@@ -318,6 +337,8 @@ export function ensureAndAttachTerminal(
     lastSentSize: null,
     pendingSyncTimers: [],
     transport,
+    blinkFilter: createCursorBlinkFilter(),
+    keepBlink: settings.cursor_blink,
     disposed: false,
     disposeDataSub: () => {},
     disposeTitleSub: () => {},
@@ -477,6 +498,10 @@ export function applySettingsToAllTerminals(settings: AppSettings): void {
     entry.term.options.cursorStyle = settings.cursor_style;
     entry.term.options.cursorBlink = settings.cursor_blink;
     entry.term.options.scrollback = settings.scrollback;
+    entry.keepBlink = settings.cursor_blink;
+    if (settings.cursor_blink) {
+      entry.term.write('\x1b[0 q');
+    }
     fitAndResizeTerminal(paneId);
   });
 }
