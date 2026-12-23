@@ -34,6 +34,7 @@ export const App: React.FC = () => {
     settings,
     appLockState,
     initialize,
+    refreshBookmarks,
     openLocalTab,
     cycleTab,
     openQuickSshModal,
@@ -112,6 +113,9 @@ export const App: React.FC = () => {
           case 'open-settings':
             setSettingsOpen(true);
             break;
+          case 'open-session-manager':
+            void transport.openSessionManagerWindow();
+            break;
           case 'open-quick-ssh':
             openQuickSshModal();
             break;
@@ -160,6 +164,59 @@ export const App: React.FC = () => {
     toggleZoneOpen,
     toggleView,
   ]);
+
+  // Cross-window bookmark sync and connect requests from Session Manager window
+  useEffect(() => {
+    let cleanupBookmarks: (() => void) | undefined;
+    let cleanupConnect: (() => void) | undefined;
+
+    if (transport.onBookmarksUpdated) {
+      void transport
+        .onBookmarksUpdated(() => {
+          if (useAppStore.getState().appLockState === 'unlocked') {
+            void refreshBookmarks();
+          }
+        })
+        .then((fn) => {
+          cleanupBookmarks = fn;
+        });
+    }
+
+    if (transport.onConnectBookmarksRequested) {
+      void transport
+        .onConnectBookmarksRequested((bookmarkIds) => {
+          if (
+            useAppStore.getState().appLockState !== 'unlocked' ||
+            bookmarkIds.length === 0
+          ) {
+            return;
+          }
+          void (async () => {
+            let tree = useAppStore.getState().bookmarkTree;
+            const byId = new Map(tree.bookmarks.map((b) => [b.id, b]));
+            if (bookmarkIds.some((id) => !byId.has(id))) {
+              await refreshBookmarks();
+              tree = useAppStore.getState().bookmarkTree;
+            }
+            const refreshedById = new Map(tree.bookmarks.map((b) => [b.id, b]));
+            const targets = bookmarkIds
+              .map((id) => refreshedById.get(id))
+              .filter((b): b is NonNullable<typeof b> => Boolean(b));
+            if (targets.length > 0) {
+              await connectBookmarks(targets);
+            }
+          })();
+        })
+        .then((fn) => {
+          cleanupConnect = fn;
+        });
+    }
+
+    return () => {
+      cleanupBookmarks?.();
+      cleanupConnect?.();
+    };
+  }, [transport, refreshBookmarks, connectBookmarks]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -224,6 +281,12 @@ export const App: React.FC = () => {
           }
           return;
         }
+        if (key === 'O') {
+          e.preventDefault();
+          e.stopPropagation();
+          void transport.openSessionManagerWindow();
+          return;
+        }
         if (key === 'W') {
           e.preventDefault();
           e.stopPropagation();
@@ -282,6 +345,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [
     appLockState,
+    transport,
     cycleTab,
     openManual,
     setAboutOpen,

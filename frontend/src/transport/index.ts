@@ -16,6 +16,8 @@ import type {
   LocalFsInfo,
   LocalUploadFile,
   MasterPasswordStatus,
+  PasteBookmarkItemsRequest,
+  PasteBookmarkItemsResult,
   SessionConfig,
   SessionId,
   SftpEntry,
@@ -55,6 +57,11 @@ export interface AppTransport {
   deleteBookmark(id: string): Promise<void>;
   updateBookmarkEncoding(bookmarkId: string, encoding: string): Promise<void>;
   reorderBookmarkTree(req: TreeReorderRequest): Promise<void>;
+  pasteBookmarkItems(
+    req: PasteBookmarkItemsRequest
+  ): Promise<PasteBookmarkItemsResult>;
+  openSessionManagerWindow(): Promise<void>;
+  connectBookmarksFromWindow(bookmarkIds: string[]): Promise<void>;
   exportBookmarks(includeSecrets: boolean): Promise<BookmarkExportBundle>;
   importBookmarks(
     bundle: BookmarkExportBundle,
@@ -177,5 +184,9 @@ export interface AppTransport {
   ): Promise<() => void>;
   onTransferProgress?(
     handler: (event: TransferProgressEvent) => void
+  ): Promise<() => void>;
+  onBookmarksUpdated?(handler: () => void): Promise<() => void>;
+  onConnectBookmarksRequested?(
+    handler: (bookmarkIds: string[]) => void
   ): Promise<() => void>;
 }

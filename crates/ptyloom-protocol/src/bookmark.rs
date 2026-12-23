@@ -7,6 +7,8 @@ pub struct Folder {
     pub parent_id: Option<String>,
     pub name: String,
     pub sort_order: i32,
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +65,8 @@ pub struct Bookmark {
     pub ftp_passive: Option<bool>,
     #[serde(default)]
     pub ftp_ignore_cert: Option<bool>,
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,6 +138,30 @@ pub struct BookmarkUpsertRequest {
 pub struct BookmarkTree {
     pub folders: Vec<Folder>,
     pub bookmarks: Vec<Bookmark>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PasteMode {
+    Copy,
+    Cut,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasteBookmarkItemsRequest {
+    pub mode: PasteMode,
+    #[serde(default)]
+    pub folder_ids: Vec<String>,
+    #[serde(default)]
+    pub bookmark_ids: Vec<String>,
+    #[serde(default)]
+    pub target_folder_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PasteBookmarkItemsResult {
+    pub folders_affected: usize,
+    pub bookmarks_affected: usize,
 }
 
 fn default_confirm_on_close() -> bool {

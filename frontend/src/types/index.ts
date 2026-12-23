@@ -61,6 +61,8 @@ export type SessionConfig =
       port: number;
       size: TerminalSize;
       encoding?: string;
+      username?: string | null;
+      password?: string | null;
       startup_command?: string | null;
       keepalive_interval_secs?: number | null;
     };
@@ -70,6 +72,7 @@ export interface Folder {
   parent_id: string | null;
   name: string;
   sort_order: number;
+  updated_at?: number | null;
 }
 
 export interface PortForwardRule {
@@ -103,6 +106,7 @@ export interface Bookmark {
   ftp_tls_mode?: FtpTlsMode | null;
   ftp_passive?: boolean | null;
   ftp_ignore_cert?: boolean | null;
+  updated_at?: number | null;
 }
 
 export interface FolderPosition {
@@ -120,6 +124,20 @@ export interface BookmarkPosition {
 export interface TreeReorderRequest {
   folders: FolderPosition[];
   bookmarks: BookmarkPosition[];
+}
+
+export type PasteMode = 'copy' | 'cut';
+
+export interface PasteBookmarkItemsRequest {
+  mode: PasteMode;
+  folder_ids: string[];
+  bookmark_ids: string[];
+  target_folder_id: string | null;
+}
+
+export interface PasteBookmarkItemsResult {
+  folders_affected: number;
+  bookmarks_affected: number;
 }
 
 export interface ExportedBookmark extends Bookmark {
@@ -221,6 +239,7 @@ export interface SavedPaneNode {
   ftp_tls_mode?: FtpTlsMode | null;
   ftp_passive?: boolean | null;
   ftp_ignore_cert?: boolean | null;
+  updated_at?: number | null;
 }
 
 export type SavedSplitNode =
@@ -430,6 +449,7 @@ export type HostMenuEvent =
   | 'open-user-manual'
   | 'open-about'
   | 'open-settings'
+  | 'open-session-manager'
   | 'open-quick-ssh'
   | 'save-bookmark-from-pane'
   | 'toggle-left-sidebar'

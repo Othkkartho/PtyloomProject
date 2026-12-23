@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  ExternalLink,
   Folder as FolderIcon,
   FolderOpen,
   FolderPlus,
@@ -49,6 +50,7 @@ type TreeDropHint =
 export const Sidebar: React.FC = () => {
   const { t } = useI18n();
   const {
+    transport,
     bookmarkTree,
     draggingItem,
     saveFolder,
@@ -949,6 +951,14 @@ export const Sidebar: React.FC = () => {
       <div className="sidebar-header">
         <span>{t('viewBookmarks')}</span>
         <div style={{ display: 'flex', gap: 2 }}>
+          <button
+            className="icon-btn"
+            style={{ padding: 4 }}
+            onClick={() => void transport.openSessionManagerWindow()}
+            title={t('openSessionsTooltip')}
+          >
+            <ExternalLink size={13} />
+          </button>
           <button
             className="icon-btn"
             style={{ padding: 4 }}

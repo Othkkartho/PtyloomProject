@@ -4,8 +4,8 @@ use chrono::Utc;
 use ptyloom_protocol::{
     AppSettings, Bookmark, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult,
     BookmarkTree, ExportedBookmark, Folder, FtpConnectionConfig, FtpTlsMode, ImportMode,
-    MasterPasswordStatus, SessionConfig, SshAuth, TelnetConfig, TerminalSize,
-    TreeReorderRequest, WorkspaceState,
+    MasterPasswordStatus, PasteBookmarkItemsRequest, PasteBookmarkItemsResult, PasteMode,
+    SessionConfig, SshAuth, TelnetConfig, TerminalSize, TreeReorderRequest, WorkspaceState,
 };
 use pbkdf2::pbkdf2_hmac;
 use rand::rngs::SysRng;
@@ -13,11 +13,12 @@ use rand::TryRng;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
 use subtle::ConstantTimeEq;
 use thiserror::Error;
+use uuid::Uuid;
 
 const MASTER_PW_ITERATIONS: u32 = 100_000;
 pub const MAX_FOLDER_DEPTH: usize = 3;
@@ -124,7 +125,8 @@ impl StorageRepository {
                 id TEXT PRIMARY KEY,
                 parent_id TEXT NULL,
                 name TEXT NOT NULL,
-                sort_order INTEGER NOT NULL DEFAULT 0
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS bookmarks (
@@ -209,6 +211,18 @@ impl StorageRepository {
                 )?;
             }
         }
+
+        let existing_folder_cols: HashSet<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(folders)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            cols.collect::<Result<HashSet<_>, _>>()?
+        };
+        if !existing_folder_cols.contains("updated_at") {
+            conn.execute(
+                "ALTER TABLE folders ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         Ok(())
     }
 
@@ -239,6 +253,7 @@ impl StorageRepository {
             ftp_tls_mode: row.get(18)?,
             ftp_passive: row.get::<_, Option<i64>>(19)?.map(|v| v != 0),
             ftp_ignore_cert: row.get::<_, Option<i64>>(20)?.map(|v| v != 0),
+            updated_at: row.get::<_, Option<i64>>(21)?.filter(|&v| v > 0),
         })
     }
 
@@ -246,7 +261,7 @@ impl StorageRepository {
         let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
 
         let mut f_stmt = conn.prepare(
-            "SELECT id, parent_id, name, sort_order FROM folders ORDER BY sort_order ASC, name ASC",
+            "SELECT id, parent_id, name, sort_order, updated_at FROM folders ORDER BY sort_order ASC, name ASC",
         )?;
         let folders = f_stmt
             .query_map([], |row| {
@@ -255,6 +270,7 @@ impl StorageRepository {
                     parent_id: row.get(1)?,
                     name: row.get(2)?,
                     sort_order: row.get(3)?,
+                    updated_at: row.get::<_, Option<i64>>(4)?.filter(|&v| v > 0),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -264,7 +280,7 @@ impl StorageRepository {
                     auth_type, key_path, credential_id,
                     encoding, sort_order, port_forwards_json, notes,
                     startup_command, keepalive_interval_secs,
-                    ftp_tls_mode, ftp_passive, ftp_ignore_cert
+                    ftp_tls_mode, ftp_passive, ftp_ignore_cert, updated_at
              FROM bookmarks
              WHERE LOWER(protocol) NOT IN ('db', 'database', 'serial')
              ORDER BY sort_order ASC, name ASC",
@@ -297,16 +313,474 @@ impl StorageRepository {
         parent_map.insert(folder.id.clone(), folder.parent_id.clone());
         validate_folder_hierarchy(&parent_map)?;
 
+        let now = Utc::now().timestamp();
         conn.execute(
-            "INSERT INTO folders (id, parent_id, name, sort_order)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO folders (id, parent_id, name, sort_order, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(id) DO UPDATE SET
                parent_id = excluded.parent_id,
                name = excluded.name,
-               sort_order = excluded.sort_order",
-            params![folder.id, folder.parent_id, folder.name, folder.sort_order],
+               sort_order = excluded.sort_order,
+               updated_at = excluded.updated_at",
+            params![folder.id, folder.parent_id, folder.name, folder.sort_order, now],
         )?;
         Ok(())
+    }
+
+    pub fn paste_items(
+        &self,
+        req: &PasteBookmarkItemsRequest,
+    ) -> Result<PasteBookmarkItemsResult, StorageError> {
+        let now = Utc::now().timestamp();
+        let target_parent = req
+            .target_folder_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let mut conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+
+        let mut folder_rows: HashMap<String, Folder> = HashMap::new();
+        let mut children_by_parent: HashMap<Option<String>, Vec<String>> = HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, parent_id, name, sort_order, updated_at FROM folders ORDER BY sort_order ASC, name ASC",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(Folder {
+                    id: row.get(0)?,
+                    parent_id: row.get(1)?,
+                    name: row.get(2)?,
+                    sort_order: row.get(3)?,
+                    updated_at: row.get::<_, Option<i64>>(4)?.filter(|&v| v > 0),
+                })
+            })?;
+            for row in rows {
+                let f = row?;
+                children_by_parent
+                    .entry(f.parent_id.clone())
+                    .or_default()
+                    .push(f.id.clone());
+                folder_rows.insert(f.id.clone(), f);
+            }
+        }
+
+        if let Some(ref tid) = target_parent {
+            if !folder_rows.contains_key(tid) {
+                return Err(StorageError::NotFound(format!("Target folder not found: {tid}")));
+            }
+        }
+
+        // Deduplicate requested folders and drop descendants of other selected folders.
+        let mut selected_folder_set: HashSet<String> = HashSet::new();
+        let mut dedup_folders: Vec<String> = Vec::new();
+        for fid in &req.folder_ids {
+            if folder_rows.contains_key(fid) && selected_folder_set.insert(fid.clone()) {
+                dedup_folders.push(fid.clone());
+            }
+        }
+
+        let is_descendant_of_selected = |fid: &str| -> bool {
+            let mut cur = folder_rows.get(fid).and_then(|f| f.parent_id.as_deref());
+            let mut seen = HashSet::new();
+            while let Some(pid) = cur {
+                if selected_folder_set.contains(pid) {
+                    return true;
+                }
+                if !seen.insert(pid.to_string()) {
+                    break;
+                }
+                cur = folder_rows.get(pid).and_then(|f| f.parent_id.as_deref());
+            }
+            false
+        };
+
+        let top_folder_ids: Vec<String> = dedup_folders
+            .into_iter()
+            .filter(|fid| !is_descendant_of_selected(fid))
+            .collect();
+
+        // Collect every folder inside the selected subtrees.
+        let mut all_selected_subtree_folders: HashSet<String> = HashSet::new();
+        let mut queue: VecDeque<String> = VecDeque::new();
+        for fid in &top_folder_ids {
+            if all_selected_subtree_folders.insert(fid.clone()) {
+                queue.push_back(fid.clone());
+            }
+        }
+        while let Some(cur) = queue.pop_front() {
+            if let Some(kids) = children_by_parent.get(&Some(cur)) {
+                for kid in kids {
+                    if all_selected_subtree_folders.insert(kid.clone()) {
+                        queue.push_back(kid.clone());
+                    }
+                }
+            }
+        }
+
+        let mut selected_bm_set: HashSet<String> = HashSet::new();
+        let mut top_bookmark_ids: Vec<String> = Vec::new();
+        {
+            let mut stmt = conn.prepare("SELECT id, folder_id FROM bookmarks")?;
+            let mut bm_folder_map: HashMap<String, Option<String>> = HashMap::new();
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })?;
+            for row in rows {
+                let (id, fid) = row?;
+                bm_folder_map.insert(id, fid);
+            }
+            for bid in &req.bookmark_ids {
+                let Some(existing_fid) = bm_folder_map.get(bid) else {
+                    continue;
+                };
+                if existing_fid
+                    .as_ref()
+                    .is_some_and(|fid| all_selected_subtree_folders.contains(fid))
+                {
+                    continue;
+                }
+                if selected_bm_set.insert(bid.clone()) {
+                    top_bookmark_ids.push(bid.clone());
+                }
+            }
+        }
+
+        if top_folder_ids.is_empty() && top_bookmark_ids.is_empty() {
+            return Ok(PasteBookmarkItemsResult {
+                folders_affected: 0,
+                bookmarks_affected: 0,
+            });
+        }
+
+        let max_subtree_height = |fid: &str| -> usize {
+            fn dfs(
+                id: &str,
+                kids_map: &HashMap<Option<String>, Vec<String>>,
+                seen: &mut HashSet<String>,
+            ) -> usize {
+                if !seen.insert(id.to_string()) {
+                    return 0;
+                }
+                let max_child = kids_map
+                    .get(&Some(id.to_string()))
+                    .map(|kids| kids.iter().map(|k| dfs(k, kids_map, seen)).max().unwrap_or(0))
+                    .unwrap_or(0);
+                1 + max_child
+            }
+            let mut seen = HashSet::new();
+            dfs(fid, &children_by_parent, &mut seen)
+        };
+
+        let target_depth = |tid: &Option<String>| -> usize {
+            let mut depth = 0usize;
+            let mut cur = tid.as_deref();
+            let mut seen = HashSet::new();
+            while let Some(id) = cur {
+                if !seen.insert(id.to_string()) {
+                    break;
+                }
+                depth += 1;
+                cur = folder_rows.get(id).and_then(|f| f.parent_id.as_deref());
+            }
+            depth
+        };
+
+        match req.mode {
+            PasteMode::Cut => {
+                let mut parent_map: HashMap<String, Option<String>> = folder_rows
+                    .values()
+                    .map(|f| (f.id.clone(), f.parent_id.clone()))
+                    .collect();
+                for fid in &top_folder_ids {
+                    parent_map.insert(fid.clone(), target_parent.clone());
+                }
+                validate_folder_hierarchy(&parent_map)?;
+
+                let tx = conn.transaction()?;
+                let mut next_folder_order: i32 = tx.query_row(
+                    "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM folders WHERE parent_id IS ?1",
+                    params![target_parent],
+                    |row| row.get(0),
+                )?;
+                let mut next_bm_order: i32 = tx.query_row(
+                    "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM bookmarks WHERE folder_id IS ?1",
+                    params![target_parent],
+                    |row| row.get(0),
+                )?;
+
+                for fid in &top_folder_ids {
+                    tx.execute(
+                        "UPDATE folders SET parent_id = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4",
+                        params![target_parent, next_folder_order, now, fid],
+                    )?;
+                    next_folder_order += 1;
+                }
+                for bid in &top_bookmark_ids {
+                    tx.execute(
+                        "UPDATE bookmarks SET folder_id = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4",
+                        params![target_parent, next_bm_order, now, bid],
+                    )?;
+                    next_bm_order += 1;
+                }
+                tx.commit()?;
+                Ok(PasteBookmarkItemsResult {
+                    folders_affected: top_folder_ids.len(),
+                    bookmarks_affected: top_bookmark_ids.len(),
+                })
+            }
+            PasteMode::Copy => {
+                let dest_depth = target_depth(&target_parent);
+                for fid in &top_folder_ids {
+                    let h = max_subtree_height(fid);
+                    if dest_depth + h > MAX_FOLDER_DEPTH {
+                        return Err(StorageError::Invalid(format!(
+                            "Folder nesting exceeds maximum depth of {MAX_FOLDER_DEPTH}"
+                        )));
+                    }
+                }
+
+                let tx = conn.transaction()?;
+
+                // Load existing bookmark names globally for unique name disambiguation.
+                let mut used_bm_names: HashSet<String> = HashSet::new();
+                {
+                    let mut stmt = tx.prepare("SELECT name FROM bookmarks")?;
+                    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                    for row in rows {
+                        used_bm_names.insert(row?.trim().to_lowercase());
+                    }
+                }
+
+                // Load existing sibling folder names under target_parent.
+                let mut used_dest_folder_names: HashSet<String> = HashSet::new();
+                {
+                    let mut stmt =
+                        tx.prepare("SELECT name FROM folders WHERE parent_id IS ?1")?;
+                    let rows = stmt.query_map(params![target_parent], |row| row.get::<_, String>(0))?;
+                    for row in rows {
+                        used_dest_folder_names.insert(row?.trim().to_lowercase());
+                    }
+                }
+
+                let make_unique_folder_name =
+                    |base: &str, used: &mut HashSet<String>| -> String {
+                        let trimmed = base.trim();
+                        let base_name = if trimmed.is_empty() { "Folder" } else { trimmed };
+                        if used.insert(base_name.to_lowercase()) {
+                            return base_name.to_string();
+                        }
+                        let copy1 = format!("{base_name} (Copy)");
+                        if used.insert(copy1.to_lowercase()) {
+                            return copy1;
+                        }
+                        let mut n = 2usize;
+                        loop {
+                            let cand = format!("{base_name} (Copy {n})");
+                            if used.insert(cand.to_lowercase()) {
+                                return cand;
+                            }
+                            n += 1;
+                        }
+                    };
+
+                let make_unique_bm_name = |base: &str, used: &mut HashSet<String>| -> String {
+                    let trimmed = base.trim();
+                    let base_name = if trimmed.is_empty() { "Session" } else { trimmed };
+                    if used.insert(base_name.to_lowercase()) {
+                        return base_name.to_string();
+                    }
+                    let mut n = 2usize;
+                    loop {
+                        let cand = format!("{base_name} ({n})");
+                        if used.insert(cand.to_lowercase()) {
+                            return cand;
+                        }
+                        n += 1;
+                    }
+                };
+
+                let clone_bookmark_row = |tx: &rusqlite::Transaction<'_>,
+                                          src_bm_id: &str,
+                                          new_folder_id: &Option<String>,
+                                          new_sort_order: i32,
+                                          used_names: &mut HashSet<String>|
+                 -> Result<(), StorageError> {
+                    let (mut bm, existing_cred): (Bookmark, Option<String>) = tx.query_row(
+                        "SELECT id, folder_id, name, protocol, host, port, username, shell, cwd,
+                                auth_type, key_path, credential_id,
+                                encoding, sort_order, port_forwards_json, notes,
+                                startup_command, keepalive_interval_secs,
+                                ftp_tls_mode, ftp_passive, ftp_ignore_cert, updated_at
+                         FROM bookmarks WHERE id = ?1",
+                        params![src_bm_id],
+                        |row| {
+                            let bm = Self::row_to_bookmark(row)?;
+                            let cid = bm.credential_id.clone();
+                            Ok((bm, cid))
+                        },
+                    )?;
+
+                    let new_cred_id = if let Some(old_cid) = existing_cred {
+                        let cipher: Option<String> = tx
+                            .query_row(
+                                "SELECT ciphertext_b64 FROM secrets WHERE id = ?1",
+                                params![old_cid],
+                                |row| row.get(0),
+                            )
+                            .optional()?;
+                        if let Some(ciphertext) = cipher {
+                            let fresh_cid = Uuid::new_v4().to_string();
+                            tx.execute(
+                                "INSERT INTO secrets (id, ciphertext_b64, updated_at) VALUES (?1, ?2, ?3)",
+                                params![fresh_cid, ciphertext, now],
+                            )?;
+                            Some(fresh_cid)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+
+                    bm.id = Uuid::new_v4().to_string();
+                    bm.folder_id = new_folder_id.clone();
+                    bm.name = make_unique_bm_name(&bm.name, used_names);
+                    bm.credential_id = new_cred_id;
+                    bm.sort_order = new_sort_order;
+                    let pf_json = serde_json::to_string(&bm.port_forwards)?;
+                    tx.execute(
+                        "INSERT INTO bookmarks (
+                            id, folder_id, name, protocol, host, port, username, shell, cwd,
+                            auth_type, key_path, credential_id,
+                            encoding, sort_order, port_forwards_json, notes,
+                            startup_command, keepalive_interval_secs,
+                            ftp_tls_mode, ftp_passive, ftp_ignore_cert, updated_at
+                         ) VALUES (
+                            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                            ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
+                            ?21, ?22
+                         )",
+                        params![
+                            bm.id,
+                            bm.folder_id,
+                            bm.name,
+                            bm.protocol,
+                            bm.host,
+                            bm.port.map(|p| p as i64),
+                            bm.username,
+                            bm.shell,
+                            bm.cwd,
+                            bm.auth_type,
+                            bm.key_path,
+                            bm.credential_id,
+                            bm.encoding,
+                            bm.sort_order,
+                            pf_json,
+                            bm.notes,
+                            bm.startup_command,
+                            bm.keepalive_interval_secs.map(|v| v as i64),
+                            bm.ftp_tls_mode,
+                            bm.ftp_passive.map(|v| if v { 1i64 } else { 0i64 }),
+                            bm.ftp_ignore_cert.map(|v| if v { 1i64 } else { 0i64 }),
+                            now,
+                        ],
+                    )?;
+                    Ok(())
+                };
+
+                let mut folders_created = 0usize;
+                let mut bookmarks_created = 0usize;
+
+                let mut next_root_folder_order: i32 = tx.query_row(
+                    "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM folders WHERE parent_id IS ?1",
+                    params![target_parent],
+                    |row| row.get(0),
+                )?;
+
+                let mut clone_queue: VecDeque<(String, Option<String>, i32, bool)> = VecDeque::new();
+                for fid in &top_folder_ids {
+                    clone_queue.push_back((
+                        fid.clone(),
+                        target_parent.clone(),
+                        next_root_folder_order,
+                        true,
+                    ));
+                    next_root_folder_order += 1;
+                }
+
+                while let Some((src_fid, dest_pid, order, is_top)) = clone_queue.pop_front() {
+                    let Some(src_folder) = folder_rows.get(&src_fid) else {
+                        continue;
+                    };
+                    let new_fid = Uuid::new_v4().to_string();
+                    let new_name = if is_top {
+                        make_unique_folder_name(&src_folder.name, &mut used_dest_folder_names)
+                    } else {
+                        src_folder.name.clone()
+                    };
+                    tx.execute(
+                        "INSERT INTO folders (id, parent_id, name, sort_order, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![new_fid, dest_pid, new_name, order, now],
+                    )?;
+                    folders_created += 1;
+
+                    let child_bm_ids: Vec<String> = {
+                        let mut stmt = tx.prepare(
+                            "SELECT id FROM bookmarks WHERE folder_id = ?1 ORDER BY sort_order ASC, name ASC",
+                        )?;
+                        let rows = stmt.query_map(params![src_fid], |row| row.get::<_, String>(0))?;
+                        rows.collect::<Result<Vec<_>, _>>()?
+                    };
+                    for (idx, bm_id) in child_bm_ids.into_iter().enumerate() {
+                        clone_bookmark_row(
+                            &tx,
+                            &bm_id,
+                            &Some(new_fid.clone()),
+                            idx as i32,
+                            &mut used_bm_names,
+                        )?;
+                        bookmarks_created += 1;
+                    }
+
+                    if let Some(kids) = children_by_parent.get(&Some(src_fid)) {
+                        for (idx, kid_id) in kids.iter().enumerate() {
+                            clone_queue.push_back((
+                                kid_id.clone(),
+                                Some(new_fid.clone()),
+                                idx as i32,
+                                false,
+                            ));
+                        }
+                    }
+                }
+
+                let mut next_bm_order: i32 = tx.query_row(
+                    "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM bookmarks WHERE folder_id IS ?1",
+                    params![target_parent],
+                    |row| row.get(0),
+                )?;
+                for bid in &top_bookmark_ids {
+                    clone_bookmark_row(
+                        &tx,
+                        bid,
+                        &target_parent,
+                        next_bm_order,
+                        &mut used_bm_names,
+                    )?;
+                    next_bm_order += 1;
+                    bookmarks_created += 1;
+                }
+
+                tx.commit()?;
+                Ok(PasteBookmarkItemsResult {
+                    folders_affected: folders_created,
+                    bookmarks_affected: bookmarks_created,
+                })
+            }
+        }
     }
 
     pub fn delete_folder(&self, folder_id: &str) -> Result<(), StorageError> {
@@ -1046,7 +1520,7 @@ impl StorageRepository {
                     auth_type, key_path, credential_id,
                     encoding, sort_order, port_forwards_json, notes,
                     startup_command, keepalive_interval_secs,
-                    ftp_tls_mode, ftp_passive, ftp_ignore_cert
+                    ftp_tls_mode, ftp_passive, ftp_ignore_cert, updated_at
              FROM bookmarks WHERE id = ?1",
             params![bookmark_id],
             Self::row_to_bookmark,
@@ -1145,14 +1619,26 @@ impl StorageRepository {
                     keepalive_interval_secs: bm.keepalive_interval_secs,
                 })
             }
-            "telnet" => Ok(SessionConfig::Telnet(TelnetConfig {
-                host: bm.host.unwrap_or_else(|| "127.0.0.1".into()),
-                port: bm.port.unwrap_or(23),
-                size,
-                encoding,
-                startup_command: bm.startup_command,
-                keepalive_interval_secs: bm.keepalive_interval_secs,
-            })),
+            "telnet" => {
+                let (username, password) = if bm.auth_type.as_deref() == Some("none") {
+                    (None, None)
+                } else {
+                    (
+                        bm.username.filter(|u| !u.trim().is_empty()),
+                        secret.filter(|p| !p.is_empty()),
+                    )
+                };
+                Ok(SessionConfig::Telnet(TelnetConfig {
+                    host: bm.host.unwrap_or_else(|| "127.0.0.1".into()),
+                    port: bm.port.unwrap_or(23),
+                    size,
+                    encoding,
+                    username,
+                    password,
+                    startup_command: bm.startup_command,
+                    keepalive_interval_secs: bm.keepalive_interval_secs,
+                }))
+            }
             _ => Ok(SessionConfig::LocalPty {
                 shell: bm.shell,
                 cwd: bm.cwd,
@@ -1177,6 +1663,7 @@ mod tests {
             parent_id: None,
             name: "Production".into(),
             sort_order: 0,
+            updated_at: None,
         };
         repo.upsert_folder(&folder).unwrap();
 
@@ -1258,6 +1745,7 @@ mod tests {
             parent_id: None,
             name: "Root".into(),
             sort_order: 0,
+            updated_at: None,
         })
         .unwrap();
         repo.upsert_folder(&Folder {
@@ -1265,6 +1753,7 @@ mod tests {
             parent_id: Some("root".into()),
             name: "Child".into(),
             sort_order: 0,
+            updated_at: None,
         })
         .unwrap();
         repo.upsert_folder(&Folder {
@@ -1272,6 +1761,7 @@ mod tests {
             parent_id: Some("child".into()),
             name: "Grandchild".into(),
             sort_order: 0,
+            updated_at: None,
         })
         .unwrap();
         repo.upsert_bookmark(
@@ -1382,6 +1872,7 @@ mod tests {
                 parent_id: parent.map(str::to_string),
                 name: name.into(),
                 sort_order,
+                updated_at: None,
             })
             .unwrap();
         }
@@ -1407,6 +1898,7 @@ mod tests {
             parent_id: None,
             name: "Level1 Renamed".into(),
             sort_order: 0,
+            updated_at: None,
         })
         .unwrap();
         repo.upsert_folder(&Folder {
@@ -1414,6 +1906,7 @@ mod tests {
             parent_id: Some("d2".into()),
             name: "Level3 Renamed".into(),
             sort_order: 2,
+            updated_at: None,
         })
         .unwrap();
 
@@ -1442,6 +1935,7 @@ mod tests {
             parent_id: None,
             name: "Alpha".into(),
             sort_order: 0,
+            updated_at: None,
         })
         .unwrap();
         repo.upsert_folder(&Folder {
@@ -1449,6 +1943,7 @@ mod tests {
             parent_id: Some("f1".into()),
             name: "Beta".into(),
             sort_order: 0,
+            updated_at: None,
         })
         .unwrap();
         repo.upsert_bookmark(
@@ -1524,6 +2019,7 @@ mod tests {
             parent_id: None,
             name: "Prod".into(),
             sort_order: 0,
+            updated_at: None,
         })
         .unwrap();
         src.upsert_bookmark(
@@ -1568,6 +2064,7 @@ mod tests {
             parent_id: None,
             name: "Existing".into(),
             sort_order: 0,
+            updated_at: None,
         })
         .unwrap();
 
@@ -1673,6 +2170,7 @@ mod tests {
             parent_id: None,
             name: "F1".into(),
             sort_order: 0,
+            updated_at: None,
         })
         .unwrap();
         repo.upsert_bookmark(
@@ -1905,6 +2403,7 @@ mod tests {
             parent_id: parent_id.map(str::to_string),
             name: name.into(),
             sort_order: 0,
+            updated_at: None,
         };
 
         repo.upsert_folder(&make_folder("f1", None, "test1")).unwrap();
@@ -2376,6 +2875,182 @@ mod tests {
             repo.get_sftp_last_local_dir("direct:sftp:root@10.0.0.3:22")
                 .unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn telnet_auth_persists_and_clears_when_none() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        let bm_pw = Bookmark {
+            id: "telnet-pw".into(),
+            name: "Telnet Box".into(),
+            protocol: "telnet".into(),
+            host: Some("127.0.0.1".into()),
+            port: Some(2323),
+            username: Some("telnettest".into()),
+            auth_type: Some("password".into()),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        repo.upsert_bookmark(&bm_pw, Some("test00!")).unwrap();
+
+        match repo
+            .build_session_config("telnet-pw", TerminalSize::default())
+            .unwrap()
+        {
+            SessionConfig::Telnet(cfg) => {
+                assert_eq!(cfg.host, "127.0.0.1");
+                assert_eq!(cfg.port, 2323);
+                assert_eq!(cfg.username.as_deref(), Some("telnettest"));
+                assert_eq!(cfg.password.as_deref(), Some("test00!"));
+            }
+            _ => panic!("Expected Telnet config"),
+        }
+
+        let bm_none = Bookmark {
+            id: "telnet-none".into(),
+            name: "Telnet Open".into(),
+            protocol: "telnet".into(),
+            host: Some("127.0.0.1".into()),
+            port: Some(2323),
+            username: Some("ignored".into()),
+            auth_type: Some("none".into()),
+            encoding: "utf-8".into(),
+            ..Default::default()
+        };
+        repo.upsert_bookmark(&bm_none, None).unwrap();
+
+        match repo
+            .build_session_config("telnet-none", TerminalSize::default())
+            .unwrap()
+        {
+            SessionConfig::Telnet(cfg) => {
+                assert_eq!(cfg.username, None);
+                assert_eq!(cfg.password, None);
+            }
+            _ => panic!("Expected Telnet config"),
+        }
+    }
+
+    #[test]
+    fn updated_at_persists_for_folders_and_bookmarks() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        repo.upsert_folder(&Folder {
+            id: "f-ts".into(),
+            parent_id: None,
+            name: "Timestamped".into(),
+            sort_order: 0,
+            updated_at: None,
+        })
+        .unwrap();
+        repo.upsert_bookmark(
+            &Bookmark {
+                id: "b-ts".into(),
+                folder_id: Some("f-ts".into()),
+                name: "TS Host".into(),
+                protocol: "ssh".into(),
+                host: Some("10.0.0.9".into()),
+                port: Some(22),
+                encoding: "utf-8".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+
+        let tree = repo.list_tree().unwrap();
+        assert!(tree.folders[0].updated_at.is_some());
+        assert!(tree.bookmarks[0].updated_at.is_some());
+    }
+
+    #[test]
+    fn paste_items_copy_and_cut_enforce_depth_and_clone_secrets() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        for (id, parent, name) in [
+            ("src-root", None, "Source"),
+            ("src-sub", Some("src-root"), "Sub"),
+            ("dest-root", None, "Dest"),
+        ] {
+            repo.upsert_folder(&Folder {
+                id: id.into(),
+                parent_id: parent.map(str::to_string),
+                name: name.into(),
+                sort_order: 0,
+                updated_at: None,
+            })
+            .unwrap();
+        }
+        repo.upsert_bookmark(
+            &Bookmark {
+                id: "bm-sub".into(),
+                folder_id: Some("src-sub".into()),
+                name: "App01".into(),
+                protocol: "ssh".into(),
+                host: Some("10.1.0.1".into()),
+                port: Some(22),
+                username: Some("ubuntu".into()),
+                auth_type: Some("password".into()),
+                encoding: "utf-8".into(),
+                ..Default::default()
+            },
+            Some("top-secret"),
+        )
+        .unwrap();
+
+        // Copy subtree into Dest (depth 1 + height 2 = 3, allowed)
+        let copy_res = repo
+            .paste_items(&PasteBookmarkItemsRequest {
+                mode: PasteMode::Copy,
+                folder_ids: vec!["src-root".into(), "src-sub".into()],
+                bookmark_ids: vec!["bm-sub".into()],
+                target_folder_id: Some("dest-root".into()),
+            })
+            .unwrap();
+        assert_eq!(copy_res.folders_affected, 2);
+        assert_eq!(copy_res.bookmarks_affected, 1);
+
+        let tree = repo.list_tree().unwrap();
+        assert_eq!(tree.folders.len(), 5);
+        assert_eq!(tree.bookmarks.len(), 2);
+        let cloned_bm = tree.bookmarks.iter().find(|b| b.id != "bm-sub").unwrap();
+        assert_eq!(cloned_bm.name, "App01 (2)");
+        assert_ne!(cloned_bm.credential_id, tree.bookmarks.iter().find(|b| b.id == "bm-sub").unwrap().credential_id);
+        assert_eq!(
+            repo.load_bookmark_secret(&cloned_bm.id).unwrap().as_deref(),
+            Some("top-secret")
+        );
+
+        // Copying depth-2 subtree into depth-2 folder exceeds max depth 3 -> error
+        let too_deep = repo.paste_items(&PasteBookmarkItemsRequest {
+            mode: PasteMode::Copy,
+            folder_ids: vec!["src-root".into()],
+            bookmark_ids: vec![],
+            target_folder_id: Some("src-sub".into()),
+        });
+        assert!(too_deep.is_err());
+
+        // Cut folder into itself -> rejected cycle
+        let cycle = repo.paste_items(&PasteBookmarkItemsRequest {
+            mode: PasteMode::Cut,
+            folder_ids: vec!["src-root".into()],
+            bookmark_ids: vec![],
+            target_folder_id: Some("src-sub".into()),
+        });
+        assert!(cycle.is_err());
+
+        // Cut bm-sub into dest-root -> moved cleanly
+        let cut_res = repo
+            .paste_items(&PasteBookmarkItemsRequest {
+                mode: PasteMode::Cut,
+                folder_ids: vec![],
+                bookmark_ids: vec!["bm-sub".into()],
+                target_folder_id: Some("dest-root".into()),
+            })
+            .unwrap();
+        assert_eq!(cut_res.bookmarks_affected, 1);
+        assert_eq!(
+            repo.get_bookmark("bm-sub").unwrap().folder_id.as_deref(),
+            Some("dest-root")
         );
     }
 }

@@ -13,8 +13,9 @@ use ptyloom_core::SessionManager;
 use ptyloom_protocol::{
     AppSettings, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult, BookmarkTree,
     BookmarkUpsertRequest, Folder, FtpConnectionConfig, LocalFsEntry, LocalFsInfo,
-    MasterPasswordStatus, SessionConfig, SessionId, SftpEntry, SftpSessionInfo, SshAuth,
-    TerminalSize, TransferProgressEvent, TreeReorderRequest, WorkspaceState,
+    MasterPasswordStatus, PasteBookmarkItemsRequest, PasteBookmarkItemsResult, SessionConfig,
+    SessionId, SftpEntry, SftpSessionInfo, SshAuth, TerminalSize, TransferProgressEvent,
+    TreeReorderRequest, WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
 use serde::{Deserialize, Serialize};
@@ -183,12 +184,14 @@ pub async fn test_session_connection(
 }
 
 #[tauri::command]
-pub fn reset_saved_sessions(state: State<'_, AppState>) -> Result<(), String> {
+pub fn reset_saved_sessions(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     ensure_unlocked(&state)?;
     state
         .storage
         .reset_saved_sessions()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("bookmarks-updated", ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -198,22 +201,38 @@ pub fn list_bookmark_tree(state: State<'_, AppState>) -> Result<BookmarkTree, St
 }
 
 #[tauri::command]
-pub fn upsert_folder(state: State<'_, AppState>, folder: Folder) -> Result<(), String> {
+pub fn upsert_folder(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    folder: Folder,
+) -> Result<(), String> {
     ensure_unlocked(&state)?;
     state
         .storage
         .upsert_folder(&folder)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("bookmarks-updated", ());
+    Ok(())
 }
 
 #[tauri::command]
-pub fn delete_folder(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub fn delete_folder(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
     ensure_unlocked(&state)?;
-    state.storage.delete_folder(&id).map_err(|e| e.to_string())
+    state
+        .storage
+        .delete_folder(&id)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("bookmarks-updated", ());
+    Ok(())
 }
 
 #[tauri::command]
 pub fn upsert_bookmark(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     req: BookmarkUpsertRequest,
 ) -> Result<(), String> {
@@ -221,20 +240,29 @@ pub fn upsert_bookmark(
     state
         .storage
         .upsert_bookmark(&req.bookmark, req.secret.as_deref())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("bookmarks-updated", ());
+    Ok(())
 }
 
 #[tauri::command]
-pub fn delete_bookmark(state: State<'_, AppState>, id: String) -> Result<(), String> {
+pub fn delete_bookmark(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
     ensure_unlocked(&state)?;
     state
         .storage
         .delete_bookmark(&id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("bookmarks-updated", ());
+    Ok(())
 }
 
 #[tauri::command]
 pub fn update_bookmark_encoding(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     bookmark_id: String,
     encoding: String,
@@ -243,16 +271,88 @@ pub fn update_bookmark_encoding(
     state
         .storage
         .update_bookmark_encoding(&bookmark_id, &encoding)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("bookmarks-updated", ());
+    Ok(())
 }
 
 #[tauri::command]
 pub fn reorder_bookmark_tree(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     req: TreeReorderRequest,
 ) -> Result<(), String> {
     ensure_unlocked(&state)?;
-    state.storage.reorder_tree(&req).map_err(|e| e.to_string())
+    state
+        .storage
+        .reorder_tree(&req)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("bookmarks-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn paste_bookmark_items(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    req: PasteBookmarkItemsRequest,
+) -> Result<PasteBookmarkItemsResult, String> {
+    ensure_unlocked(&state)?;
+    let res = state
+        .storage
+        .paste_items(&req)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("bookmarks-updated", ());
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn open_session_manager_window(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    ensure_unlocked(&state)?;
+    let label = "session-manager";
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let is_ko = state
+        .storage
+        .get_settings()
+        .map(|s| s.language == "ko")
+        .unwrap_or(false);
+    let title = if is_ko {
+        "Ptyloom — 세션 열기"
+    } else {
+        "Ptyloom — Open Sessions"
+    };
+    let url = PathBuf::from("index.html?mode=sessions");
+    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url))
+        .title(title)
+        .inner_size(980.0, 640.0)
+        .min_inner_size(700.0, 440.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn connect_bookmarks_from_window(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    bookmark_ids: Vec<String>,
+) -> Result<(), String> {
+    ensure_unlocked(&state)?;
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+        let _ = main_win.emit("connect-bookmarks-requested", bookmark_ids);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -269,14 +369,17 @@ pub fn export_bookmarks(
 
 #[tauri::command]
 pub fn import_bookmarks(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     req: BookmarkImportRequest,
 ) -> Result<BookmarkImportResult, String> {
     ensure_unlocked(&state)?;
-    state
+    let res = state
         .storage
         .import_bookmarks(&req)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("bookmarks-updated", ());
+    Ok(res)
 }
 
 #[tauri::command]
