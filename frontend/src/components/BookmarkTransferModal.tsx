@@ -6,10 +6,13 @@ import type { BookmarkExportBundle, ImportMode } from '../types';
 import { isMacPlatform } from '../utils/platform';
 import {
   base64ToBytes,
+  getDefaultImportFolderName,
   parseExternalImportFiles,
+  wrapBundleInImportFolder,
   type ImportInputFile,
   type ImportSourceFormat,
 } from '../utils/sessionImporter';
+import { expandArchiveImportFiles } from '../utils/zipExtractor';
 
 async function readFileAsInput(
   file: File,
@@ -89,7 +92,9 @@ export const BookmarkTransferModal: React.FC = () => {
   } = useAppStore();
 
   const [includeSecrets, setIncludeSecrets] = useState(false);
-  const [importMode, setImportMode] = useState<ImportMode>('merge');
+  const [importMode, setImportMode] = useState<ImportMode>('new_folder');
+  const [importFolderName, setImportFolderName] = useState('ptyloom_import');
+  const [folderNameDirty, setFolderNameDirty] = useState(false);
   const [importSource, setImportSource] = useState<ImportSourceFormat>('auto');
   const [rawImportInputs, setRawImportInputs] = useState<{
     label: string;
@@ -113,7 +118,12 @@ export const BookmarkTransferModal: React.FC = () => {
     setStatusMsg(null);
     setErrorMsg(null);
     setParsedBundle(null);
+    setDetectedSource(null);
+    setRawImportInputs(null);
     setFileName('');
+    setImportMode('new_folder');
+    setImportFolderName(getDefaultImportFolderName(null));
+    setFolderNameDirty(false);
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -151,7 +161,7 @@ export const BookmarkTransferModal: React.FC = () => {
     }
   };
 
-  const applyImportInputs = (
+  const applyImportInputs = async (
     label: string,
     files: ImportInputFile[],
     source: ImportSourceFormat,
@@ -161,13 +171,17 @@ export const BookmarkTransferModal: React.FC = () => {
     setStatusMsg(null);
     setRawImportInputs({ label, files });
     try {
-      const result = parseExternalImportFiles(files, {
+      const expandedFiles = await expandArchiveImportFiles(files);
+      const result = parseExternalImportFiles(expandedFiles, {
         sourceFormat: source,
         existingBookmarks: bookmarkTree.bookmarks,
         mode,
       });
       setParsedBundle(result.bundle);
       setDetectedSource(result.detectedSource);
+      if (!folderNameDirty) {
+        setImportFolderName(getDefaultImportFolderName(result.detectedSource));
+      }
       setFileName(label);
     } catch (err: unknown) {
       setParsedBundle(null);
@@ -178,6 +192,8 @@ export const BookmarkTransferModal: React.FC = () => {
         setErrorMsg(t('invalidBookmarkJsonErr'));
       } else if (msg === 'NO_VALID_SESSIONS') {
         setErrorMsg(t('noValidSessionsErr'));
+      } else if (msg === 'ENCRYPTED_ARCHIVE') {
+        setErrorMsg(t('importEncryptedArchiveErr'));
       } else {
         setErrorMsg(msg);
       }
@@ -193,7 +209,7 @@ export const BookmarkTransferModal: React.FC = () => {
       const inputs = await Promise.all(list.map((file) => readFileAsInput(file)));
       const label =
         list.length === 1 ? list[0].name : `${list[0].name} (+${list.length - 1})`;
-      applyImportInputs(label, inputs, importSource, importMode);
+      await applyImportInputs(label, inputs, importSource, importMode);
     } catch (err: unknown) {
       setParsedBundle(null);
       setDetectedSource(null);
@@ -213,7 +229,7 @@ export const BookmarkTransferModal: React.FC = () => {
         inputs.length === 1
           ? inputs[0].relativePath
           : `${inputs[0].relativePath.split('/')[0]} (${inputs.length} files)`;
-      applyImportInputs(label, inputs, importSource, importMode);
+      await applyImportInputs(label, inputs, importSource, importMode);
     } catch (err: unknown) {
       setParsedBundle(null);
       setDetectedSource(null);
@@ -237,7 +253,7 @@ export const BookmarkTransferModal: React.FC = () => {
         bytes: base64ToBytes(f.data_base64),
       }));
       const baseFolder = dirPath.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || dirPath;
-      applyImportInputs(baseFolder, inputs, importSource, importMode);
+      await applyImportInputs(baseFolder, inputs, importSource, importMode);
     } catch (err: unknown) {
       setParsedBundle(null);
       setDetectedSource(null);
@@ -256,7 +272,7 @@ export const BookmarkTransferModal: React.FC = () => {
       const regText = await transport.readPuttyRegistrySessions();
       const bytes = new TextEncoder().encode(regText);
       setImportSource('putty');
-      applyImportInputs(
+      await applyImportInputs(
         'PuTTY Registry',
         [{ relativePath: 'PuTTY-Registry.reg', bytes }],
         'putty',
@@ -277,7 +293,16 @@ export const BookmarkTransferModal: React.FC = () => {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const res = await importBookmarksBundle(parsedBundle, importMode);
+      const finalBundle =
+        importMode === 'new_folder'
+          ? wrapBundleInImportFolder(
+              parsedBundle,
+              importFolderName || getDefaultImportFolderName(detectedSource),
+              bookmarkTree.folders,
+              bookmarkTree.bookmarks
+            )
+          : parsedBundle;
+      const res = await importBookmarksBundle(finalBundle, importMode);
       setStatusMsg(
         t('importDoneMsg', {
           folders: res.folders_imported,
@@ -311,7 +336,7 @@ export const BookmarkTransferModal: React.FC = () => {
               }`}
               onClick={() => openBookmarkTransfer('export')}
             >
-              <Download size={13} />
+              <Upload size={13} />
               <span>{t('exportTab')}</span>
             </button>
             <button
@@ -320,7 +345,7 @@ export const BookmarkTransferModal: React.FC = () => {
               }`}
               onClick={() => openBookmarkTransfer('import')}
             >
-              <Upload size={13} />
+              <Download size={13} />
               <span>{t('importTab')}</span>
             </button>
           </div>
@@ -349,7 +374,7 @@ export const BookmarkTransferModal: React.FC = () => {
                     const nextMode = e.target.value as ImportMode;
                     setImportMode(nextMode);
                     if (rawImportInputs) {
-                      applyImportInputs(
+                      void applyImportInputs(
                         rawImportInputs.label,
                         rawImportInputs.files,
                         importSource,
@@ -358,10 +383,26 @@ export const BookmarkTransferModal: React.FC = () => {
                     }
                   }}
                 >
+                  <option value="new_folder">{t('importModeNewFolder')}</option>
                   <option value="merge">{t('importModeMerge')}</option>
                   <option value="replace">{t('importModeReplace')}</option>
                 </select>
               </div>
+
+              {importMode === 'new_folder' && (
+                <div className="form-field">
+                  <label>{t('importFolderNameLabel')}</label>
+                  <input
+                    type="text"
+                    value={importFolderName}
+                    placeholder={t('importFolderNamePlaceholder')}
+                    onChange={(e) => {
+                      setImportFolderName(e.target.value);
+                      setFolderNameDirty(true);
+                    }}
+                  />
+                </div>
+              )}
 
               <div className="form-field">
                 <label>{t('importSourceLabel')}</label>
@@ -371,7 +412,7 @@ export const BookmarkTransferModal: React.FC = () => {
                     const nextSource = e.target.value as ImportSourceFormat;
                     setImportSource(nextSource);
                     if (rawImportInputs) {
-                      applyImportInputs(
+                      void applyImportInputs(
                         rawImportInputs.label,
                         rawImportInputs.files,
                         nextSource,
@@ -426,7 +467,7 @@ export const BookmarkTransferModal: React.FC = () => {
                   void handleDropTransfer(e.dataTransfer);
                 }}
               >
-                <Upload size={18} />
+                <Download size={18} />
                 <div>
                   {parsedBundle
                     ? detectedSource
@@ -456,7 +497,7 @@ export const BookmarkTransferModal: React.FC = () => {
                     importSource === 'ptyloom'
                       ? '.json,application/json'
                       : importSource === 'xshell'
-                        ? '.xsh'
+                        ? '.xsh,.xts,.zip'
                         : undefined
                   }
                   hidden
