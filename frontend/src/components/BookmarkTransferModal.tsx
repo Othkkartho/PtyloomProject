@@ -7,6 +7,7 @@ import { isMacPlatform } from '../utils/platform';
 import {
   base64ToBytes,
   getDefaultImportFolderName,
+  isBundleWrappedInSingleRootFolder,
   parseExternalImportFiles,
   wrapBundleInImportFolder,
   type ImportInputFile,
@@ -389,20 +390,32 @@ export const BookmarkTransferModal: React.FC = () => {
                 </select>
               </div>
 
-              {importMode === 'new_folder' && (
-                <div className="form-field">
-                  <label>{t('importFolderNameLabel')}</label>
-                  <input
-                    type="text"
-                    value={importFolderName}
-                    placeholder={t('importFolderNamePlaceholder')}
-                    onChange={(e) => {
-                      setImportFolderName(e.target.value);
-                      setFolderNameDirty(true);
-                    }}
-                  />
-                </div>
-              )}
+              {importMode === 'new_folder' && (() => {
+                const singleRoot =
+                  parsedBundle && isBundleWrappedInSingleRootFolder(parsedBundle)
+                    ? parsedBundle.folders.find((f) => !f.parent_id) ?? null
+                    : null;
+                return (
+                  <div className="form-field">
+                    <label>{t('importFolderNameLabel')}</label>
+                    <input
+                      type="text"
+                      value={singleRoot ? singleRoot.name : importFolderName}
+                      disabled={Boolean(singleRoot)}
+                      placeholder={t('importFolderNamePlaceholder')}
+                      onChange={(e) => {
+                        setImportFolderName(e.target.value);
+                        setFolderNameDirty(true);
+                      }}
+                    />
+                    {singleRoot && (
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                        {t('importAlreadyWrappedHint', { name: singleRoot.name })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="form-field">
                 <label>{t('importSourceLabel')}</label>
