@@ -31,6 +31,8 @@ import type {
   Folder,
   FolderPosition,
 } from '../types';
+import { getValidParentFoldersForEdit } from '../utils/sessionManagerUtils';
+import { FolderPicker } from './FolderPicker';
 
 type FolderModalState =
   | { mode: 'create'; parentId: string | null; parentName: string | null }
@@ -84,6 +86,7 @@ export const Sidebar: React.FC = () => {
   } | null>(null);
   const [folderModal, setFolderModal] = useState<FolderModalState | null>(null);
   const [folderNameInput, setFolderNameInput] = useState('');
+  const [folderParentInput, setFolderParentInput] = useState('');
   const [folderModalError, setFolderModalError] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -335,12 +338,14 @@ export const Sidebar: React.FC = () => {
     }
     const parentName = parentId ? folderMap.get(parentId)?.name ?? null : null;
     setFolderNameInput('');
+    setFolderParentInput(parentId ?? '');
     setFolderModalError(null);
     setFolderModal({ mode: 'create', parentId, parentName });
   };
 
   const handleRenameFolder = (folder: Folder) => {
     setFolderNameInput(folder.name);
+    setFolderParentInput(folder.parent_id ?? '');
     setFolderModalError(null);
     setFolderModal({ mode: 'rename', folder });
   };
@@ -355,14 +360,32 @@ export const Sidebar: React.FC = () => {
     }
     try {
       if (folderModal.mode === 'rename') {
-        if (trimmed === folderModal.folder.name) {
+        const nextParentId = folderParentInput || null;
+        const prevParentId = folderModal.folder.parent_id ?? null;
+        if (trimmed === folderModal.folder.name && nextParentId === prevParentId) {
           setFolderModal(null);
           return;
         }
+        if (
+          nextParentId !== prevParentId &&
+          !canMoveFolderToParent(folderModal.folder.id, nextParentId)
+        ) {
+          setFolderModalError(t('folderMaxDepthError'));
+          return;
+        }
+        const nextSortOrder =
+          nextParentId !== prevParentId
+            ? (foldersByParent.get(nextParentId) ?? []).length
+            : folderModal.folder.sort_order;
         await saveFolder({
           ...folderModal.folder,
           name: trimmed,
+          parent_id: nextParentId,
+          sort_order: nextSortOrder,
         });
+        if (nextParentId) {
+          expandFolder(nextParentId);
+        }
         setFolderModal(null);
         return;
       }
@@ -1194,26 +1217,29 @@ export const Sidebar: React.FC = () => {
               <div className="context-menu-title">
                 {t('contextSessionPrefix', { name: contextMenu.bookmark.name })}
               </div>
-              {selectedBookmarkIds.has(contextMenu.bookmark.id) &&
-                selectedBookmarkIds.size > 1 && (
-                  <button
-                    className="context-menu-item"
-                    onClick={() => {
-                      const list = getSelectedOrderedBookmarks(
-                        contextMenu.bookmark
-                      );
-                      setContextMenu(null);
-                      void connectBookmarks(list);
-                    }}
-                  >
-                    <Server size={13} />
-                    <span>
-                      {t('openSelectedSessions', {
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  const isMulti =
+                    selectedBookmarkIds.has(contextMenu.bookmark.id) &&
+                    selectedBookmarkIds.size > 1;
+                  const list = isMulti
+                    ? getSelectedOrderedBookmarks(contextMenu.bookmark)
+                    : [contextMenu.bookmark];
+                  setContextMenu(null);
+                  void connectBookmarks(list);
+                }}
+              >
+                <Server size={13} />
+                <span>
+                  {selectedBookmarkIds.has(contextMenu.bookmark.id) &&
+                  selectedBookmarkIds.size > 1
+                    ? t('openSelectedSessions', {
                         count: selectedBookmarkIds.size,
-                      })}
-                    </span>
-                  </button>
-                )}
+                      })
+                    : t('connectSession')}
+                </span>
+              </button>
               {contextMenu.bookmark.protocol === 'ssh' && (
                 <button
                   className="context-menu-item"
@@ -1348,6 +1374,22 @@ export const Sidebar: React.FC = () => {
                       }}
                     />
                   </div>
+                  {folderModal.mode === 'rename' && (
+                    <div className="form-field">
+                      <label>{t('fieldSaveFolder')}</label>
+                      <FolderPicker
+                        folders={getValidParentFoldersForEdit(
+                          bookmarkTree.folders,
+                          folderModal.folder.id
+                        )}
+                        value={folderParentInput}
+                        onChange={(val) => {
+                          setFolderParentInput(val);
+                          if (folderModalError) setFolderModalError(null);
+                        }}
+                      />
+                    </div>
+                  )}
                   {folderModalError && (
                     <div className="error-text">{folderModalError}</div>
                   )}

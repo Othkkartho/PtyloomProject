@@ -325,9 +325,9 @@ pub async fn open_session_manager_window(
         .map(|s| s.language == "ko")
         .unwrap_or(false);
     let title = if is_ko {
-        "Ptyloom — 세션 열기"
+        "Ptyloom — 세션 관리"
     } else {
-        "Ptyloom — Open Sessions"
+        "Ptyloom — Session Manager"
     };
     let url = PathBuf::from("index.html?mode=sessions");
     tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url))

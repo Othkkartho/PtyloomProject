@@ -29,18 +29,24 @@ import type { AppSettings, Bookmark, Folder, PasteMode } from '../types';
 import { computeClickSelection } from '../utils/fileSelection';
 import { isPrimaryModifier } from '../utils/platform';
 import {
+  canMoveFolderToParent,
   computeFolderStats,
+  computeSessionManagerDropReorder,
   formatBookmarkModifiedDate,
   getFolderBreadcrumb,
+  getValidParentFoldersForEdit,
   makeBookmarkRowKey,
   makeFolderRowKey,
   resolveSessionManagerRows,
   sortSessionManagerItems,
+  type SessionManagerDragPayload,
+  type SessionManagerDropTarget,
   type SessionManagerRow,
   type SessionManagerSortDir,
   type SessionManagerSortKey,
 } from '../utils/sessionManagerUtils';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { FolderPicker } from './FolderPicker';
 import { QuickConnectModal } from './QuickConnectModal';
 
 interface ClipboardState {
@@ -114,6 +120,7 @@ export const SessionManagerWindowApp: React.FC = () => {
     saveFolder,
     removeFolder,
     removeBookmark,
+    reorderBookmarkTree,
     openQuickConnect,
     requestDeleteBookmark,
     requestDeleteFolder,
@@ -125,12 +132,13 @@ export const SessionManagerWindowApp: React.FC = () => {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [anchorKey, setAnchorKey] = useState<string | null>(null);
-  const [sortKey, setSortKey] = useState<SessionManagerSortKey>('name');
+  const [sortKey, setSortKey] = useState<SessionManagerSortKey | null>(null);
   const [sortDir, setSortDir] = useState<SessionManagerSortDir>('asc');
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [folderModal, setFolderModal] = useState<FolderModalState | null>(null);
   const [folderNameInput, setFolderNameInput] = useState('');
+  const [folderParentInput, setFolderParentInput] = useState('');
   const [folderModalErr, setFolderModalErr] = useState<string | null>(null);
   const [propertiesModal, setPropertiesModal] =
     useState<PropertiesModalState | null>(null);
@@ -139,6 +147,12 @@ export const SessionManagerWindowApp: React.FC = () => {
     bookmarks: Bookmark[];
   } | null>(null);
   const [errorToast, setErrorToast] = useState<string | null>(null);
+  const [dragPayload, setDragPayload] = useState<SessionManagerDragPayload | null>(null);
+  const [dropHint, setDropHint] = useState<{
+    scope: 'table-row' | 'table-parent' | 'tree-folder' | 'tree-root';
+    id: string | null;
+    position: 'before' | 'inside' | 'after';
+  } | null>(null);
 
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const tableContainerRef = useRef<HTMLDivElement | null>(null);
@@ -170,8 +184,8 @@ export const SessionManagerWindowApp: React.FC = () => {
         applyThemeCssVars(loadedSettings);
         const title =
           loadedSettings.language === 'ko'
-            ? 'Ptyloom — 세션 열기'
-            : 'Ptyloom — Open Sessions';
+            ? 'Ptyloom — 세션 관리'
+            : 'Ptyloom — Session Manager';
         document.title = title;
         void getCurrentWindow()
           .setTitle(title)
@@ -192,8 +206,8 @@ export const SessionManagerWindowApp: React.FC = () => {
           applyThemeCssVars(nextSettings);
           const title =
             nextSettings.language === 'ko'
-              ? 'Ptyloom — 세션 열기'
-              : 'Ptyloom — Open Sessions';
+              ? 'Ptyloom — 세션 관리'
+              : 'Ptyloom — Session Manager';
           document.title = title;
           void getCurrentWindow()
             .setTitle(title)
@@ -376,10 +390,13 @@ export const SessionManagerWindowApp: React.FC = () => {
   };
 
   const toggleSort = (key: SessionManagerSortKey) => {
-    if (sortKey === key) {
-      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
+    if (sortKey !== key) {
       setSortKey(key);
+      setSortDir('asc');
+    } else if (sortDir === 'asc') {
+      setSortDir('desc');
+    } else {
+      setSortKey(null);
       setSortDir('asc');
     }
   };
@@ -392,6 +409,113 @@ export const SessionManagerWindowApp: React.FC = () => {
       <ArrowDown size={11} style={{ flexShrink: 0 }} />
     );
   };
+
+  const SM_DRAG_MIME = 'application/x-ptyloom-sm-drag';
+
+  const buildDragPayloadForRow = useCallback(
+    (row: SessionManagerRow): SessionManagerDragPayload => {
+      if (selectedKeys.has(row.key)) {
+        const rowsInOrder = displayedRows.filter((r) => selectedKeys.has(r.key));
+        return {
+          folderIds: rowsInOrder
+            .filter((r) => r.kind === 'folder')
+            .map((r) => r.id),
+          bookmarkIds: rowsInOrder
+            .filter((r) => r.kind === 'bookmark')
+            .map((r) => r.id),
+        };
+      }
+      setSelectedKeys(new Set([row.key]));
+      setAnchorKey(row.key);
+      return row.kind === 'folder'
+        ? { folderIds: [row.id], bookmarkIds: [] }
+        : { folderIds: [], bookmarkIds: [row.id] };
+    },
+    [selectedKeys, displayedRows]
+  );
+
+  const readDragPayload = useCallback(
+    (e: React.DragEvent): SessionManagerDragPayload | null => {
+      if (dragPayload) return dragPayload;
+      try {
+        const raw = e.dataTransfer.getData(SM_DRAG_MIME);
+        if (raw) {
+          const parsed = JSON.parse(raw) as SessionManagerDragPayload;
+          if (
+            Array.isArray(parsed.folderIds) &&
+            Array.isArray(parsed.bookmarkIds)
+          ) {
+            return parsed;
+          }
+        }
+      } catch {
+        // ignore parse errors
+      }
+      return null;
+    },
+    [dragPayload]
+  );
+
+  const executeDrop = useCallback(
+    async (
+      target: SessionManagerDropTarget,
+      overridePayload?: SessionManagerDragPayload | null
+    ) => {
+      const payload = overridePayload ?? dragPayload;
+      setDragPayload(null);
+      setDropHint(null);
+      if (!payload) return;
+
+      const res = computeSessionManagerDropReorder(
+        bookmarkTree.folders,
+        bookmarkTree.bookmarks,
+        payload,
+        target
+      );
+      if (!res.ok) {
+        if (res.reason === 'max_depth') {
+          showError(t('folderMaxDepthError'));
+        }
+        return;
+      }
+
+      if (res.isReorder) {
+        setSortKey(null);
+      }
+      if (target.kind === 'container' && target.folderId) {
+        setCollapsed((prev) => {
+          if (!prev.has(target.folderId!)) return prev;
+          const next = new Set(prev);
+          next.delete(target.folderId!);
+          return next;
+        });
+      } else if (target.kind === 'folder' && target.position === 'inside') {
+        setCollapsed((prev) => {
+          if (!prev.has(target.folderId)) return prev;
+          const next = new Set(prev);
+          next.delete(target.folderId);
+          return next;
+        });
+      }
+
+      try {
+        await reorderBookmarkTree({
+          folders: res.folders,
+          bookmarks: res.bookmarks,
+        });
+      } catch (err) {
+        showError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [
+      dragPayload,
+      bookmarkTree.folders,
+      bookmarkTree.bookmarks,
+      reorderBookmarkTree,
+      showError,
+      t,
+    ]
+  );
 
   const handleConnectIds = useCallback(
     async (bookmarkIds: string[]) => {
@@ -448,6 +572,7 @@ export const SessionManagerWindowApp: React.FC = () => {
         return;
       }
       setFolderNameInput('');
+      setFolderParentInput(parentId ?? '');
       setFolderModalErr(null);
       setFolderModal({ mode: 'create', parentId });
     },
@@ -456,6 +581,7 @@ export const SessionManagerWindowApp: React.FC = () => {
 
   const openRenameFolder = useCallback((folder: Folder) => {
     setFolderNameInput(folder.name);
+    setFolderParentInput(folder.parent_id ?? '');
     setFolderModalErr(null);
     setFolderModal({ mode: 'rename', parentId: folder.parent_id, folder });
   }, []);
@@ -470,7 +596,37 @@ export const SessionManagerWindowApp: React.FC = () => {
     }
     try {
       if (folderModal.mode === 'rename' && folderModal.folder) {
-        await saveFolder({ ...folderModal.folder, name: trimmed });
+        const nextParentId = folderParentInput || null;
+        const prevParentId = folderModal.folder.parent_id ?? null;
+        if (
+          nextParentId !== prevParentId &&
+          !canMoveFolderToParent(
+            bookmarkTree.folders,
+            folderModal.folder.id,
+            nextParentId
+          )
+        ) {
+          setFolderModalErr(t('folderMaxDepthError'));
+          return;
+        }
+        const nextSortOrder =
+          nextParentId !== prevParentId
+            ? (foldersByParent.get(nextParentId) ?? []).length
+            : folderModal.folder.sort_order;
+        await saveFolder({
+          ...folderModal.folder,
+          name: trimmed,
+          parent_id: nextParentId,
+          sort_order: nextSortOrder,
+        });
+        if (nextParentId) {
+          setCollapsed((prev) => {
+            if (!prev.has(nextParentId)) return prev;
+            const next = new Set(prev);
+            next.delete(nextParentId);
+            return next;
+          });
+        }
       } else {
         const siblings = foldersByParent.get(folderModal.parentId) ?? [];
         await saveFolder({
@@ -657,13 +813,84 @@ export const SessionManagerWindowApp: React.FC = () => {
     const isCollapsed = collapsed.has(folder.id);
     const isActive = currentFolderId === folder.id && !searchQuery.trim();
     const isCut = cutKeySet.has(makeFolderRowKey(folder.id));
+    const isDragging = Boolean(dragPayload?.folderIds.includes(folder.id));
+    const dropPos =
+      dropHint?.scope === 'tree-folder' && dropHint.id === folder.id
+        ? dropHint.position
+        : null;
 
     return (
       <div key={folder.id}>
         <div
-          className={`sm-tree-row ${isActive ? 'active' : ''} ${isCut ? 'is-cut' : ''}`}
+          draggable
+          className={`sm-tree-row ${isActive ? 'active' : ''} ${
+            isCut ? 'is-cut' : ''
+          } ${isDragging ? 'is-dragging' : ''} ${
+            dropPos === 'before'
+              ? 'tree-drop-before'
+              : dropPos === 'after'
+                ? 'tree-drop-after'
+                : dropPos === 'inside'
+                  ? 'tree-drop-inside'
+                  : ''
+          }`}
           style={{ paddingLeft: 6 + (getFolderDepth(folder.id) - 1) * 14 }}
           onClick={() => navigateToFolder(folder.id)}
+          onDragStart={(e) => {
+            const payload: SessionManagerDragPayload = {
+              folderIds: [folder.id],
+              bookmarkIds: [],
+            };
+            setDragPayload(payload);
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData(SM_DRAG_MIME, JSON.stringify(payload));
+          }}
+          onDragEnd={() => {
+            setDragPayload(null);
+            setDropHint(null);
+          }}
+          onDragOver={(e) => {
+            if (!dragPayload && !e.dataTransfer.types.includes(SM_DRAG_MIME)) {
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'move';
+            let pos: 'before' | 'inside' | 'after' = 'inside';
+            if ((dragPayload?.folderIds.length ?? 0) > 0) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
+              if (ratio < 0.25) pos = 'before';
+              else if (ratio > 0.75) pos = 'after';
+            }
+            setDropHint({ scope: 'tree-folder', id: folder.id, position: pos });
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDropHint((prev) =>
+                prev?.scope === 'tree-folder' && prev.id === folder.id
+                  ? null
+                  : prev
+              );
+            }
+          }}
+          onDrop={(e) => {
+            const payload = readDragPayload(e);
+            if (!payload) return;
+            e.preventDefault();
+            e.stopPropagation();
+            let pos: 'before' | 'inside' | 'after' = 'inside';
+            if (payload.folderIds.length > 0) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
+              if (ratio < 0.25) pos = 'before';
+              else if (ratio > 0.75) pos = 'after';
+            }
+            void executeDrop(
+              { kind: 'folder', folderId: folder.id, position: pos },
+              payload
+            );
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -872,11 +1099,65 @@ export const SessionManagerWindowApp: React.FC = () => {
 
       {/* Main two-pane body */}
       <div className="sm-body">
-        <aside className="sm-tree-pane">
+        <aside
+          className={`sm-tree-pane ${
+            dropHint?.scope === 'tree-root' && dropHint.id === 'pane'
+              ? 'tree-drop-root'
+              : ''
+          }`}
+          onDragOver={(e) => {
+            if (!dragPayload && !e.dataTransfer.types.includes(SM_DRAG_MIME)) {
+              return;
+            }
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            setDropHint({ scope: 'tree-root', id: 'pane', position: 'inside' });
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDropHint((prev) =>
+                prev?.scope === 'tree-root' ? null : prev
+              );
+            }
+          }}
+          onDrop={(e) => {
+            const payload = readDragPayload(e);
+            if (!payload) return;
+            e.preventDefault();
+            void executeDrop({ kind: 'container', folderId: null }, payload);
+          }}
+        >
           <div
-            className={`sm-tree-row ${!currentFolderId && !searchQuery.trim() ? 'active' : ''}`}
+            className={`sm-tree-row ${!currentFolderId && !searchQuery.trim() ? 'active' : ''} ${
+              dropHint?.scope === 'tree-root' && dropHint.id === 'root'
+                ? 'tree-drop-inside'
+                : ''
+            }`}
             style={{ paddingLeft: 6 }}
             onClick={() => navigateToFolder(null)}
+            onDragOver={(e) => {
+              if (!dragPayload && !e.dataTransfer.types.includes(SM_DRAG_MIME)) {
+                return;
+              }
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'move';
+              setDropHint({ scope: 'tree-root', id: 'root', position: 'inside' });
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setDropHint((prev) =>
+                  prev?.scope === 'tree-root' && prev.id === 'root' ? null : prev
+                );
+              }
+            }}
+            onDrop={(e) => {
+              const payload = readDragPayload(e);
+              if (!payload) return;
+              e.preventDefault();
+              e.stopPropagation();
+              void executeDrop({ kind: 'container', folderId: null }, payload);
+            }}
             onContextMenu={(e) => {
               e.preventDefault();
               setContextMenu({ x: e.clientX, y: e.clientY, kind: 'empty' });
@@ -942,8 +1223,45 @@ export const SessionManagerWindowApp: React.FC = () => {
             <tbody>
               {currentFolderId && !searchQuery.trim() && (
                 <tr
-                  className="sm-row sm-parent-row"
+                  className={`sm-row sm-parent-row ${
+                    dropHint?.scope === 'table-parent' ? 'tree-drop-inside' : ''
+                  }`}
                   onDoubleClick={() => navigateToFolder(parentFolderId)}
+                  onDragOver={(e) => {
+                    if (
+                      !dragPayload &&
+                      !e.dataTransfer.types.includes(SM_DRAG_MIME)
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = 'move';
+                    setDropHint({
+                      scope: 'table-parent',
+                      id: parentFolderId,
+                      position: 'inside',
+                    });
+                  }}
+                  onDragLeave={(e) => {
+                    if (
+                      !e.currentTarget.contains(e.relatedTarget as Node | null)
+                    ) {
+                      setDropHint((prev) =>
+                        prev?.scope === 'table-parent' ? null : prev
+                      );
+                    }
+                  }}
+                  onDrop={(e) => {
+                    const payload = readDragPayload(e);
+                    if (!payload) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void executeDrop(
+                      { kind: 'container', folderId: parentFolderId },
+                      payload
+                    );
+                  }}
                 >
                   <td colSpan={6}>
                     <div className="sm-name-cell">
@@ -956,12 +1274,134 @@ export const SessionManagerWindowApp: React.FC = () => {
               {displayedRows.map((row) => {
                 const isSelected = selectedKeys.has(row.key);
                 const isCut = cutKeySet.has(row.key);
+                const isDragging = Boolean(
+                  dragPayload &&
+                    (row.kind === 'folder'
+                      ? dragPayload.folderIds.includes(row.id)
+                      : dragPayload.bookmarkIds.includes(row.id))
+                );
+                const dropPos =
+                  dropHint?.scope === 'table-row' && dropHint.id === row.key
+                    ? dropHint.position
+                    : null;
                 return (
                   <tr
                     key={row.key}
+                    draggable
                     className={`sm-row ${isSelected ? 'selected' : ''} ${
                       isCut ? 'is-cut' : ''
+                    } ${isDragging ? 'is-dragging' : ''} ${
+                      dropPos === 'before'
+                        ? 'tree-drop-before'
+                        : dropPos === 'after'
+                          ? 'tree-drop-after'
+                          : dropPos === 'inside'
+                            ? 'tree-drop-inside'
+                            : ''
                     }`}
+                    onDragStart={(e) => {
+                      const payload = buildDragPayloadForRow(row);
+                      setDragPayload(payload);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData(
+                        SM_DRAG_MIME,
+                        JSON.stringify(payload)
+                      );
+                    }}
+                    onDragEnd={() => {
+                      setDragPayload(null);
+                      setDropHint(null);
+                    }}
+                    onDragOver={(e) => {
+                      if (
+                        !dragPayload &&
+                        !e.dataTransfer.types.includes(SM_DRAG_MIME)
+                      ) {
+                        return;
+                      }
+                      const searching = Boolean(searchQuery.trim());
+                      if (row.kind === 'bookmark' && searching) {
+                        return;
+                      }
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = 'move';
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio =
+                        (e.clientY - rect.top) / Math.max(1, rect.height);
+                      let pos: 'before' | 'inside' | 'after';
+                      if (row.kind === 'folder') {
+                        if (
+                          !searching &&
+                          (dragPayload?.folderIds.length ?? 0) > 0
+                        ) {
+                          pos =
+                            ratio < 0.25
+                              ? 'before'
+                              : ratio > 0.75
+                                ? 'after'
+                                : 'inside';
+                        } else {
+                          pos = 'inside';
+                        }
+                      } else {
+                        pos = ratio < 0.5 ? 'before' : 'after';
+                      }
+                      setDropHint({
+                        scope: 'table-row',
+                        id: row.key,
+                        position: pos,
+                      });
+                    }}
+                    onDragLeave={(e) => {
+                      if (
+                        !e.currentTarget.contains(e.relatedTarget as Node | null)
+                      ) {
+                        setDropHint((prev) =>
+                          prev?.scope === 'table-row' && prev.id === row.key
+                            ? null
+                            : prev
+                        );
+                      }
+                    }}
+                    onDrop={(e) => {
+                      const payload = readDragPayload(e);
+                      if (!payload) return;
+                      const searching = Boolean(searchQuery.trim());
+                      if (row.kind === 'bookmark' && searching) {
+                        return;
+                      }
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio =
+                        (e.clientY - rect.top) / Math.max(1, rect.height);
+                      if (row.kind === 'folder') {
+                        const pos: 'before' | 'inside' | 'after' =
+                          !searching && payload.folderIds.length > 0
+                            ? ratio < 0.25
+                              ? 'before'
+                              : ratio > 0.75
+                                ? 'after'
+                                : 'inside'
+                            : 'inside';
+                        void executeDrop(
+                          { kind: 'folder', folderId: row.id, position: pos },
+                          payload
+                        );
+                      } else {
+                        const pos: 'before' | 'after' =
+                          ratio < 0.5 ? 'before' : 'after';
+                        void executeDrop(
+                          {
+                            kind: 'bookmark',
+                            bookmarkId: row.id,
+                            position: pos,
+                          },
+                          payload
+                        );
+                      }
+                    }}
                     onClick={(e) => {
                       const orderedKeys = displayedRows.map((r) => r.key);
                       const next = computeClickSelection(
@@ -1103,7 +1543,7 @@ export const SessionManagerWindowApp: React.FC = () => {
                     <span>
                       {effectiveBms.length > 1
                         ? t('openSelectedSessions', { count: effectiveBms.length })
-                        : t('connectBtn')}
+                        : t('connectSession')}
                     </span>
                   </button>
                 )}
@@ -1347,6 +1787,22 @@ export const SessionManagerWindowApp: React.FC = () => {
                     }}
                   />
                 </div>
+                {folderModal.mode === 'rename' && folderModal.folder && (
+                  <div className="form-field">
+                    <label>{t('fieldSaveFolder')}</label>
+                    <FolderPicker
+                      folders={getValidParentFoldersForEdit(
+                        bookmarkTree.folders,
+                        folderModal.folder.id
+                      )}
+                      value={folderParentInput}
+                      onChange={(nextVal) => {
+                        setFolderParentInput(nextVal);
+                        if (folderModalErr) setFolderModalErr(null);
+                      }}
+                    />
+                  </div>
+                )}
                 {folderModalErr && (
                   <div style={{ color: 'var(--danger)', fontSize: 12 }}>
                     {folderModalErr}
@@ -1430,7 +1886,10 @@ export const SessionManagerWindowApp: React.FC = () => {
                     )}
                     <dt>{t('fieldEncoding')}</dt>
                     <dd>{bm.encoding ?? 'utf-8'}</dd>
-                    <dt>{t('fieldSessionKeepalive')}</dt>
+                    <dt className="sm-props-dt-multiline">
+                      <span>{t('smKeepaliveLabel')}</span>
+                      <span className="sm-props-sub">{t('smKeepaliveUnit')}</span>
+                    </dt>
                     <dd>
                       {bm.keepalive_interval_secs != null
                         ? `${bm.keepalive_interval_secs}s`

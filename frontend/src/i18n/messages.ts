@@ -74,6 +74,7 @@ export const EN_MESSAGES = {
   importBookmarksTooltip: 'Import Bookmarks',
   openSelectedSessions: 'Open {count} Selected Sessions',
   openSelectedSessionsDrop: 'Open {count} Selected Sessions',
+  connectSession: 'Connect Session',
   addRootFolderTooltip: 'Add folder at root',
   addNewBookmarkTooltip: 'New Bookmark / Connection',
   searchBookmarksPlaceholder: 'Search host or name...',
@@ -585,6 +586,8 @@ export const EN_MESSAGES = {
   smSubfoldersLabel: 'Subfolders',
   smSessionsLabel: 'Sessions',
   smNotesLabel: 'Notes',
+  smKeepaliveLabel: 'Keep-Alive Interval',
+  smKeepaliveUnit: '(s, 0 = off)',
   smConfirmMultiDelete:
     'Delete {folders} folder(s) and {sessions} session(s)? Subfolders, sessions, and stored credentials inside selected folders will also be permanently deleted.',
 
@@ -682,6 +685,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   importBookmarksTooltip: '북마크 가져오기 (Import)',
   openSelectedSessions: '선택한 {count}개 세션 모두 열기',
   openSelectedSessionsDrop: '선택한 {count}개 세션 열기',
+  connectSession: '세션 연결',
   addRootFolderTooltip: '루트에 폴더 추가',
   addNewBookmarkTooltip: '새 북마크 / 연결',
   searchBookmarksPlaceholder: '호스트, 이름 검색...',
@@ -1165,7 +1169,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
 
   // Session Manager Window ("Open")
   openSessionsBtn: '열기',
-  openSessionsTooltip: '세션 열기 창 열기 (Ctrl+O)',
+  openSessionsTooltip: '세션 관리 창 열기 (Ctrl+O)',
   smAllSessions: '전체 세션',
   smConnectSelected: '연결 ({count})',
   smNewSessionBtn: '새 세션',
@@ -1191,6 +1195,8 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   smSubfoldersLabel: '하위 폴더',
   smSessionsLabel: '세션 수',
   smNotesLabel: '메모',
+  smKeepaliveLabel: '세션 유지 주기',
+  smKeepaliveUnit: '(초, 0 = 끔)',
   smConfirmMultiDelete:
     '폴더 {folders}개와 세션 {sessions}개를 정말 삭제하시겠습니까? 선택한 폴더 안의 하위 폴더·세션·저장된 자격 증명도 함께 영구 삭제됩니다.',
 

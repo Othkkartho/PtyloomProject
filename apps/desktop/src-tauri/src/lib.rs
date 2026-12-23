@@ -91,9 +91,9 @@ pub fn build_app_menu<R: tauri::Runtime>(
     let open_sessions_item = MenuItemBuilder::with_id(
         "open_session_manager",
         if is_ko {
-            "세션 열기"
+            "세션 관리"
         } else {
-            "Open Sessions"
+            "Session Manager"
         },
     )
     .accelerator("CmdOrCtrl+O")
