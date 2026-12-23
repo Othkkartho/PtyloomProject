@@ -8,6 +8,20 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.10.2] - 2026-12-23
+
+### Added
+- **Session Manager Window ("Open" / "열기") (`SessionManagerWindowApp`, `sessionManagerUtils.ts`, `commands.rs`, `lib.rs`, `TopBar`, `Sidebar`)**:
+  - Added a dedicated Session Manager window opened via the **Open** / **열기** button, sidebar pop-out button, View menu, or `Ctrl+O` / `Cmd+O`.
+  - Supports folder navigation with breadcrumb and global search, creating folders and sessions, **Copy / Cut / Paste** (`Ctrl+C`/`X`/`V`) with atomic backend transaction and encrypted secret cloning, **Properties** (`Alt+Enter`), multi-selection (`Click`, `Shift+Click`, `Ctrl/Cmd+Click`, `Ctrl/Cmd+A`), double-click / context menu / `Enter` connection to the main window, and sortable columns for **Name**, **Host**, **Username**, **Protocol**, **Port**, and **Date Modified** (`updated_at`).
+  - Added `bookmarks-updated` and `connect-bookmarks-requested` cross-window events so changes stay synchronized across main and Session Manager windows.
+- **Telnet Authentication (`session.rs`, `telnet.rs`, `db.rs`, `QuickConnectModal`, `authUtils`, `useAppStore`)**:
+  - Added `username` and `password` fields to `TelnetConfig`, enabled the **Authentication** tab for Telnet in **New Connection / Edit Bookmark**, persisted encrypted Telnet credentials in SQLite, supported deferred password prompts on connect, and implemented an ANSI-aware `TelnetAutoLogin` state machine with timeout and manual-input cancellation.
+
+### Changed
+- **Smart Single-Root-Folder Import (`sessionImporter.ts`, `BookmarkTransferModal`)**:
+  - When importing a bundle that is already grouped inside a single top-level folder (with no root-level bookmarks), `new_folder` mode now preserves that folder directly instead of adding an extra wrapper folder, disambiguating the root folder name only if a conflict exists and displaying an explanatory hint.
+
 ## [0.10.1] - 2026-12-23
 
 ### Added
