@@ -46,6 +46,12 @@ function makePng(size) {
 }
 
 const dir = 'apps/desktop/src-tauri/icons';
+const force = process.argv.includes('--force');
+const requiredFiles = ['32x32.png', '128x128.png', '128x128@2x.png', 'icon.png', 'icon.ico'];
+if (!force && requiredFiles.every((file) => fs.existsSync(path.join(dir, file)))) {
+  console.log('Desktop icons already exist in', dir, '(use --force to regenerate placeholders)');
+  process.exit(0);
+}
 fs.mkdirSync(dir, { recursive: true });
 const png32 = makePng(32);
 const png128 = makePng(128);
