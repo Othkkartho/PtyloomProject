@@ -20,7 +20,15 @@ import { FolderPicker } from './FolderPicker';
 
 type SessionSettingsTab = 'connection' | 'auth' | 'terminal';
 
-export const QuickConnectModal: React.FC = () => {
+interface QuickConnectModalProps {
+  sessionManagerMode?: boolean;
+  onSessionManagerConnect?: (bookmarkId: string) => void;
+}
+
+export const QuickConnectModal: React.FC<QuickConnectModalProps> = ({
+  sessionManagerMode = false,
+  onSessionManagerConnect,
+}) => {
   const { language, t } = useI18n();
   const {
     transport,
@@ -98,7 +106,10 @@ export const QuickConnectModal: React.FC = () => {
             : 22;
       setPort(editingBookmark.port ?? fallbackPort);
       setUsername(editingBookmark.username ?? '');
-      setAuthType(editingBookmark.auth_type ?? 'password');
+      setAuthType(
+        editingBookmark.auth_type ??
+          (normalizedProto === 'telnet' ? 'none' : 'password')
+      );
       setKeyPath(editingBookmark.key_path ?? '');
       setShell(editingBookmark.shell ?? '');
       setCwd(editingBookmark.cwd ?? '');
@@ -171,7 +182,8 @@ export const QuickConnectModal: React.FC = () => {
     transport,
   ]);
 
-  const hasAuthTab = protocol === 'ssh' || protocol === 'ftp';
+  const hasAuthTab =
+    protocol === 'ssh' || protocol === 'ftp' || protocol === 'telnet';
   const hasTerminalTab =
     protocol === 'local_pty' ||
     protocol === 'ssh' ||
@@ -250,6 +262,8 @@ export const QuickConnectModal: React.FC = () => {
       port: Number(port) || 23,
       size,
       encoding,
+      username: authType === 'none' ? null : username.trim() || null,
+      password: authType === 'password' ? password || null : null,
       startup_command: parsedStartupCmd,
       keepalive_interval_secs: parsedKeepalive,
     };
@@ -298,11 +312,13 @@ export const QuickConnectModal: React.FC = () => {
         ? terminalCfg!.shell || 'Local Shell'
         : terminalCfg!.protocol === 'ssh'
           ? `${terminalCfg!.username}@${terminalCfg!.host}`
-          : `${terminalCfg!.host}:${terminalCfg!.port}`;
+          : terminalCfg!.username
+            ? `${terminalCfg!.username}@${terminalCfg!.host}:${terminalCfg!.port}`
+            : `${terminalCfg!.host}:${terminalCfg!.port}`;
     const displayName = (name.trim() || autoTitle).trim();
 
     const needsDeferredPassword =
-      (protocol === 'ssh' || protocol === 'ftp') &&
+      (protocol === 'ssh' || protocol === 'ftp' || protocol === 'telnet') &&
       authType === 'password' &&
       !password &&
       !editingBookmark?.credential_id;
@@ -353,8 +369,10 @@ export const QuickConnectModal: React.FC = () => {
             : null,
         username: ftpCfg
           ? ftpCfg.username
-          : terminalCfg && terminalCfg.protocol === 'ssh'
-            ? terminalCfg.username
+          : terminalCfg &&
+              (terminalCfg.protocol === 'ssh' ||
+                terminalCfg.protocol === 'telnet')
+            ? terminalCfg.username ?? null
             : null,
         shell:
           terminalCfg && terminalCfg.protocol === 'local_pty'
@@ -434,6 +452,11 @@ export const QuickConnectModal: React.FC = () => {
     }
 
     if (connectNow) {
+      if (sessionManagerMode && savedBookmarkId) {
+        closeQuickConnect();
+        onSessionManagerConnect?.(savedBookmarkId);
+        return;
+      }
       if (ftpCfg) {
         closeQuickConnect();
         if (savedBookmarkObj) {
@@ -458,7 +481,10 @@ export const QuickConnectModal: React.FC = () => {
         return;
       }
 
-      if (needsDeferredPassword && terminalCfg?.protocol === 'ssh') {
+      if (
+        needsDeferredPassword &&
+        (terminalCfg?.protocol === 'ssh' || terminalCfg?.protocol === 'telnet')
+      ) {
         closeQuickConnect();
         if (savedBookmarkObj) {
           useAppStore.setState({
@@ -467,7 +493,7 @@ export const QuickConnectModal: React.FC = () => {
               target: {
                 host: terminalCfg.host,
                 port: terminalCfg.port,
-                username: terminalCfg.username,
+                username: terminalCfg.username ?? '',
                 bookmark: savedBookmarkObj,
                 connectMode: 'terminal',
               },
@@ -477,7 +503,7 @@ export const QuickConnectModal: React.FC = () => {
           useAppStore.getState().proceedQuickSshToPassword({
             host: terminalCfg.host,
             port: terminalCfg.port,
-            username: terminalCfg.username,
+            username: terminalCfg.username ?? '',
           });
         }
         return;
@@ -599,6 +625,7 @@ export const QuickConnectModal: React.FC = () => {
                             if (!username) setUsername('root');
                           } else if (p === 'telnet') {
                             setPort(23);
+                            if (authType === 'private_key') setAuthType('password');
                           } else if (p === 'ftp') {
                             setPort(ftpTlsMode === 'implicit' ? 990 : 21);
                             if (!username || username === 'root') setUsername('anonymous');

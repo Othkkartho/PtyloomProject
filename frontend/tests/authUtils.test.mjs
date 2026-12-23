@@ -130,7 +130,17 @@ test('bookmarkSupportsSavedPassword and overwriteExisting allow password updates
   assert.equal(bookmarkSupportsSavedPassword({ protocol: 'ftps', auth_type: 'password' }), true);
   assert.equal(bookmarkSupportsSavedPassword({ protocol: 'ssh', auth_type: 'private_key' }), false);
   assert.equal(bookmarkSupportsSavedPassword({ protocol: 'ssh', auth_type: 'none' }), false);
-  assert.equal(bookmarkSupportsSavedPassword({ protocol: 'telnet', auth_type: 'password' }), false);
+  assert.equal(bookmarkSupportsSavedPassword({ protocol: 'telnet', auth_type: 'password' }), true);
+  assert.equal(bookmarkSupportsSavedPassword({ protocol: 'telnet', auth_type: 'none' }), false);
+  assert.equal(bookmarkSupportsSavedPassword({ protocol: 'telnet', auth_type: null }), false);
+  assert.equal(
+    bookmarkNeedsPasswordPrompt({ protocol: 'telnet', auth_type: null, credential_id: null }),
+    false
+  );
+  assert.equal(
+    bookmarkNeedsPasswordPrompt({ protocol: 'telnet', auth_type: 'password', credential_id: null }),
+    true
+  );
 
   const savedPwBm = { protocol: 'ssh', auth_type: 'password', credential_id: 'cred-1' };
   assert.equal(shouldAutoSaveBookmarkPassword(savedPwBm, 'new-pass', true, false), false);

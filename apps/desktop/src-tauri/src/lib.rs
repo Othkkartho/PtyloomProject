@@ -88,6 +88,16 @@ pub fn build_app_menu<R: tauri::Runtime>(
     )
     .accelerator("CmdOrCtrl+Shift+D")
     .build(app)?;
+    let open_sessions_item = MenuItemBuilder::with_id(
+        "open_session_manager",
+        if is_ko {
+            "세션 관리"
+        } else {
+            "Session Manager"
+        },
+    )
+    .accelerator("CmdOrCtrl+O")
+    .build(app)?;
     let quick_ssh_item = MenuItemBuilder::with_id(
         "open_quick_ssh",
         if is_ko {
@@ -117,6 +127,7 @@ pub fn build_app_menu<R: tauri::Runtime>(
         .item(&view_broadcast)
         .item(&view_sftp)
         .separator()
+        .item(&open_sessions_item)
         .item(&quick_ssh_item)
         .item(&save_bookmark_item)
         .separator()
@@ -283,6 +294,9 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             "open_about" => {
                 let _ = app.emit("open-about", ());
             }
+            "open_session_manager" => {
+                let _ = app.emit("open-session-manager", ());
+            }
             "open_quick_ssh" => {
                 let _ = app.emit("open-quick-ssh", ());
             }
@@ -308,15 +322,16 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
                 let _ = app.emit("toggle-view-sftp", ());
             }
             "close_session" => {
-                let focused_sftp = app
+                let focused_aux = app
                     .webview_windows()
                     .into_iter()
                     .find(|(label, win)| {
-                        label.starts_with("sftp-") && win.is_focused().unwrap_or(false)
+                        (label.starts_with("sftp-") || label == "session-manager")
+                            && win.is_focused().unwrap_or(false)
                     })
                     .map(|(_, win)| win);
-                if let Some(sftp_win) = focused_sftp {
-                    let _ = sftp_win.close();
+                if let Some(aux_win) = focused_aux {
+                    let _ = aux_win.close();
                 } else if let Some(main_win) = app.get_webview_window("main") {
                     let _ = main_win.emit("close-active-session", ());
                 }
@@ -340,6 +355,9 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::delete_bookmark,
             commands::update_bookmark_encoding,
             commands::reorder_bookmark_tree,
+            commands::paste_bookmark_items,
+            commands::open_session_manager_window,
+            commands::connect_bookmarks_from_window,
             commands::export_bookmarks,
             commands::import_bookmarks,
             commands::build_config_from_bookmark,

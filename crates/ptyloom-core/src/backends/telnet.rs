@@ -2,6 +2,7 @@ use crate::backend::{SessionBackend, SessionError};
 use async_trait::async_trait;
 use bytes::{BufMut, Bytes, BytesMut};
 use ptyloom_protocol::{TelnetConfig, TerminalSize};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -15,6 +16,179 @@ const SB: u8 = 250;
 const SE: u8 = 240;
 const OPT_SGA: u8 = 3;
 const OPT_NAWS: u8 = 31;
+const AUTO_LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
+const AUTO_LOGIN_TAIL_LIMIT: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutoLoginState {
+    WaitLogin,
+    WaitPassword,
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnsiStripState {
+    Normal,
+    Esc,
+    Csi,
+    Osc,
+    OscEsc,
+}
+
+/// Pure prompt detector that automatically replies to initial Telnet login/password prompts.
+pub struct TelnetAutoLogin {
+    username: Option<String>,
+    password: Option<String>,
+    state: AutoLoginState,
+    ansi_state: AnsiStripState,
+    tail: Vec<u8>,
+    started_at: Instant,
+    timeout: Duration,
+}
+
+impl TelnetAutoLogin {
+    pub fn new(username: Option<String>, password: Option<String>) -> Self {
+        Self::with_timeout(username, password, AUTO_LOGIN_TIMEOUT)
+    }
+
+    pub fn with_timeout(
+        username: Option<String>,
+        password: Option<String>,
+        timeout: Duration,
+    ) -> Self {
+        let clean_user = username.and_then(|u| {
+            let trimmed = u.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        });
+        let clean_pass = password.filter(|p| !p.is_empty());
+        let state = if clean_user.is_some() {
+            AutoLoginState::WaitLogin
+        } else if clean_pass.is_some() {
+            AutoLoginState::WaitPassword
+        } else {
+            AutoLoginState::Done
+        };
+        Self {
+            username: clean_user,
+            password: clean_pass,
+            state,
+            ansi_state: AnsiStripState::Normal,
+            tail: Vec::with_capacity(AUTO_LOGIN_TAIL_LIMIT),
+            started_at: Instant::now(),
+            timeout,
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.state = AutoLoginState::Done;
+        self.tail.clear();
+    }
+
+    fn push_stripped(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            match self.ansi_state {
+                AnsiStripState::Normal => {
+                    if b == 0x1b {
+                        self.ansi_state = AnsiStripState::Esc;
+                    } else if b == b'\r' || b == b'\n' || b >= 0x20 {
+                        self.tail.push(b);
+                    }
+                }
+                AnsiStripState::Esc => {
+                    self.ansi_state = match b {
+                        b'[' => AnsiStripState::Csi,
+                        b']' => AnsiStripState::Osc,
+                        _ => AnsiStripState::Normal,
+                    };
+                }
+                AnsiStripState::Csi => {
+                    if (0x40..=0x7e).contains(&b) {
+                        self.ansi_state = AnsiStripState::Normal;
+                    }
+                }
+                AnsiStripState::Osc => {
+                    if b == 0x07 {
+                        self.ansi_state = AnsiStripState::Normal;
+                    } else if b == 0x1b {
+                        self.ansi_state = AnsiStripState::OscEsc;
+                    }
+                }
+                AnsiStripState::OscEsc => {
+                    if b == b'\\' {
+                        self.ansi_state = AnsiStripState::Normal;
+                    } else if b != 0x1b {
+                        self.ansi_state = AnsiStripState::Osc;
+                    }
+                }
+            }
+        }
+        if self.tail.len() > AUTO_LOGIN_TAIL_LIMIT {
+            let drop_count = self.tail.len() - AUTO_LOGIN_TAIL_LIMIT;
+            self.tail.drain(0..drop_count);
+        }
+    }
+
+    fn trailing_line_lower(&self) -> String {
+        let text = String::from_utf8_lossy(&self.tail);
+        let last_line = text.rsplit(['\r', '\n']).next().unwrap_or("");
+        last_line.trim().to_ascii_lowercase()
+    }
+
+    pub fn feed(&mut self, chunk: &[u8]) -> Option<Vec<u8>> {
+        if self.state == AutoLoginState::Done {
+            return None;
+        }
+        if self.started_at.elapsed() >= self.timeout {
+            self.cancel();
+            return None;
+        }
+
+        self.push_stripped(chunk);
+        let line = self.trailing_line_lower();
+        if line.is_empty() {
+            return None;
+        }
+
+        match self.state {
+            AutoLoginState::WaitLogin => {
+                if line.contains("last login:") {
+                    return None;
+                }
+                let is_login_prompt = ["login:", "username:", "user name:", "user:"]
+                    .iter()
+                    .any(|suffix| line.ends_with(suffix));
+                if is_login_prompt {
+                    let user = self.username.take()?;
+                    self.tail.clear();
+                    self.state = if self.password.is_some() {
+                        AutoLoginState::WaitPassword
+                    } else {
+                        AutoLoginState::Done
+                    };
+                    return Some(format!("{user}\r\n").into_bytes());
+                }
+                None
+            }
+            AutoLoginState::WaitPassword => {
+                let is_password_prompt = ["password:", "passcode:", "passphrase:"]
+                    .iter()
+                    .any(|suffix| line.ends_with(suffix));
+                if is_password_prompt {
+                    let pass = self.password.take()?;
+                    self.tail.clear();
+                    self.state = AutoLoginState::Done;
+                    return Some(format!("{pass}\r\n").into_bytes());
+                }
+                None
+            }
+            AutoLoginState::Done => None,
+        }
+    }
+}
 
 enum TelnetCtrl {
     Write(Bytes),
@@ -36,6 +210,7 @@ impl TelnetBackend {
             .map_err(|e| SessionError::Telnet(e.to_string()))?;
         let (mut reader, mut writer) = stream.into_split();
         let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<TelnetCtrl>(256);
+        let mut auto_login = TelnetAutoLogin::new(cfg.username, cfg.password);
 
         tokio::spawn(async move {
             let mut buf = [0u8; 4096];
@@ -49,6 +224,7 @@ impl TelnetBackend {
                     ctrl = ctrl_rx.recv() => {
                         match ctrl {
                             Some(TelnetCtrl::Write(data)) => {
+                                auto_login.cancel();
                                 if writer.write_all(&data).await.is_err() {
                                     break;
                                 }
@@ -73,10 +249,17 @@ impl TelnetBackend {
                                 if !replies.is_empty() {
                                     let _ = writer.write_all(&replies.split()).await;
                                 }
-                                if !clean.is_empty()
-                                    && output_tx.send(clean.split().freeze()).await.is_err()
-                                {
-                                    break;
+                                if !clean.is_empty() {
+                                    let chunk = clean.split().freeze();
+                                    let login_reply = auto_login.feed(&chunk);
+                                    if output_tx.send(chunk).await.is_err() {
+                                        break;
+                                    }
+                                    if let Some(reply) = login_reply {
+                                        if writer.write_all(&reply).await.is_err() {
+                                            break;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -170,5 +353,46 @@ impl SessionBackend for TelnetBackend {
     async fn close(&self) -> Result<(), SessionError> {
         let _ = self.ctrl_tx.send(TelnetCtrl::Close).await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_login_handles_split_ansi_login_and_password_prompts() {
+        let mut login = TelnetAutoLogin::new(Some("telnettest".into()), Some("test00!".into()));
+        assert_eq!(login.feed(b"Last login: Tue Dec 23 10:00:00\r\n"), None);
+        assert_eq!(login.feed(b"\x1b[32mhost log"), None);
+        assert_eq!(
+            login.feed(b"in:\x1b[0m "),
+            Some(b"telnettest\r\n".to_vec())
+        );
+        assert_eq!(login.feed(b"telnettest\r\nPass"), None);
+        assert_eq!(login.feed(b"word: "), Some(b"test00!\r\n".to_vec()));
+        assert_eq!(login.feed(b"login: "), None);
+    }
+
+    #[test]
+    fn auto_login_password_only_and_cancel_on_manual_input() {
+        let mut pw_only = TelnetAutoLogin::new(None, Some("secret".into()));
+        assert_eq!(pw_only.feed(b"Passcode: "), Some(b"secret\r\n".to_vec()));
+        assert_eq!(pw_only.feed(b"Password: "), None);
+
+        let mut cancelled = TelnetAutoLogin::new(Some("alice".into()), Some("pw".into()));
+        cancelled.cancel();
+        assert_eq!(cancelled.feed(b"login: "), None);
+        assert_eq!(cancelled.feed(b"Password: "), None);
+    }
+
+    #[test]
+    fn auto_login_respects_timeout() {
+        let mut login = TelnetAutoLogin::with_timeout(
+            Some("alice".into()),
+            Some("pw".into()),
+            Duration::from_secs(0),
+        );
+        assert_eq!(login.feed(b"login: "), None);
     }
 }

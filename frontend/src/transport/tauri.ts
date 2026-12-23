@@ -18,6 +18,8 @@ import type {
   LocalFsInfo,
   LocalUploadFile,
   MasterPasswordStatus,
+  PasteBookmarkItemsRequest,
+  PasteBookmarkItemsResult,
   SessionConfig,
   SessionId,
   SftpEntry,
@@ -121,6 +123,20 @@ export class TauriTransport implements AppTransport {
 
   async reorderBookmarkTree(req: TreeReorderRequest): Promise<void> {
     await invoke('reorder_bookmark_tree', { req });
+  }
+
+  async pasteBookmarkItems(
+    req: PasteBookmarkItemsRequest
+  ): Promise<PasteBookmarkItemsResult> {
+    return invoke<PasteBookmarkItemsResult>('paste_bookmark_items', { req });
+  }
+
+  async openSessionManagerWindow(): Promise<void> {
+    await invoke('open_session_manager_window');
+  }
+
+  async connectBookmarksFromWindow(bookmarkIds: string[]): Promise<void> {
+    await invoke('connect_bookmarks_from_window', { bookmarkIds });
   }
 
   async exportBookmarks(includeSecrets: boolean): Promise<BookmarkExportBundle> {
@@ -508,6 +524,7 @@ export class TauriTransport implements AppTransport {
       'open-user-manual',
       'open-about',
       'open-settings',
+      'open-session-manager',
       'open-quick-ssh',
       'save-bookmark-from-pane',
       'toggle-left-sidebar',
@@ -553,6 +570,18 @@ export class TauriTransport implements AppTransport {
     handler: (event: TransferProgressEvent) => void
   ): Promise<() => void> {
     return listen<TransferProgressEvent>('sftp-transfer-progress', (ev) =>
+      handler(ev.payload)
+    );
+  }
+
+  async onBookmarksUpdated(handler: () => void): Promise<() => void> {
+    return listen('bookmarks-updated', () => handler());
+  }
+
+  async onConnectBookmarksRequested(
+    handler: (bookmarkIds: string[]) => void
+  ): Promise<() => void> {
+    return listen<string[]>('connect-bookmarks-requested', (ev) =>
       handler(ev.payload)
     );
   }

@@ -761,8 +761,47 @@ function disambiguateName(name: string, usedNamesLower: Set<string>, fallback: s
 }
 
 /**
+ * Returns true if every bookmark is inside a folder and all folders belong to a single root folder.
+ */
+export function isBundleWrappedInSingleRootFolder(
+  bundle: BookmarkExportBundle,
+): boolean {
+  if (bundle.folders.length === 0) return false;
+  if (bundle.bookmarks.some((bm) => !bm.folder_id)) return false;
+
+  const folderMap = new Map<string, Folder>();
+  for (const folder of bundle.folders) {
+    folderMap.set(folder.id, folder);
+  }
+  const roots = bundle.folders.filter((f) => !f.parent_id);
+  if (roots.length !== 1) return false;
+  const rootId = roots[0].id;
+
+  const tracesToRoot = (startId: string): boolean => {
+    const seen = new Set<string>();
+    let curId: string | null = startId;
+    while (curId) {
+      if (curId === rootId) return true;
+      if (seen.has(curId)) return false;
+      seen.add(curId);
+      const node = folderMap.get(curId);
+      if (!node) return false;
+      curId = node.parent_id ?? null;
+    }
+    return false;
+  };
+
+  if (!bundle.folders.every((f) => tracesToRoot(f.id))) return false;
+  return bundle.bookmarks.every((bm) =>
+    bm.folder_id ? folderMap.has(bm.folder_id) : false,
+  );
+}
+
+/**
  * Wraps an imported bookmark bundle inside a newly created root folder with fresh UUIDs,
  * clamping folder depth to MAX_FOLDER_DEPTH (3) and disambiguating duplicate names.
+ * If the bundle is already grouped under a single root folder, preserves that root directly
+ * without adding an extra wrapper folder.
  */
 export function wrapBundleInImportFolder(
   bundle: BookmarkExportBundle,
@@ -775,12 +814,18 @@ export function wrapBundleInImportFolder(
       .filter((f) => !f.parent_id)
       .map((f) => f.name.trim().toLowerCase()),
   );
+  const existingRootCount = existingFolders.filter((f) => !f.parent_id).length;
+
+  const alreadySingleRoot = isBundleWrappedInSingleRootFolder(bundle);
+  const sourceSingleRoot = alreadySingleRoot
+    ? bundle.folders.find((f) => !f.parent_id)!
+    : null;
+
   const rootFolderName = disambiguateName(
-    requestedFolderName,
+    sourceSingleRoot ? sourceSingleRoot.name : requestedFolderName,
     existingRootNames,
     'ptyloom_import',
   );
-  const existingRootCount = existingFolders.filter((f) => !f.parent_id).length;
   const rootFolderId = createUuid();
   const rootFolder: Folder = {
     id: rootFolderId,
@@ -799,6 +844,7 @@ export function wrapBundleInImportFolder(
     const seen = new Set<string>();
     let curId: string | null = folderId;
     while (curId && !seen.has(curId)) {
+      if (sourceSingleRoot && curId === sourceSingleRoot.id) break;
       seen.add(curId);
       const node = sourceFolderMap.get(curId);
       if (!node) break;

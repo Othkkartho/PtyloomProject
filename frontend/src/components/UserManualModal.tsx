@@ -15,7 +15,7 @@ export const UserManualModal: React.FC = () => {
     transport,
   } = useAppStore();
   const [filter, setFilter] = useState('');
-  const [appVersion, setAppVersion] = useState('0.10.1');
+  const [appVersion, setAppVersion] = useState('0.10.2');
 
   React.useEffect(() => {
     if (!manualOpen) return;

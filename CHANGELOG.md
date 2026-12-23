@@ -8,6 +8,23 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.10.2] - 2026-12-23
+
+### Added
+- **Session Manager Window ("세션 관리" / "Session Manager") (`SessionManagerWindowApp`, `sessionManagerUtils.ts`, `commands.rs`, `lib.rs`, `TopBar`, `Sidebar`)**:
+  - Added a dedicated Session Manager window opened via the **Open** / **열기** button, sidebar pop-out button, View menu, or `Ctrl+O` / `Cmd+O`.
+  - Supports folder navigation with breadcrumb and global search, creating folders and sessions, **Copy / Cut / Paste** (`Ctrl+C`/`X`/`V`) with atomic backend transaction and encrypted secret cloning, **Drag-and-Drop Move & Reorder** (folders and sessions in both the table and left folder tree, including `..` parent row and Root, with manual `sort_order` default), **Properties** (`Alt+Enter`, with clean two-line Keep-Alive label), multi-selection (`Click`, `Shift+Click`, `Ctrl/Cmd+Click`, `Ctrl/Cmd+A`), double-click / single- or multi-select context menu / `Enter` connection to the main window, and sortable columns for **Name**, **Host**, **Username**, **Protocol**, **Port**, and **Date Modified** (`updated_at`).
+  - Added a **Folder** parent selector (including Root, filtered to prevent cycles and depth > 3) inside the **Edit Folder** modal in both the Session Manager window and the sidebar bookmark tree.
+  - Added `bookmarks-updated` and `connect-bookmarks-requested` cross-window events so changes stay synchronized across main and Session Manager windows.
+- **Telnet Authentication (`session.rs`, `telnet.rs`, `db.rs`, `QuickConnectModal`, `authUtils`, `useAppStore`)**:
+  - Added `username` and `password` fields to `TelnetConfig`, enabled the **Authentication** tab for Telnet in **New Connection / Edit Bookmark**, persisted encrypted Telnet credentials in SQLite, supported deferred password prompts on connect, and implemented an ANSI-aware `TelnetAutoLogin` state machine with timeout and manual-input cancellation.
+
+### Changed
+- **Single-Session Right-Click Connect (`Sidebar`, `SessionManagerWindowApp`, `messages.ts`)**:
+  - Right-clicking a single selected session in either Session Bookmarks or Session Manager now shows **Connect Session** / **세션 연결**, while multi-selection continues to show the bulk open option.
+- **Smart Single-Root-Folder Import (`sessionImporter.ts`, `BookmarkTransferModal`)**:
+  - When importing a bundle that is already grouped inside a single top-level folder (with no root-level bookmarks), `new_folder` mode now preserves that folder directly instead of adding an extra wrapper folder, disambiguating the root folder name only if a conflict exists and displaying an explanatory hint.
+
 ## [0.10.1] - 2026-12-23
 
 ### Added

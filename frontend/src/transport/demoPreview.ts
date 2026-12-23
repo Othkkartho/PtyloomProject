@@ -16,6 +16,8 @@ import type {
   LocalFsInfo,
   LocalUploadFile,
   MasterPasswordStatus,
+  PasteBookmarkItemsRequest,
+  PasteBookmarkItemsResult,
   SessionConfig,
   SessionId,
   SftpEntry,
@@ -225,6 +227,22 @@ export class DemoPreviewTransport implements AppTransport {
   async deleteBookmark(): Promise<void> {}
   async updateBookmarkEncoding(): Promise<void> {}
   async reorderBookmarkTree(): Promise<void> {}
+  async pasteBookmarkItems(
+    req: PasteBookmarkItemsRequest
+  ): Promise<PasteBookmarkItemsResult> {
+    return {
+      folders_affected: req.folder_ids.length,
+      bookmarks_affected: req.bookmark_ids.length,
+    };
+  }
+  async openSessionManagerWindow(): Promise<void> {
+    window.open(
+      `${window.location.pathname}?mode=sessions`,
+      'ptyloom-session-manager',
+      'width=980,height=640'
+    );
+  }
+  async connectBookmarksFromWindow(): Promise<void> {}
   async exportBookmarks(): Promise<BookmarkExportBundle> {
     return {
       version: 1,
@@ -531,7 +549,7 @@ export class DemoPreviewTransport implements AppTransport {
     return '';
   }
   async getAppVersion(): Promise<string> {
-    return '0.10.1';
+    return '0.10.2';
   }
   async openExternalUrl(url: string): Promise<void> {
     window.open(url, '_blank', 'noopener,noreferrer');

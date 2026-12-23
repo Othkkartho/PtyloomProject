@@ -88,6 +88,7 @@ export const TopBar: React.FC = () => {
     setActiveTab,
     requestCloseTab,
     settings,
+    transport,
     toggleZoneOpen,
     setSettingsOpen,
     setAboutOpen,
@@ -269,6 +270,15 @@ export const TopBar: React.FC = () => {
       </div>
 
       <div className="topbar-actions">
+        <button
+          className="icon-btn"
+          onClick={() => void transport.openSessionManagerWindow()}
+          title={formatShortcutLabel(t('openSessionsTooltip'))}
+        >
+          <FolderOpen size={15} />
+          <span>{t('openSessionsBtn')}</span>
+        </button>
+
         <button
           className="icon-btn"
           onClick={openQuickSshModal}

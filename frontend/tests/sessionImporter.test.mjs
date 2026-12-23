@@ -5,6 +5,7 @@ import {
   clampFolderSegments,
   decodeTextBytes,
   getDefaultImportFolderName,
+  isBundleWrappedInSingleRootFolder,
   normalizeEncodingName,
   parseExternalImportFiles,
   parsePuttyRegExport,
@@ -285,4 +286,58 @@ test('getDefaultImportFolderName and wrapBundleInImportFolder clamp depth and di
   assert.equal(wrapped.bookmarks[0].name, 'web01 (2)');
   assert.equal(wrapped.bookmarks[0].folder_id, wrapped.folders[2].id);
   assert.equal(wrapped.bookmarks[1].folder_id, newRoot.id);
+});
+
+test('isBundleWrappedInSingleRootFolder skips extra wrapper folder when already single-rooted', () => {
+  const singleRootBundle = {
+    version: 1,
+    exported_at: '2026-12-23T00:00:00Z',
+    folders: [
+      { id: 'r1', parent_id: null, name: 'MyServers', sort_order: 0 },
+      { id: 'c1', parent_id: 'r1', name: 'Prod', sort_order: 0 },
+      { id: 'g1', parent_id: 'c1', name: 'Seoul', sort_order: 0 },
+    ],
+    bookmarks: [
+      {
+        id: 'b1',
+        folder_id: 'g1',
+        name: 'web-a',
+        protocol: 'ssh',
+        host: '10.0.0.10',
+        port: 22,
+        port_forwards: [],
+        notes: '',
+      },
+    ],
+  };
+
+  assert.equal(isBundleWrappedInSingleRootFolder(singleRootBundle), true);
+
+  const unwrapped = wrapBundleInImportFolder(singleRootBundle, 'xshell_import', [], []);
+  const root = unwrapped.folders.find((f) => !f.parent_id);
+  assert.ok(root);
+  assert.equal(root.name, 'MyServers');
+  assert.equal(unwrapped.folders.length, 3);
+  assert.equal(unwrapped.folders[1].name, 'Prod');
+  assert.equal(unwrapped.folders[2].name, 'Seoul');
+  assert.equal(unwrapped.folders[2].parent_id, unwrapped.folders[1].id);
+  assert.equal(unwrapped.bookmarks[0].folder_id, unwrapped.folders[2].id);
+
+  // Conflict disambiguates single root name
+  const disambiguated = wrapBundleInImportFolder(
+    singleRootBundle,
+    'xshell_import',
+    [{ id: 'existing', parent_id: null, name: 'MyServers', sort_order: 0 }],
+    [],
+  );
+  assert.equal(disambiguated.folders.find((f) => !f.parent_id)?.name, 'MyServers (2)');
+
+  // Multi-root or root-level bookmark returns false
+  assert.equal(
+    isBundleWrappedInSingleRootFolder({
+      ...singleRootBundle,
+      bookmarks: [{ ...singleRootBundle.bookmarks[0], folder_id: null }],
+    }),
+    false,
+  );
 });

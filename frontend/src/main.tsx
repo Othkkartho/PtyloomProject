@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { DualSftpWindowApp } from './components/DualSftpWindowApp';
+import { SessionManagerWindowApp } from './components/SessionManagerWindowApp';
 import { SftpWindowApp } from './components/SftpWindowApp';
 import './styles/app.css';
 
@@ -9,6 +10,7 @@ const params = new URLSearchParams(window.location.search);
 const mode = params.get('mode');
 const isSftpMode = mode === 'sftp';
 const isDualSftpMode = mode === 'sftp-dual';
+const isSessionsMode = mode === 'sessions';
 const sftpSessionId = Number(params.get('sessionId'));
 const windowId = params.get('windowId');
 
@@ -27,7 +29,9 @@ window.addEventListener('contextmenu', (e) => {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {isDualSftpMode && windowId ? (
+    {isSessionsMode ? (
+      <SessionManagerWindowApp />
+    ) : isDualSftpMode && windowId ? (
       <DualSftpWindowApp windowId={windowId} />
     ) : isSftpMode && Number.isFinite(sftpSessionId) && sftpSessionId > 0 ? (
       <SftpWindowApp sessionId={sftpSessionId} />
