@@ -133,7 +133,7 @@ export interface BookmarkExportBundle {
   bookmarks: ExportedBookmark[];
 }
 
-export type ImportMode = 'merge' | 'replace';
+export type ImportMode = 'new_folder' | 'merge' | 'replace';
 
 export interface BookmarkImportResult {
   folders_imported: number;
@@ -280,6 +280,7 @@ export interface LocalFsEntry {
   name: string;
   path: string;
   is_dir: boolean;
+  is_symlink?: boolean;
   size: number;
   modified?: number | null;
   file_type: string;
@@ -304,11 +305,18 @@ export interface SftpEntry {
   name: string;
   path: string;
   is_dir: boolean;
+  is_symlink?: boolean;
   size: number;
   modified?: number | null;
   permissions?: number | null;
   owner?: string | null;
   group?: string | null;
+}
+
+export interface TransferProgressEvent {
+  transfer_id: string;
+  transferred: number;
+  total: number;
 }
 
 export type SftpSizeUnit = 'B' | 'KB' | 'MB' | 'GB';
@@ -349,7 +357,7 @@ export type DockViewId = 'bookmarks' | 'broadcast' | 'sftp';
 export type DragPayload =
   | { kind: 'pane'; tabId: string; paneId: string }
   | { kind: 'tab'; tabId: string }
-  | { kind: 'bookmark'; bookmark: Bookmark }
+  | { kind: 'bookmark'; bookmark: Bookmark; bookmarks?: Bookmark[] }
   | { kind: 'folder'; folder: Folder }
   | { kind: 'dock-view'; viewId: DockViewId };
 
@@ -420,6 +428,7 @@ export type PendingDeleteState =
 
 export type HostMenuEvent =
   | 'open-user-manual'
+  | 'open-about'
   | 'open-settings'
   | 'open-quick-ssh'
   | 'save-bookmark-from-pane'

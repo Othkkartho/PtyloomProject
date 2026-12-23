@@ -143,9 +143,20 @@ pub fn build_app_menu<R: tauri::Runtime>(
     )
     .accelerator("CmdOrCtrl+,")
     .build(app)?;
+    let about_item = MenuItemBuilder::with_id(
+        "open_about",
+        if is_ko {
+            "소프트웨어 정보"
+        } else {
+            "About Ptyloom"
+        },
+    )
+    .build(app)?;
     let help_menu = SubmenuBuilder::new(app, if is_ko { "도움말" } else { "Help" })
         .item(&manual_item)
         .item(&settings_item)
+        .separator()
+        .item(&about_item)
         .build()?;
 
     let builder = MenuBuilder::new(app);
@@ -269,6 +280,9 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             "open_settings" => {
                 let _ = app.emit("open-settings", ());
             }
+            "open_about" => {
+                let _ = app.emit("open-about", ());
+            }
             "open_quick_ssh" => {
                 let _ = app.emit("open-quick-ssh", ());
             }
@@ -379,6 +393,7 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::pick_folder_path,
             commands::pick_private_key_file,
             commands::get_app_version,
+            commands::open_external_url,
             commands::is_store_managed_install,
             commands::check_for_updates,
             commands::install_app_update,

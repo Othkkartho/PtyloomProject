@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
-import { BookOpen, FolderOpen, Plus, Settings, Terminal, X, Zap } from 'lucide-react';
+import { BookOpen, FolderOpen, Info, Plus, Settings, X, Zap } from 'lucide-react';
+import iconDark from '../assets/icon-dark.png';
+import iconLight from '../assets/icon-light.png';
 import { useI18n } from '../i18n';
 import { isSftpTab, useAppStore } from '../store/useAppStore';
+import { getThemePreset } from '../themes/presets';
 import { formatShortcutLabel } from '../utils/platform';
 
 const LayoutLeftIcon: React.FC<{ active: boolean }> = ({ active }) => (
@@ -81,10 +84,13 @@ export const TopBar: React.FC = () => {
     draggingItem,
     openLocalTab,
     openQuickSshModal,
+    connectBookmarks,
     setActiveTab,
     requestCloseTab,
+    settings,
     toggleZoneOpen,
     setSettingsOpen,
+    setAboutOpen,
     openManual,
     setDraggingItem,
     detachPaneToNewTab,
@@ -97,20 +103,27 @@ export const TopBar: React.FC = () => {
     position: 'before' | 'after';
   } | null>(null);
 
+  const isLightTheme = getThemePreset(settings.theme, settings.custom_themes).isLight;
+  const appIconSrc = isLightTheme ? iconLight : iconDark;
+
   return (
     <header className="topbar">
       <div className="topbar-left">
         <div className="brand-pill">
-          <Terminal size={16} />
+          <img src={appIconSrc} alt="Ptyloom" className="brand-app-icon" />
           <span>Ptyloom</span>
         </div>
 
         <div
           className={`tab-strip ${tabDropHover ? 'tab-strip-drop' : ''}`}
           onDragOver={(e) => {
-            if (draggingItem?.kind === 'pane') {
+            if (
+              draggingItem?.kind === 'pane' ||
+              draggingItem?.kind === 'bookmark'
+            ) {
               e.preventDefault();
-              e.dataTransfer.dropEffect = 'move';
+              e.dataTransfer.dropEffect =
+                draggingItem.kind === 'bookmark' ? 'copy' : 'move';
               setTabDropHover(true);
             } else if (draggingItem?.kind === 'tab') {
               e.preventDefault();
@@ -130,6 +143,14 @@ export const TopBar: React.FC = () => {
               e.preventDefault();
               detachPaneToNewTab(draggingItem.tabId, draggingItem.paneId);
               setDraggingItem(null);
+            } else if (draggingItem?.kind === 'bookmark') {
+              e.preventDefault();
+              const list =
+                draggingItem.bookmarks && draggingItem.bookmarks.length > 0
+                  ? draggingItem.bookmarks
+                  : [draggingItem.bookmark];
+              setDraggingItem(null);
+              void connectBookmarks(list);
             } else if (draggingItem?.kind === 'tab') {
               e.preventDefault();
               const lastTab = tabs[tabs.length - 1];
@@ -296,6 +317,14 @@ export const TopBar: React.FC = () => {
         >
           <BookOpen size={15} />
           <span>{t('manualBtn')}</span>
+        </button>
+
+        <button
+          className="icon-btn"
+          onClick={() => setAboutOpen(true)}
+          title={t('aboutTooltip')}
+        >
+          <Info size={15} />
         </button>
       </div>
     </header>
