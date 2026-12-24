@@ -10,27 +10,23 @@ import { BottomPanel, SidePanel } from './components/DockPanels';
 import { MasterPasswordLockScreen } from './components/MasterPasswordLockScreen';
 import { QuickConnectModal } from './components/QuickConnectModal';
 import { SettingsModal } from './components/SettingsModal';
-import { SftpTabView } from './components/SftpTabView';
-import { SplitLayout } from './components/SplitLayout';
 import { SshPasswordModal } from './components/SshPasswordModal';
 import { TopBar } from './components/TopBar';
 import { UpdateNotification } from './components/UpdateNotification';
 import { UserManualModal } from './components/UserManualModal';
+import { WorkspaceSplitLayout } from './components/WorkspaceSplitLayout';
 import { useI18n } from './i18n';
-import {
-  isSftpTab,
-  isTerminalTab,
-  useAppStore,
-} from './store/useAppStore';
+import { useAppStore } from './store/useAppStore';
 import { getThemePreset } from './themes/presets';
+import { classifyFontZoomKeyEvent } from './utils/fontZoom';
 import { formatShortcutLabel, isPrimaryModifier } from './utils/platform';
 
 export const App: React.FC = () => {
   const { t } = useI18n();
   const {
     transport,
-    tabs,
-    activeTabId,
+    workspaceTree,
+    fontZoomBadge,
     settings,
     appLockState,
     initialize,
@@ -44,6 +40,8 @@ export const App: React.FC = () => {
     openSaveBookmarkFromPane,
     toggleZoneOpen,
     toggleView,
+    openSftpForActiveSession,
+    adjustFontSize,
     setSettingsOpen,
     setAboutOpen,
     openManual,
@@ -139,8 +137,17 @@ export const App: React.FC = () => {
           case 'toggle-view-broadcast':
             toggleView('broadcast');
             break;
-          case 'toggle-view-sftp':
-            toggleView('sftp');
+          case 'open-active-sftp':
+            void openSftpForActiveSession();
+            break;
+          case 'font-size-increase':
+            adjustFontSize('increase');
+            break;
+          case 'font-size-decrease':
+            adjustFontSize('decrease');
+            break;
+          case 'font-size-reset':
+            adjustFontSize('reset');
             break;
           case 'close-active-session':
             requestCloseActiveSession();
@@ -163,6 +170,8 @@ export const App: React.FC = () => {
     getActivePane,
     toggleZoneOpen,
     toggleView,
+    openSftpForActiveSession,
+    adjustFontSize,
   ]);
 
   // Cross-window bookmark sync and connect requests from Session Manager window
@@ -235,6 +244,15 @@ export const App: React.FC = () => {
         openManual();
         return;
       }
+
+      const zoomAction = classifyFontZoomKeyEvent(e);
+      if (zoomAction) {
+        e.preventDefault();
+        e.stopPropagation();
+        adjustFontSize(zoomAction);
+        return;
+      }
+
       if (!isPrimaryModifier(e)) return;
 
       if (!e.shiftKey && !e.altKey && e.key === ',') {
@@ -332,7 +350,7 @@ export const App: React.FC = () => {
       } else if (key === 'S') {
         e.preventDefault();
         e.stopPropagation();
-        toggleView('sftp');
+        void openSftpForActiveSession();
       } else if (key === 'F') {
         e.preventDefault();
         e.stopPropagation();
@@ -359,7 +377,23 @@ export const App: React.FC = () => {
     getActivePane,
     navigateSplitPane,
     toggleSearchPane,
+    openSftpForActiveSession,
+    adjustFontSize,
   ]);
+
+  // Ctrl/Cmd + Mouse Wheel font size zoom (Issue #31)
+  useEffect(() => {
+    if (appLockState !== 'unlocked') return;
+    const onWheel = (e: WheelEvent) => {
+      if (!isPrimaryModifier(e) || e.altKey || e.deltaY === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      adjustFontSize(e.deltaY < 0 ? 'increase' : 'decrease');
+    };
+    window.addEventListener('wheel', onWheel, { passive: false, capture: true });
+    return () =>
+      window.removeEventListener('wheel', onWheel, { capture: true } as EventListenerOptions);
+  }, [appLockState, adjustFontSize]);
 
   if (appLockState === 'checking') {
     return <div className="lock-screen" />;
@@ -374,8 +408,6 @@ export const App: React.FC = () => {
     );
   }
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
-
   return (
     <div className="app-shell">
       <TopBar />
@@ -387,13 +419,13 @@ export const App: React.FC = () => {
           <div
             className="terminal-stage"
             onDragOver={(e) => {
-              if (!activeTab && draggingItem?.kind === 'bookmark') {
+              if (!workspaceTree && draggingItem?.kind === 'bookmark') {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'copy';
               }
             }}
             onDrop={(e) => {
-              if (!activeTab && draggingItem?.kind === 'bookmark') {
+              if (!workspaceTree && draggingItem?.kind === 'bookmark') {
                 e.preventDefault();
                 const list =
                   draggingItem.bookmarks && draggingItem.bookmarks.length > 0
@@ -404,10 +436,8 @@ export const App: React.FC = () => {
               }
             }}
           >
-            {activeTab && isSftpTab(activeTab) ? (
-              <SftpTabView key={activeTab.id} tab={activeTab} />
-            ) : activeTab && isTerminalTab(activeTab) ? (
-              <SplitLayout tabId={activeTab.id} node={activeTab.root} />
+            {workspaceTree ? (
+              <WorkspaceSplitLayout node={workspaceTree} />
             ) : (
               <div className="empty-state">
                 <p>{t('noOpenSessions')}</p>
@@ -448,6 +478,11 @@ export const App: React.FC = () => {
       <ConfirmDeleteModal />
       <BookmarkTransferModal />
       <UpdateNotification />
+      {fontZoomBadge !== null && (
+        <div className="font-zoom-hud" aria-live="polite">
+          {t('fontZoomBadge', { size: fontZoomBadge })}
+        </div>
+      )}
     </div>
   );
 };

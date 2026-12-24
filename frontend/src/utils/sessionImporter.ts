@@ -39,7 +39,7 @@ export interface ParsedExternalImportResult {
   skippedCount: number;
 }
 
-const MAX_FOLDER_DEPTH = 3;
+const MAX_FOLDER_DEPTH = Infinity;
 
 function createUuid(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -608,18 +608,10 @@ export function parsePuttySessionFile(
 }
 
 /**
- * Normalizes folder path segments so folder hierarchy depth never exceeds Ptyloom's depth limit (3).
+ * Normalizes folder path segments without limiting nesting depth.
  */
 export function clampFolderSegments(segments: string[]): string[] {
-  const cleaned = segments.map((s) => s.trim()).filter(Boolean);
-  if (cleaned.length <= MAX_FOLDER_DEPTH) {
-    return cleaned;
-  }
-  return [
-    cleaned[0],
-    cleaned[1],
-    cleaned.slice(2).join(' / '),
-  ];
+  return segments.map((s) => s.trim()).filter(Boolean);
 }
 
 function disambiguateBookmarkName(name: string, usedNamesLower: Set<string>): string {
@@ -860,15 +852,8 @@ export function wrapBundleInImportFolder(
   const wrappedFolders: Folder[] = [rootFolder];
 
   const ensureWrappedFolder = (relSegments: string[]): string => {
-    const cleaned = relSegments.map((s) => s.trim()).filter(Boolean);
-    if (cleaned.length === 0) return rootFolderId;
-
-    // Root import folder occupies depth 1, leaving depth 2 and 3 (at most 2 nested levels).
-    const maxNested = MAX_FOLDER_DEPTH - 1;
-    const clamped =
-      cleaned.length <= maxNested
-        ? cleaned
-        : [cleaned[0], cleaned.slice(1).join(' / ')];
+    const clamped = relSegments.map((s) => s.trim()).filter(Boolean);
+    if (clamped.length === 0) return rootFolderId;
 
     let parentId = rootFolderId;
     let keyPath = '';
@@ -941,6 +926,7 @@ export function wrapBundleInImportFolder(
     exported_at: bundle.exported_at || new Date().toISOString(),
     folders: wrappedFolders,
     bookmarks: wrappedBookmarks,
+    ...(bundle.vault ? { vault: bundle.vault } : {}),
   };
 }
 

@@ -1,11 +1,17 @@
-use crate::vault::{SecretVault, VaultError};
+use crate::vault::{
+    create_config_vault_section, decrypt_aes256_cbc_with_key, derive_convenience_key,
+    derive_vault_keys, encrypt_aes256_cbc_with_key, generate_salt, load_vault_config,
+    save_vault_config, unwrap_config_vault_section, SecretVault, VaultConfigFile, VaultError,
+    VAULT_PBKDF2_ITERATIONS,
+};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Utc;
 use ptyloom_protocol::{
     AppSettings, Bookmark, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult,
-    BookmarkTree, ExportedBookmark, Folder, FtpConnectionConfig, FtpTlsMode, ImportMode,
-    MasterPasswordStatus, PasteBookmarkItemsRequest, PasteBookmarkItemsResult, PasteMode,
-    SessionConfig, SshAuth, TelnetConfig, TerminalSize, TreeReorderRequest, WorkspaceState,
+    BookmarkTree, ExportVaultMetadata, ExportedBookmark, Folder, FtpConnectionConfig, FtpTlsMode,
+    ImportMode, MasterKeyMode, MasterPasswordStatus, PasteBookmarkItemsRequest,
+    PasteBookmarkItemsResult, PasteMode, SessionConfig, SshAuth, TelnetConfig, TerminalSize,
+    TreeReorderRequest, WorkspaceState,
 };
 use pbkdf2::pbkdf2_hmac;
 use rand::rngs::SysRng;
@@ -14,32 +20,26 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, RwLock};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
-const MASTER_PW_ITERATIONS: u32 = 100_000;
-pub const MAX_FOLDER_DEPTH: usize = 3;
+const KEYRING_SERVICE: &str = "ptyloom-terminal";
+const KEYRING_ACCOUNT: &str = "master-key";
 
 fn validate_folder_hierarchy(
     parent_map: &HashMap<String, Option<String>>,
 ) -> Result<(), StorageError> {
     for id in parent_map.keys() {
         let mut visited = HashSet::new();
-        let mut depth = 0usize;
         let mut cur = Some(id.as_str());
         while let Some(node_id) = cur {
             if !visited.insert(node_id) {
                 return Err(StorageError::Invalid(
                     "Folder hierarchy cycle detected".into(),
-                ));
-            }
-            depth += 1;
-            if depth > MAX_FOLDER_DEPTH {
-                return Err(StorageError::Invalid(
-                    "더 이상 하위 폴더를 만들 수 없습니다.".into(),
                 ));
             }
             cur = parent_map.get(node_id).and_then(|p| p.as_deref());
@@ -78,27 +78,49 @@ pub enum HostKeyCheck {
     Mismatch { expected: String, actual: String },
 }
 
+struct VaultRuntime {
+    config: VaultConfigFile,
+    active_vault: Option<SecretVault>,
+    active_vault_password: Option<Zeroizing<String>>,
+}
+
 pub struct StorageRepository {
     conn: Mutex<Connection>,
-    vault: SecretVault,
+    config_path: Option<PathBuf>,
+    fallback_key_path: Option<PathBuf>,
+    vault_state: RwLock<VaultRuntime>,
 }
 
 impl StorageRepository {
     pub fn open(db_path: &Path) -> Result<Self, StorageError> {
-        if let Some(parent) = db_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).ok();
-            }
+        let data_dir = db_path.parent().unwrap_or_else(|| Path::new("."));
+        if !data_dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(data_dir).ok();
         }
         let conn = Connection::open(db_path)?;
-        let fallback_key = db_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(".ptyloom-master.key");
-        let vault = SecretVault::open("ptyloom-terminal", "master-key", &fallback_key)?;
+        let fallback_key_path = data_dir.join(".ptyloom-master.key");
+        let config_path = data_dir.join("ptyloom.config.json");
+        let config = load_vault_config(&config_path)?;
+
+        let active_vault = match config.master_key_mode {
+            MasterKeyMode::Vault if config.vault.is_some() => None,
+            MasterKeyMode::Convenience => Some(SecretVault::from_raw_key(*derive_convenience_key())),
+            _ => Some(SecretVault::open(
+                KEYRING_SERVICE,
+                KEYRING_ACCOUNT,
+                &fallback_key_path,
+            )?),
+        };
+
         let repo = Self {
             conn: Mutex::new(conn),
-            vault,
+            config_path: Some(config_path),
+            fallback_key_path: Some(fallback_key_path),
+            vault_state: RwLock::new(VaultRuntime {
+                config,
+                active_vault,
+                active_vault_password: None,
+            }),
         };
         repo.init_schema()?;
         Ok(repo)
@@ -106,13 +128,41 @@ impl StorageRepository {
 
     pub fn open_in_memory() -> Result<Self, StorageError> {
         let conn = Connection::open_in_memory()?;
-        let vault = SecretVault::ephemeral();
         let repo = Self {
             conn: Mutex::new(conn),
-            vault,
+            config_path: None,
+            fallback_key_path: None,
+            vault_state: RwLock::new(VaultRuntime {
+                config: VaultConfigFile::default(),
+                active_vault: Some(SecretVault::ephemeral()),
+                active_vault_password: None,
+            }),
         };
         repo.init_schema()?;
         Ok(repo)
+    }
+
+    fn encrypt_with_active_vault(&self, plaintext: &str) -> Result<String, StorageError> {
+        let state = self.vault_state.read().map_err(|_| StorageError::Lock)?;
+        let vault = state
+            .active_vault
+            .as_ref()
+            .ok_or_else(|| StorageError::Invalid("Vault is locked".into()))?;
+        Ok(vault.encrypt(plaintext)?)
+    }
+
+    fn decrypt_with_active_vault(&self, ciphertext: &str) -> Result<String, StorageError> {
+        let state = self.vault_state.read().map_err(|_| StorageError::Lock)?;
+        let vault = state
+            .active_vault
+            .as_ref()
+            .ok_or_else(|| StorageError::Invalid("Vault is locked".into()))?;
+        Ok(vault.decrypt(ciphertext)?)
+    }
+
+    pub fn master_key_mode(&self) -> Result<MasterKeyMode, StorageError> {
+        let state = self.vault_state.read().map_err(|_| StorageError::Lock)?;
+        Ok(state.config.master_key_mode)
     }
 
     fn init_schema(&self) -> Result<(), StorageError> {
@@ -454,38 +504,10 @@ impl StorageRepository {
             });
         }
 
-        let max_subtree_height = |fid: &str| -> usize {
-            fn dfs(
-                id: &str,
-                kids_map: &HashMap<Option<String>, Vec<String>>,
-                seen: &mut HashSet<String>,
-            ) -> usize {
-                if !seen.insert(id.to_string()) {
-                    return 0;
-                }
-                let max_child = kids_map
-                    .get(&Some(id.to_string()))
-                    .map(|kids| kids.iter().map(|k| dfs(k, kids_map, seen)).max().unwrap_or(0))
-                    .unwrap_or(0);
-                1 + max_child
-            }
-            let mut seen = HashSet::new();
-            dfs(fid, &children_by_parent, &mut seen)
-        };
-
-        let target_depth = |tid: &Option<String>| -> usize {
-            let mut depth = 0usize;
-            let mut cur = tid.as_deref();
-            let mut seen = HashSet::new();
-            while let Some(id) = cur {
-                if !seen.insert(id.to_string()) {
-                    break;
-                }
-                depth += 1;
-                cur = folder_rows.get(id).and_then(|f| f.parent_id.as_deref());
-            }
-            depth
-        };
+        let _ = (
+            folder_rows.len(),
+            children_by_parent.len(),
+        );
 
         match req.mode {
             PasteMode::Cut => {
@@ -531,16 +553,6 @@ impl StorageRepository {
                 })
             }
             PasteMode::Copy => {
-                let dest_depth = target_depth(&target_parent);
-                for fid in &top_folder_ids {
-                    let h = max_subtree_height(fid);
-                    if dest_depth + h > MAX_FOLDER_DEPTH {
-                        return Err(StorageError::Invalid(format!(
-                            "Folder nesting exceeds maximum depth of {MAX_FOLDER_DEPTH}"
-                        )));
-                    }
-                }
-
                 let tx = conn.transaction()?;
 
                 // Load existing bookmark names globally for unique name disambiguation.
@@ -982,7 +994,7 @@ impl StorageRepository {
     }
 
     /// Updates folder parent/sort_order and bookmark folder_id/sort_order atomically,
-    /// rejecting any folder hierarchy cycles or depth > MAX_FOLDER_DEPTH.
+    /// rejecting any folder hierarchy cycles.
     pub fn reorder_tree(&self, req: &TreeReorderRequest) -> Result<(), StorageError> {
         let mut conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
 
@@ -1027,28 +1039,72 @@ impl StorageRepository {
 
     pub fn export_bookmarks(&self, include_secrets: bool) -> Result<BookmarkExportBundle, StorageError> {
         let tree = self.list_tree()?;
+        let (mode, vault_password) = {
+            let state = self.vault_state.read().map_err(|_| StorageError::Lock)?;
+            (
+                state.config.master_key_mode,
+                state.active_vault_password.clone(),
+            )
+        };
+
+        let export_vault_keys = if include_secrets && mode == MasterKeyMode::Vault {
+            let pw = vault_password.ok_or_else(|| {
+                StorageError::Invalid(
+                    "Vault mode requires an unlocked master password to export secrets".into(),
+                )
+            })?;
+            let salt = generate_salt()?;
+            let iterations = VAULT_PBKDF2_ITERATIONS;
+            let (enc_key, mac_key, verifier) = derive_vault_keys(&pw, &salt, iterations);
+            Some((
+                enc_key,
+                mac_key,
+                ExportVaultMetadata {
+                    kdf: "pbkdf2-sha512".into(),
+                    cipher: "aes-256-cbc".into(),
+                    iterations,
+                    salt_b64: B64.encode(salt),
+                    verifier_b64: B64.encode(verifier),
+                },
+            ))
+        } else {
+            None
+        };
+
         let mut exported = Vec::with_capacity(tree.bookmarks.len());
         for mut bm in tree.bookmarks {
-            let secret = if include_secrets && bm.auth_type.as_deref() != Some("private_key") {
-                match bm.credential_id.as_deref() {
-                    Some(cid) => self.load_secret(cid)?,
-                    None => None,
+            let mut secret = None;
+            let mut encrypted_secret = None;
+            if include_secrets && bm.auth_type.as_deref() != Some("private_key") {
+                if let Some(cid) = bm.credential_id.as_deref() {
+                    if let Some(pt) = self.load_secret(cid)? {
+                        if let Some((enc_key, mac_key, _)) = &export_vault_keys {
+                            encrypted_secret = Some(encrypt_aes256_cbc_with_key(
+                                enc_key,
+                                mac_key,
+                                pt.as_bytes(),
+                            )?);
+                        } else {
+                            secret = Some(pt);
+                        }
+                    }
                 }
             } else {
                 bm.credential_id = None;
-                None
-            };
+            }
             exported.push(ExportedBookmark {
                 bookmark: bm,
                 secret,
+                encrypted_secret,
             });
         }
 
         Ok(BookmarkExportBundle {
-            version: 1,
+            version: if export_vault_keys.is_some() { 2 } else { 1 },
             exported_at: Utc::now().to_rfc3339(),
             folders: tree.folders,
             bookmarks: exported,
+            vault: export_vault_keys.map(|(_, _, meta)| meta),
         })
     }
 
@@ -1056,6 +1112,59 @@ impl StorageRepository {
         &self,
         req: &BookmarkImportRequest,
     ) -> Result<BookmarkImportResult, StorageError> {
+        let has_encrypted_secrets = req
+            .bundle
+            .bookmarks
+            .iter()
+            .any(|b| b.encrypted_secret.is_some());
+
+        // Verify Vault password and decrypt all encrypted secrets BEFORE mutating DB
+        let mut pre_decrypted_secrets: Vec<Option<String>> =
+            Vec::with_capacity(req.bundle.bookmarks.len());
+        if has_encrypted_secrets {
+            let meta = req.bundle.vault.as_ref().ok_or_else(|| {
+                StorageError::Invalid("Missing vault metadata for encrypted export bundle".into())
+            })?;
+            let pw = req
+                .vault_password
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    StorageError::Invalid(
+                        "Master password is required to import Vault-encrypted bookmarks.".into(),
+                    )
+                })?;
+            let salt = B64
+                .decode(&meta.salt_b64)
+                .map_err(|_| StorageError::Invalid("Invalid vault salt encoding".into()))?;
+            let expected_verifier = B64
+                .decode(&meta.verifier_b64)
+                .map_err(|_| StorageError::Invalid("Invalid vault verifier encoding".into()))?;
+            if expected_verifier.len() != 32 {
+                return Err(StorageError::Invalid("Invalid vault verifier length".into()));
+            }
+            let (enc_key, mac_key, verifier) = derive_vault_keys(pw, &salt, meta.iterations);
+            if !bool::from(verifier.ct_eq(&expected_verifier)) {
+                return Err(StorageError::Invalid(
+                    "Invalid master password for encrypted export bundle.".into(),
+                ));
+            }
+            for item in &req.bundle.bookmarks {
+                if let Some(enc_payload) = &item.encrypted_secret {
+                    let pt_bytes = decrypt_aes256_cbc_with_key(&enc_key, &mac_key, enc_payload)?;
+                    let pt = String::from_utf8(pt_bytes.to_vec())
+                        .map_err(|_| StorageError::Invalid("Decrypted secret is not valid UTF-8".into()))?;
+                    pre_decrypted_secrets.push(Some(pt));
+                } else {
+                    pre_decrypted_secrets.push(item.secret.clone());
+                }
+            }
+        } else {
+            for item in &req.bundle.bookmarks {
+                pre_decrypted_secrets.push(item.secret.clone());
+            }
+        }
+
         if req.mode == ImportMode::Replace {
             let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
             conn.execute_batch("DELETE FROM bookmarks; DELETE FROM folders; DELETE FROM secrets;")?;
@@ -1087,7 +1196,7 @@ impl StorageRepository {
         }
 
         let mut bookmarks_imported = 0;
-        for item in &req.bundle.bookmarks {
+        for (item, decrypted_secret) in req.bundle.bookmarks.iter().zip(pre_decrypted_secrets.iter()) {
             let mut bm = item.bookmark.clone();
             if bm.protocol.eq_ignore_ascii_case("db")
                 || bm.protocol.eq_ignore_ascii_case("database")
@@ -1106,10 +1215,10 @@ impl StorageRepository {
                 bm.credential_id = None;
                 None
             } else {
-                if item.secret.is_none() {
+                if decrypted_secret.is_none() {
                     bm.credential_id = None;
                 }
-                item.secret.as_deref()
+                decrypted_secret.as_deref()
             };
             self.upsert_bookmark(&bm, import_secret)?;
             bookmarks_imported += 1;
@@ -1205,7 +1314,7 @@ impl StorageRepository {
     }
 
     pub fn save_secret(&self, id: &str, plaintext: &str) -> Result<(), StorageError> {
-        let encrypted = self.vault.encrypt(plaintext)?;
+        let encrypted = self.encrypt_with_active_vault(plaintext)?;
         let now = Utc::now().timestamp();
         let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
         conn.execute(
@@ -1230,7 +1339,7 @@ impl StorageRepository {
             .optional()?;
         drop(conn);
         match cipher {
-            Some(c) => Ok(Some(self.vault.decrypt(&c)?)),
+            Some(c) => Ok(Some(self.decrypt_with_active_vault(&c)?)),
             None => Ok(None),
         }
     }
@@ -1269,18 +1378,30 @@ impl StorageRepository {
     }
 
     pub fn get_settings(&self) -> Result<AppSettings, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
-        let raw: Option<String> = conn
-            .query_row(
+        let raw: Option<String> = {
+            let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+            conn.query_row(
                 "SELECT value_json FROM settings WHERE key = 'app_settings'",
                 [],
                 |row| row.get(0),
             )
-            .optional()?;
-        match raw {
-            Some(json) => Ok(serde_json::from_str(&json)?),
-            None => Ok(AppSettings::default()),
+            .optional()?
+        };
+        let mut settings = match raw {
+            Some(json) => serde_json::from_str::<AppSettings>(&json)?,
+            None => AppSettings::default(),
+        };
+        // Preserve user settings across updates while populating newly added default shortcuts
+        let defaults = AppSettings::default();
+        for (k, v) in defaults.shortcuts {
+            settings.shortcuts.entry(k).or_insert(v);
         }
+        if let Ok(state) = self.vault_state.read() {
+            settings.master_key_mode = state.config.master_key_mode;
+            settings.master_password_enabled =
+                state.config.master_key_mode == MasterKeyMode::Vault && state.config.vault.is_some();
+        }
+        Ok(settings)
     }
 
     fn save_settings_raw(&self, settings: &AppSettings) -> Result<(), StorageError> {
@@ -1307,6 +1428,7 @@ impl StorageRepository {
         }
         to_save.sftp_default_local_dir = to_save.sftp_default_local_dir.trim().to_string();
         to_save.master_password_enabled = prev.master_password_enabled;
+        to_save.master_key_mode = prev.master_key_mode;
         self.save_settings_raw(&to_save)
     }
 
@@ -1398,8 +1520,15 @@ impl StorageRepository {
     }
 
     pub fn get_master_password_status(&self) -> Result<MasterPasswordStatus, StorageError> {
-        let enabled = self.get_settings()?.master_password_enabled;
-        let configured = {
+        let (mode, has_vault_section, unlocked) = {
+            let state = self.vault_state.read().map_err(|_| StorageError::Lock)?;
+            (
+                state.config.master_key_mode,
+                state.config.vault.is_some(),
+                state.active_vault.is_some(),
+            )
+        };
+        let legacy_configured = {
             let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
             let raw: Option<String> = conn
                 .query_row(
@@ -1410,14 +1539,31 @@ impl StorageRepository {
                 .optional()?;
             raw.is_some()
         };
+        let settings_enabled = self.get_settings()?.master_password_enabled;
+        let enabled = mode == MasterKeyMode::Vault || (settings_enabled && legacy_configured);
+        let configured = has_vault_section || legacy_configured;
+        let effective_unlocked = if enabled && configured {
+            if has_vault_section {
+                unlocked
+            } else {
+                false
+            }
+        } else {
+            true
+        };
         Ok(MasterPasswordStatus {
             enabled,
             configured,
-            unlocked: !(enabled && configured),
+            unlocked: effective_unlocked,
+            mode: if enabled && !has_vault_section && legacy_configured {
+                MasterKeyMode::Vault
+            } else {
+                mode
+            },
         })
     }
 
-    pub fn verify_master_password(&self, candidate: &str) -> Result<bool, StorageError> {
+    fn verify_legacy_master_password(&self, candidate: &str) -> Result<bool, StorageError> {
         let raw: Option<String> = {
             let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
             conn.query_row(
@@ -1445,72 +1591,193 @@ impl StorageRepository {
         Ok(bool::from(derived.ct_eq(&expected)))
     }
 
-    pub fn set_master_password(
-        &self,
-        new_password: &str,
-        current_password: Option<&str>,
-    ) -> Result<(), StorageError> {
-        if new_password.is_empty() {
-            return Err(StorageError::Invalid("마스터 패스워드를 입력해 주세요.".into()));
+    pub fn verify_master_password(&self, candidate: &str) -> Result<bool, StorageError> {
+        self.unlock_with_master_password(candidate)
+    }
+
+    pub fn unlock_with_master_password(&self, candidate: &str) -> Result<bool, StorageError> {
+        let section_opt = {
+            let state = self.vault_state.read().map_err(|_| StorageError::Lock)?;
+            state.config.vault.clone()
+        };
+        if let Some(section) = section_opt {
+            match unwrap_config_vault_section(&section, candidate) {
+                Ok(Some(raw_key)) => {
+                    let mut state = self.vault_state.write().map_err(|_| StorageError::Lock)?;
+                    state.active_vault = Some(SecretVault::from_raw_key(*raw_key));
+                    state.active_vault_password = Some(Zeroizing::new(candidate.to_string()));
+                    return Ok(true);
+                }
+                Ok(None) => return Ok(false),
+                Err(_) => return Ok(false),
+            }
         }
-        let status = self.get_master_password_status()?;
-        if status.enabled && status.configured {
+
+        // Legacy master_password_hash migration path
+        if self.verify_legacy_master_password(candidate)? {
+            self.set_master_key_mode(MasterKeyMode::Vault, Some(candidate), Some(candidate))?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub fn set_master_key_mode(
+        &self,
+        target_mode: MasterKeyMode,
+        new_password: Option<&str>,
+        current_password: Option<&str>,
+    ) -> Result<MasterPasswordStatus, StorageError> {
+        let (current_mode, has_vault_section) = {
+            let state = self.vault_state.read().map_err(|_| StorageError::Lock)?;
+            (state.config.master_key_mode, state.config.vault.is_some())
+        };
+
+        // Verify current password when changing/leaving Vault mode
+        if current_mode == MasterKeyMode::Vault && has_vault_section {
             let cur = current_password.unwrap_or("");
-            if !self.verify_master_password(cur)? {
+            let section = {
+                let state = self.vault_state.read().map_err(|_| StorageError::Lock)?;
+                state.config.vault.clone().unwrap()
+            };
+            let ok = unwrap_config_vault_section(&section, cur)
+                .ok()
+                .flatten()
+                .is_some();
+            if !ok {
+                return Err(StorageError::Invalid(
+                    "현재 마스터 패스워드가 일치하지 않습니다.".into(),
+                ));
+            }
+        } else if self.get_master_password_status()?.configured
+            && current_mode != MasterKeyMode::Vault
+        {
+            // Legacy hash check when migrating off legacy hash
+            let cur = current_password.unwrap_or("");
+            if !self.verify_legacy_master_password(cur)? {
                 return Err(StorageError::Invalid(
                     "현재 마스터 패스워드가 일치하지 않습니다.".into(),
                 ));
             }
         }
 
-        let mut salt = [0u8; 16];
-        SysRng
-            .try_fill_bytes(&mut salt)
-            .map_err(|e| StorageError::Invalid(format!("난수 생성 실패: {e}")))?;
-        let mut derived = [0u8; 32];
-        pbkdf2_hmac::<Sha256>(
-            new_password.as_bytes(),
-            &salt,
-            MASTER_PW_ITERATIONS,
-            &mut derived,
-        );
-        let stored = StoredMasterPassword {
-            salt_b64: B64.encode(salt),
-            hash_b64: B64.encode(derived),
-            iterations: MASTER_PW_ITERATIONS,
+        let new_pw_opt = new_password.filter(|s| !s.is_empty());
+        if target_mode == MasterKeyMode::Vault && new_pw_opt.is_none() {
+            return Err(StorageError::Invalid("마스터 패스워드를 입력해 주세요.".into()));
+        }
+
+        // Decrypt all existing secrets into zeroized memory while old vault is still active
+        let existing_secrets: Vec<(String, Zeroizing<String>)> = {
+            let rows: Vec<(String, String)> = {
+                let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+                let mut stmt = conn.prepare("SELECT id, ciphertext_b64 FROM secrets")?;
+                let iter = stmt.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                iter.collect::<Result<Vec<_>, _>>()?
+            };
+            let mut out = Vec::with_capacity(rows.len());
+            for (id, cipher) in rows {
+                let pt = self.decrypt_with_active_vault(&cipher)?;
+                out.push((id, Zeroizing::new(pt)));
+            }
+            out
         };
-        let json = serde_json::to_string(&stored)?;
-        {
-            let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
-            conn.execute(
-                "INSERT INTO settings (key, value_json) VALUES ('master_password_hash', ?1)
-                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-                params![json],
-            )?;
-        }
 
-        let mut settings = self.get_settings()?;
-        settings.master_password_enabled = true;
-        self.save_settings_raw(&settings)
-    }
+        // Construct target vault & config section
+        let (new_vault, new_vault_section, new_vault_pw) = match target_mode {
+            MasterKeyMode::Default => {
+                let v = match self.fallback_key_path.as_deref() {
+                    Some(path) => SecretVault::open(KEYRING_SERVICE, KEYRING_ACCOUNT, path)?,
+                    None => SecretVault::ephemeral(),
+                };
+                (v, None, None)
+            }
+            MasterKeyMode::Convenience => {
+                let key = derive_convenience_key();
+                (SecretVault::from_raw_key(*key), None, None)
+            }
+            MasterKeyMode::Vault => {
+                let pw = new_pw_opt.unwrap();
+                let mut raw_key = Zeroizing::new([0u8; 32]);
+                SysRng
+                    .try_fill_bytes(&mut *raw_key)
+                    .map_err(|e| StorageError::Invalid(format!("난수 생성 실패: {e}")))?;
+                let section =
+                    create_config_vault_section(pw, &raw_key, VAULT_PBKDF2_ITERATIONS)?;
+                (
+                    SecretVault::from_raw_key(*raw_key),
+                    Some(section),
+                    Some(Zeroizing::new(pw.to_string())),
+                )
+            }
+        };
 
-    pub fn disable_master_password(&self, current_password: &str) -> Result<(), StorageError> {
-        let status = self.get_master_password_status()?;
-        if status.enabled && status.configured && !self.verify_master_password(current_password)? {
-            return Err(StorageError::Invalid(
-                "현재 마스터 패스워드가 일치하지 않습니다.".into(),
-            ));
-        }
+        // Re-encrypt all secrets with the new vault in a single atomic transaction
+        let now = Utc::now().timestamp();
         {
-            let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
-            conn.execute(
+            let mut conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
+            let tx = conn.transaction()?;
+            for (id, pt) in &existing_secrets {
+                let new_cipher = new_vault.encrypt(pt)?;
+                tx.execute(
+                    "UPDATE secrets SET ciphertext_b64 = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![new_cipher, now, id],
+                )?;
+            }
+            // Clear legacy master_password_hash once migrated to config vault / switched mode
+            tx.execute(
                 "DELETE FROM settings WHERE key = 'master_password_hash'",
                 [],
             )?;
+            tx.commit()?;
         }
+
+        // Persist config file
+        let next_config = VaultConfigFile {
+            version: 1,
+            master_key_mode: target_mode,
+            vault: new_vault_section,
+        };
+        if let Some(cfg_path) = self.config_path.as_deref() {
+            save_vault_config(cfg_path, &next_config)?;
+        }
+
+        // Remove OS keyring master key when entering Vault mode (or Convenience mode)
+        if target_mode == MasterKeyMode::Vault && self.config_path.is_some() {
+            SecretVault::delete_keyring_entry(
+                KEYRING_SERVICE,
+                KEYRING_ACCOUNT,
+                self.fallback_key_path.as_deref(),
+            );
+        }
+
+        {
+            let mut state = self.vault_state.write().map_err(|_| StorageError::Lock)?;
+            state.config = next_config;
+            state.active_vault = Some(new_vault);
+            state.active_vault_password = new_vault_pw;
+        }
+
         let mut settings = self.get_settings()?;
-        settings.master_password_enabled = false;
-        self.save_settings_raw(&settings)
+        settings.master_key_mode = target_mode;
+        settings.master_password_enabled = target_mode == MasterKeyMode::Vault;
+        self.save_settings_raw(&settings)?;
+
+        self.get_master_password_status()
+    }
+
+    pub fn set_master_password(
+        &self,
+        new_password: &str,
+        current_password: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let _ = self.set_master_key_mode(MasterKeyMode::Vault, Some(new_password), current_password)?;
+        Ok(())
+    }
+
+    pub fn disable_master_password(&self, current_password: &str) -> Result<(), StorageError> {
+        let _ = self.set_master_key_mode(MasterKeyMode::Default, None, Some(current_password))?;
+        Ok(())
     }
 
     pub fn get_bookmark(&self, bookmark_id: &str) -> Result<Bookmark, StorageError> {
@@ -2072,6 +2339,7 @@ mod tests {
             .import_bookmarks(&BookmarkImportRequest {
                 bundle: with_secret_bundle.clone(),
                 mode: ImportMode::Merge,
+                vault_password: None,
             })
             .unwrap();
         assert_eq!(res_merge.folders_imported, 1);
@@ -2082,6 +2350,7 @@ mod tests {
             .import_bookmarks(&BookmarkImportRequest {
                 bundle: with_secret_bundle,
                 mode: ImportMode::Replace,
+                vault_password: None,
             })
             .unwrap();
         assert_eq!(res_replace.folders_imported, 1);
@@ -2223,7 +2492,8 @@ mod tests {
         let enabled = repo.get_master_password_status().unwrap();
         assert!(enabled.enabled);
         assert!(enabled.configured);
-        assert!(!enabled.unlocked);
+        assert!(enabled.unlocked);
+        assert_eq!(enabled.mode, MasterKeyMode::Vault);
 
         assert!(repo.verify_master_password("s3cret-master").unwrap());
         assert!(!repo.verify_master_password("wrong").unwrap());
@@ -2295,7 +2565,8 @@ mod tests {
         let repo = StorageRepository::open_in_memory().unwrap();
         let initial = repo.get_workspace_state().unwrap();
         assert!(initial.tabs.is_empty());
-        assert_eq!(initial.layout.view_zone.get("sftp").map(String::as_str), Some("bottom"));
+        assert_eq!(initial.layout.view_zone.get("sftp"), None);
+        assert_eq!(initial.layout.view_zone.get("broadcast").map(String::as_str), Some("bottom"));
 
         let mut next = initial;
         next.layout
@@ -2394,7 +2665,7 @@ mod tests {
     }
 
     #[test]
-    fn folder_depth_limit_enforced_in_upsert_and_reorder() {
+    fn unlimited_folder_depth_allowed_and_cycles_rejected() {
         use ptyloom_protocol::FolderPosition;
 
         let repo = StorageRepository::open_in_memory().unwrap();
@@ -2406,57 +2677,50 @@ mod tests {
             updated_at: None,
         };
 
+        // 5-level deep folder nesting must succeed
         repo.upsert_folder(&make_folder("f1", None, "test1")).unwrap();
         repo.upsert_folder(&make_folder("f2", Some("f1"), "test2")).unwrap();
         repo.upsert_folder(&make_folder("f3", Some("f2"), "test3")).unwrap();
+        repo.upsert_folder(&make_folder("f4", Some("f3"), "test4")).unwrap();
+        repo.upsert_folder(&make_folder("f5", Some("f4"), "test5")).unwrap();
 
-        // Depth 4 must be rejected on upsert_folder
-        let err = repo
-            .upsert_folder(&make_folder("f4", Some("f3"), "test4"))
-            .unwrap_err();
-        assert!(err
-            .to_string()
-            .contains("더 이상 하위 폴더를 만들 수 없습니다."));
-
-        // Creating a bookmark inside a depth-3 folder is allowed
+        // Creating a bookmark inside a depth-5 folder is allowed
         repo.upsert_bookmark(
             &Bookmark {
-                id: "bm-d3".into(),
-                folder_id: Some("f3".into()),
-                name: "Depth 3 Session".into(),
+                id: "bm-d5".into(),
+                folder_id: Some("f5".into()),
+                name: "Depth 5 Session".into(),
                 protocol: "local_pty".into(),
-                host: None,
-                port: None,
-                username: None,
-                shell: None,
-                cwd: None,
-                auth_type: None,
-                key_path: None,
-                credential_id: None,
                 encoding: "utf-8".into(),
-                sort_order: 0,
-                port_forwards: vec![],
-                notes: String::new(),
-                startup_command: None,
-                keepalive_interval_secs: None,
                 ..Default::default()
             },
             None,
         )
         .unwrap();
 
-        // Moving a root folder with a child underneath a depth-2 folder would create depth 4 -> reject
+        // Moving a root folder with a child underneath a depth-4 folder is allowed
         repo.upsert_folder(&make_folder("g1", None, "g1")).unwrap();
         repo.upsert_folder(&make_folder("g2", Some("g1"), "g2")).unwrap();
-        let bad_move = repo.reorder_tree(&TreeReorderRequest {
+        repo.reorder_tree(&TreeReorderRequest {
             folders: vec![FolderPosition {
                 id: "g1".into(),
-                parent_id: Some("f2".into()),
+                parent_id: Some("f4".into()),
+                sort_order: 0,
+            }],
+            bookmarks: vec![],
+        })
+        .unwrap();
+
+        // Cycles must still be rejected
+        let cycle = repo.reorder_tree(&TreeReorderRequest {
+            folders: vec![FolderPosition {
+                id: "f1".into(),
+                parent_id: Some("f5".into()),
                 sort_order: 0,
             }],
             bookmarks: vec![],
         });
-        assert!(bad_move.is_err());
+        assert!(cycle.is_err());
     }
 
     #[test]
@@ -2713,7 +2977,13 @@ mod tests {
         .unwrap();
         let repo = StorageRepository {
             conn: Mutex::new(conn),
-            vault: SecretVault::ephemeral(),
+            config_path: None,
+            fallback_key_path: None,
+            vault_state: RwLock::new(VaultRuntime {
+                config: VaultConfigFile::default(),
+                active_vault: Some(SecretVault::ephemeral()),
+                active_vault_password: None,
+            }),
         };
         repo.init_schema().unwrap();
 
@@ -3020,14 +3290,16 @@ mod tests {
             Some("top-secret")
         );
 
-        // Copying depth-2 subtree into depth-2 folder exceeds max depth 3 -> error
-        let too_deep = repo.paste_items(&PasteBookmarkItemsRequest {
-            mode: PasteMode::Copy,
-            folder_ids: vec!["src-root".into()],
-            bookmark_ids: vec![],
-            target_folder_id: Some("src-sub".into()),
-        });
-        assert!(too_deep.is_err());
+        // Copying subtree into deeper folder is now allowed (unlimited depth)
+        let deep_copy = repo
+            .paste_items(&PasteBookmarkItemsRequest {
+                mode: PasteMode::Copy,
+                folder_ids: vec!["src-root".into()],
+                bookmark_ids: vec![],
+                target_folder_id: Some("src-sub".into()),
+            })
+            .unwrap();
+        assert!(deep_copy.folders_affected >= 1);
 
         // Cut folder into itself -> rejected cycle
         let cycle = repo.paste_items(&PasteBookmarkItemsRequest {
@@ -3052,5 +3324,110 @@ mod tests {
             repo.get_bookmark("bm-sub").unwrap().folder_id.as_deref(),
             Some("dest-root")
         );
+    }
+
+    #[test]
+    fn master_key_modes_switch_and_vault_export_import() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        repo.upsert_bookmark(
+            &Bookmark {
+                id: "bm-sec".into(),
+                name: "Secret SSH".into(),
+                protocol: "ssh".into(),
+                host: Some("10.0.0.5".into()),
+                port: Some(22),
+                username: Some("root".into()),
+                auth_type: Some("password".into()),
+                encoding: "utf-8".into(),
+                ..Default::default()
+            },
+            Some("hunter2!"),
+        )
+        .unwrap();
+
+        // Default mode exports plaintext secret
+        let def_bundle = repo.export_bookmarks(true).unwrap();
+        assert!(def_bundle.vault.is_none());
+        assert_eq!(def_bundle.bookmarks[0].secret.as_deref(), Some("hunter2!"));
+        assert!(def_bundle.bookmarks[0].encrypted_secret.is_none());
+
+        // Switch to Convenience mode -> secret remains readable & exports plaintext
+        repo.set_master_key_mode(MasterKeyMode::Convenience, None, None)
+            .unwrap();
+        assert_eq!(
+            repo.load_bookmark_secret("bm-sec").unwrap().as_deref(),
+            Some("hunter2!")
+        );
+        let conv_bundle = repo.export_bookmarks(true).unwrap();
+        assert!(conv_bundle.vault.is_none());
+        assert_eq!(conv_bundle.bookmarks[0].secret.as_deref(), Some("hunter2!"));
+
+        // Switch to Vault mode -> secret re-encrypted, export encrypts with PBKDF2-SHA512 + AES-256-CBC
+        repo.set_master_key_mode(MasterKeyMode::Vault, Some("vault-pw-123"), None)
+            .unwrap();
+        assert_eq!(
+            repo.load_bookmark_secret("bm-sec").unwrap().as_deref(),
+            Some("hunter2!")
+        );
+        let vault_bundle = repo.export_bookmarks(true).unwrap();
+        assert!(vault_bundle.vault.is_some());
+        assert!(vault_bundle.bookmarks[0].secret.is_none());
+        assert!(vault_bundle.bookmarks[0].encrypted_secret.is_some());
+
+        // Cross-user import into a fresh repository
+        let other_repo = StorageRepository::open_in_memory().unwrap();
+        // Wrong password must fail before touching DB
+        assert!(other_repo
+            .import_bookmarks(&BookmarkImportRequest {
+                bundle: vault_bundle.clone(),
+                mode: ImportMode::Merge,
+                vault_password: Some("wrong-pw".into()),
+            })
+            .is_err());
+        assert!(other_repo.list_tree().unwrap().bookmarks.is_empty());
+
+        // Correct password imports and re-encrypts into destination vault
+        other_repo
+            .import_bookmarks(&BookmarkImportRequest {
+                bundle: vault_bundle,
+                mode: ImportMode::Merge,
+                vault_password: Some("vault-pw-123".into()),
+            })
+            .unwrap();
+        assert_eq!(
+            other_repo.load_bookmark_secret("bm-sec").unwrap().as_deref(),
+            Some("hunter2!")
+        );
+
+        // Switching back to Default mode requires current Vault password
+        assert!(repo
+            .set_master_key_mode(MasterKeyMode::Default, None, Some("wrong-pw"))
+            .is_err());
+        repo.set_master_key_mode(MasterKeyMode::Default, None, Some("vault-pw-123"))
+            .unwrap();
+        assert_eq!(
+            repo.load_bookmark_secret("bm-sec").unwrap().as_deref(),
+            Some("hunter2!")
+        );
+    }
+
+    #[test]
+    fn partial_legacy_settings_preserve_values_and_fill_new_defaults() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        {
+            let conn = repo.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value_json) VALUES ('app_settings', ?1)",
+                params![r#"{"theme":"dracula","font_size":18,"language":"ko"}"#],
+            )
+            .unwrap();
+        }
+        let loaded = repo.get_settings().unwrap();
+        assert_eq!(loaded.theme, "dracula");
+        assert_eq!(loaded.font_size, 18);
+        assert_eq!(loaded.language, "ko");
+        assert_eq!(loaded.master_key_mode, MasterKeyMode::Default);
+        assert!(loaded.shortcuts.contains_key("font_size_increase"));
+        assert!(loaded.shortcuts.contains_key("open_sftp"));
     }
 }

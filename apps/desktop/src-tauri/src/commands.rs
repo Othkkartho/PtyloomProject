@@ -13,9 +13,9 @@ use ptyloom_core::SessionManager;
 use ptyloom_protocol::{
     AppSettings, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult, BookmarkTree,
     BookmarkUpsertRequest, Folder, FtpConnectionConfig, LocalFsEntry, LocalFsInfo,
-    MasterPasswordStatus, PasteBookmarkItemsRequest, PasteBookmarkItemsResult, SessionConfig,
-    SessionId, SftpEntry, SftpSessionInfo, SshAuth, TerminalSize, TransferProgressEvent,
-    TreeReorderRequest, WorkspaceState,
+    MasterKeyMode, MasterPasswordStatus, PasteBookmarkItemsRequest, PasteBookmarkItemsResult,
+    SessionConfig, SessionId, SftpEntry, SftpSessionInfo, SshAuth, TerminalSize,
+    TransferProgressEvent, TreeReorderRequest, WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
 use serde::{Deserialize, Serialize};
@@ -486,7 +486,7 @@ pub fn get_master_password_status(
 pub fn verify_master_password(state: State<'_, AppState>, password: String) -> Result<bool, String> {
     let ok = state
         .storage
-        .verify_master_password(&password)
+        .unlock_with_master_password(&password)
         .map_err(|e| e.to_string())?;
     if ok {
         state.unlocked.store(true, Ordering::Release);
@@ -495,7 +495,27 @@ pub fn verify_master_password(state: State<'_, AppState>, password: String) -> R
 }
 
 #[tauri::command]
+pub fn set_master_key_mode(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    mode: MasterKeyMode,
+    new_password: Option<String>,
+    current_password: Option<String>,
+) -> Result<MasterPasswordStatus, String> {
+    ensure_unlocked(&state)?;
+    let status = state
+        .storage
+        .set_master_key_mode(mode, new_password.as_deref(), current_password.as_deref())
+        .map_err(|e| e.to_string())?;
+    if let Ok(settings) = state.storage.get_settings() {
+        let _ = app.emit("settings-updated", &settings);
+    }
+    Ok(status)
+}
+
+#[tauri::command]
 pub fn set_master_password(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     new_password: String,
     current_password: Option<String>,
@@ -504,11 +524,16 @@ pub fn set_master_password(
     state
         .storage
         .set_master_password(&new_password, current_password.as_deref())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Ok(settings) = state.storage.get_settings() {
+        let _ = app.emit("settings-updated", &settings);
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub fn disable_master_password(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     current_password: String,
 ) -> Result<(), String> {
@@ -516,7 +541,11 @@ pub fn disable_master_password(
     state
         .storage
         .disable_master_password(&current_password)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Ok(settings) = state.storage.get_settings() {
+        let _ = app.emit("settings-updated", &settings);
+    }
+    Ok(())
 }
 
 #[tauri::command]

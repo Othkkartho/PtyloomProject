@@ -141,8 +141,8 @@ LineCodePage=CP949
   assert.equal(parsed.encoding, 'euc-kr');
 });
 
-test('buildBookmarkBundleFromParsedSessions clamps folder depth to 3 and disambiguates duplicate names', () => {
-  assert.deepEqual(clampFolderSegments(['L1', 'L2', 'L3', 'L4', 'L5']), ['L1', 'L2', 'L3 / L4 / L5']);
+test('buildBookmarkBundleFromParsedSessions preserves unlimited folder depth and disambiguates duplicate names', () => {
+  assert.deepEqual(clampFolderSegments(['L1', 'L2', 'L3', 'L4', 'L5']), ['L1', 'L2', 'L3', 'L4', 'L5']);
 
   const bundle = buildBookmarkBundleFromParsedSessions(
     [
@@ -180,8 +180,8 @@ test('buildBookmarkBundleFromParsedSessions clamps folder depth to 3 and disambi
     },
   );
 
-  assert.equal(bundle.folders.length, 3);
-  assert.equal(bundle.folders[2].name, 'L3 / L4');
+  assert.equal(bundle.folders.length, 4);
+  assert.equal(bundle.folders[3].name, 'L4');
   assert.deepEqual(
     bundle.bookmarks.map((b) => b.name),
     ['web01 (2)', 'web01 (3)'],
@@ -277,15 +277,39 @@ test('getDefaultImportFolderName and wrapBundleInImportFolder clamp depth and di
   const newRoot = wrapped.folders.find((f) => f.parent_id === null);
   assert.ok(newRoot);
   assert.equal(newRoot.name, 'xshell_import (2)');
-  assert.equal(wrapped.folders.length, 3);
+  assert.equal(wrapped.folders.length, 4);
   assert.equal(wrapped.folders[1].name, 'L1');
   assert.equal(wrapped.folders[1].parent_id, newRoot.id);
-  assert.equal(wrapped.folders[2].name, 'L2 / L3');
+  assert.equal(wrapped.folders[2].name, 'L2');
   assert.equal(wrapped.folders[2].parent_id, wrapped.folders[1].id);
+  assert.equal(wrapped.folders[3].name, 'L3');
+  assert.equal(wrapped.folders[3].parent_id, wrapped.folders[2].id);
   assert.notEqual(wrapped.bookmarks[0].id, 'b1');
   assert.equal(wrapped.bookmarks[0].name, 'web01 (2)');
-  assert.equal(wrapped.bookmarks[0].folder_id, wrapped.folders[2].id);
+  assert.equal(wrapped.bookmarks[0].folder_id, wrapped.folders[3].id);
   assert.equal(wrapped.bookmarks[1].folder_id, newRoot.id);
+
+  // Vault metadata & encrypted_secret are preserved when wrapping
+  const vaultMeta = {
+    kdf: 'pbkdf2-sha512',
+    cipher: 'aes-256-cbc',
+    iterations: 200000,
+    salt_b64: 'c2FsdA==',
+    verifier_b64: 'dmVy',
+  };
+  const encPayload = { iv_b64: 'aXY=', ciphertext_b64: 'Y3Q=', mac_b64: 'bWFj' };
+  const vaultWrapped = wrapBundleInImportFolder(
+    {
+      ...baseBundle,
+      vault: vaultMeta,
+      bookmarks: [{ ...baseBundle.bookmarks[0], encrypted_secret: encPayload }],
+    },
+    'vault_import',
+    [],
+    [],
+  );
+  assert.deepEqual(vaultWrapped.vault, vaultMeta);
+  assert.deepEqual(vaultWrapped.bookmarks[0].encrypted_secret, encPayload);
 });
 
 test('isBundleWrappedInSingleRootFolder skips extra wrapper folder when already single-rooted', () => {

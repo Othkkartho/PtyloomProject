@@ -8,6 +8,39 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.10.3] - 2026-12-24
+
+### Added
+- **Unified Tab-Group Workspace (`TabGroupView`, `WorkspaceSplitLayout`, `workspaceTree.ts`, `useAppStore`, `TopBar`)**:
+  - Merged the redundant top-level tab strip and pane headers into a single unified tab-group bar where tabs and split panes share one model (dragging `test2` from `| test1, test2 |` to the right splits it into `| test1 | test2 |`).
+  - Disallowed splitting when only 1 session is open in total.
+  - Added a live connection status dot right next to each tab's session name (green when connected, red when disconnected/error, amber when connecting).
+- **Font Size Zoom Shortcuts (`fontZoom.ts`, `App`, `useAppStore`, `lib.rs`, Issue #31)**:
+  - Added `Ctrl/Cmd + = / +` (increase), `Ctrl/Cmd + -` (decrease), `Ctrl/Cmd + 0` (reset to 14px), and `Ctrl/Cmd + Mouse Wheel` zoom with clamping (`8–48px`), immediate terminal updates, debounced persistence, and a transient HUD badge.
+- **Bookmark A–Z / Custom Sort Toggle (`Sidebar`, Issue #30)**:
+  - Added a compact sort toggle in the Session Bookmarks header to switch between manual custom ordering and alphabetical (A–Z) sorting.
+- **3-Mode SSH Master Key Management (`vault.rs`, `db.rs`, `commands.rs`, `SettingsModal`, `BookmarkTransferModal`)**:
+  - **Default Mode**: encrypts credentials in SQLite with the master key stored in the OS Keychain; exports passwords as plaintext JSON.
+  - **Vault Mode**: encrypts the master key inside `ptyloom.config.json` using PBKDF2-HMAC-SHA512 + AES-256-CBC (with SHA-512 Encrypt-then-MAC); exports passwords encrypted so recipients can decrypt and import with the same master password.
+  - **Convenience Mode**: derives the master key deterministically from device-unique identifiers hashed with an app-internal secret (no OS Keychain required); exports passwords as plaintext JSON.
+  - Added atomic re-encryption across all stored secrets when switching modes, and verified Vault password before mutating SQLite on import.
+
+### Changed
+- **Unlimited Session Folder Depth (`db.rs`, `sessionManagerUtils.ts`, `sessionImporter.ts`, `Sidebar`, `SessionManagerWindowApp`, Issue #30)**:
+  - Removed the 3-level folder nesting depth limit across storage, UI, drag-and-drop, copy/paste, and bookmark import while retaining cycle detection.
+- **Removed Sidebar SFTP Explorer (`ActivityBar`, `DockPanels`, `App`, `lib.rs`)**:
+  - Removed the sidebar SFTP Explorer dock panel. Open SFTP via right-click → **Connect SFTP** on an SSH bookmark, the active SSH group toolbar button, or `Ctrl/Cmd+Shift+S`.
+- **Settings Preservation Across Updates (`bookmark.rs`, `db.rs`, `useAppStore.ts`)**:
+  - Added struct-level `#[serde(default)]` on `AppSettings` and merged newly introduced default shortcuts during `get_settings()` so upgrading preserves all existing user settings.
+
+### Fixed
+- **Session Manager Parent Fallback on Folder Deletion (`SessionManagerWindowApp`, `sessionManagerUtils.ts`)**:
+  - Deleting the currently viewed nested folder (e.g., `test3` inside `test1 -> test2 -> test3`) now navigates to its immediate surviving parent (`test2`) instead of jumping back to root.
+- **FTP/SFTP Filename-Only Highlight, Direct Filename Drag & Bounded Marquee (`SftpTabView`, `fileSelection.ts`, `app.css`)**:
+  - Selection highlighting now applies only to the filename chip rather than the full table row.
+  - Clicking/dragging directly on a filename now always initiates file transfer drag (auto-selecting the item if unselected) instead of starting a marquee box.
+  - Clamped marquee drag rectangles to the container's snapshotted scroll bounds so dragging right or down never creates runaway scrollbars.
+
 ## [0.10.2] - 2026-12-23
 
 ### Added

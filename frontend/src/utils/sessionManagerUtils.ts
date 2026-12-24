@@ -257,7 +257,7 @@ export function sortSessionManagerItems(
   });
 }
 
-export const MAX_FOLDER_DEPTH = 3;
+export const MAX_FOLDER_DEPTH = Infinity;
 
 /**
  * Returns the 1-based depth of a folder, or 0 for Root (`null`).
@@ -323,7 +323,7 @@ export function getFolderSubtreeHeight(
 
 /**
  * Returns whether `draggedFolderId` can be placed under `targetParentId`
- * without creating a cycle or exceeding `MAX_FOLDER_DEPTH`.
+ * without creating a cycle. Folder nesting depth is unlimited.
  */
 export function canMoveFolderToParent(
   folders: readonly Folder[],
@@ -337,14 +337,30 @@ export function canMoveFolderToParent(
   ) {
     return false;
   }
-  const parentDepth = getFolderDepth(folders, targetParentId);
-  const subtreeHeight = getFolderSubtreeHeight(folders, draggedFolderId);
-  return parentDepth + subtreeHeight <= MAX_FOLDER_DEPTH;
+  return true;
+}
+
+/**
+ * Resolves the nearest surviving ancestor folder ID after deleting the active folder
+ * (e.g. `test1 -> test2 -> test3` deleting `test3` lands in `test2`).
+ */
+export function resolveFallbackFolderAfterDeletion(
+  prevBreadcrumbIds: readonly string[],
+  remainingFolders: readonly Folder[]
+): string | null {
+  const existing = new Set(remainingFolders.map((f) => f.id));
+  for (let i = prevBreadcrumbIds.length - 1; i >= 0; i -= 1) {
+    const candidate = prevBreadcrumbIds[i];
+    if (existing.has(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 /**
  * Returns folders eligible to be chosen as the new parent when editing a folder.
- * Excludes the folder itself, its descendants, and folders that would exceed max depth.
+ * Excludes the folder itself and its descendants to prevent cycles.
  */
 export function getValidParentFoldersForEdit(
   folders: readonly Folder[],
@@ -398,11 +414,6 @@ function validateFolderMoves(
       (destParentId !== null && isDescendantFolder(folders, f.id, destParentId))
     ) {
       return 'invalid_hierarchy';
-    }
-    const parentDepth = getFolderDepth(folders, destParentId);
-    const subtreeHeight = getFolderSubtreeHeight(folders, f.id);
-    if (parentDepth + subtreeHeight > MAX_FOLDER_DEPTH) {
-      return 'max_depth';
     }
   }
   return 'ok';

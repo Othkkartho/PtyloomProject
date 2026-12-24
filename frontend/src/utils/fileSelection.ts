@@ -102,3 +102,35 @@ export function computeMarqueeSelection(
   }
   return next;
 }
+
+/**
+ * Computes a marquee selection rectangle strictly clamped to `[0, maxWidth] x [0, maxHeight]`
+ * so dragging past container edges never expands scrollbars.
+ */
+export function clampMarqueeRect(
+  startX: number,
+  startY: number,
+  curX: number,
+  curY: number,
+  maxWidth: number,
+  maxHeight: number
+): SelectionRect & { width: number; height: number } {
+  const safeMaxW = Math.max(0, maxWidth);
+  const safeMaxH = Math.max(0, maxHeight);
+  const clampedStartX = Math.max(0, Math.min(safeMaxW, startX));
+  const clampedStartY = Math.max(0, Math.min(safeMaxH, startY));
+  const clampedCurX = Math.max(0, Math.min(safeMaxW, curX));
+  const clampedCurY = Math.max(0, Math.min(safeMaxH, curY));
+  const left = Math.min(clampedStartX, clampedCurX);
+  const top = Math.min(clampedStartY, clampedCurY);
+  const right = Math.max(clampedStartX, clampedCurX);
+  const bottom = Math.max(clampedStartY, clampedCurY);
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: Math.max(0, right - left),
+    height: Math.max(0, bottom - top),
+  };
+}

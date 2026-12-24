@@ -1,4 +1,4 @@
-# Ptyloom — 멀티 프로토콜 데스크톱 터미널 에뮬레이터 & 세션 매니저 (`v0.10.2`)
+# Ptyloom — 멀티 프로토콜 데스크톱 터미널 에뮬레이터 & 세션 매니저 (`v0.10.3`)
 
 > 언어: [English (Default)](README.md) | **한국어 (Korean)**
 
@@ -8,7 +8,7 @@ Rust(`tokio` + `portable-pty` + `russh` + `russh-sftp` + `suppaftp`) 기반 고�
 
 ---
 
-## 주요 기능 (`v0.10.2`)
+## 주요 기능 (`v0.10.3`)
 
 ### 1. 멀티 프로토콜 세션 관리 및 자격 증명 보안
 - **Local PTY**: Windows PowerShell / CMD, macOS Zsh, Linux Bash 등 네이티브 쉘 (`portable-pty`).

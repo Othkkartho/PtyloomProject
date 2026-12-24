@@ -85,6 +85,7 @@ export const BookmarkTransferModal: React.FC = () => {
   const {
     transport,
     bookmarkTree,
+    masterKeyMode,
     bookmarkTransferModal,
     openBookmarkTransfer,
     closeBookmarkTransfer,
@@ -94,6 +95,7 @@ export const BookmarkTransferModal: React.FC = () => {
 
   const [includeSecrets, setIncludeSecrets] = useState(false);
   const [importMode, setImportMode] = useState<ImportMode>('new_folder');
+  const [importVaultPassword, setImportVaultPassword] = useState('');
   const [importFolderName, setImportFolderName] = useState('ptyloom_import');
   const [folderNameDirty, setFolderNameDirty] = useState(false);
   const [importSource, setImportSource] = useState<ImportSourceFormat>('auto');
@@ -123,6 +125,7 @@ export const BookmarkTransferModal: React.FC = () => {
     setRawImportInputs(null);
     setFileName('');
     setImportMode('new_folder');
+    setImportVaultPassword('');
     setImportFolderName(getDefaultImportFolderName(null));
     setFolderNameDirty(false);
 
@@ -137,6 +140,11 @@ export const BookmarkTransferModal: React.FC = () => {
   }, [bookmarkTransferModal, closeBookmarkTransfer]);
 
   if (!bookmarkTransferModal) return null;
+
+  const needsVaultPassword = Boolean(
+    parsedBundle?.vault &&
+      parsedBundle.bookmarks.some((b) => Boolean(b.encrypted_secret))
+  );
 
   const handleExport = async () => {
     setErrorMsg(null);
@@ -303,7 +311,11 @@ export const BookmarkTransferModal: React.FC = () => {
               bookmarkTree.bookmarks
             )
           : parsedBundle;
-      const res = await importBookmarksBundle(finalBundle, importMode);
+      const res = await importBookmarksBundle(
+        finalBundle,
+        importMode,
+        needsVaultPassword ? importVaultPassword : null
+      );
       setStatusMsg(
         t('importDoneMsg', {
           folders: res.folders_imported,
@@ -362,7 +374,11 @@ export const BookmarkTransferModal: React.FC = () => {
                 <span>{t('includeSecretsLabel')}</span>
               </label>
               {includeSecrets && (
-                <div className="manual-tip">{t('includeSecretsWarning')}</div>
+                <div className="manual-tip">
+                  {masterKeyMode === 'vault'
+                    ? t('includeSecretsVaultInfo')
+                    : t('includeSecretsWarning')}
+                </div>
               )}
             </div>
           ) : (
@@ -517,6 +533,21 @@ export const BookmarkTransferModal: React.FC = () => {
                   onChange={(e) => void handleReadFiles(e.target.files)}
                 />
               </div>
+
+              {needsVaultPassword && (
+                <div className="form-field">
+                  <label>{t('importVaultPasswordLabel')}</label>
+                  <input
+                    type="password"
+                    value={importVaultPassword}
+                    placeholder={t('importVaultPasswordPlaceholder')}
+                    onChange={(e) => setImportVaultPassword(e.target.value)}
+                  />
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                    {t('importVaultEncryptedHint')}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -542,8 +573,13 @@ export const BookmarkTransferModal: React.FC = () => {
           ) : (
             <button
               className="btn-primary"
-              disabled={!parsedBundle}
-              style={{ opacity: parsedBundle ? 1 : 0.5 }}
+              disabled={!parsedBundle || (needsVaultPassword && !importVaultPassword)}
+              style={{
+                opacity:
+                  parsedBundle && (!needsVaultPassword || importVaultPassword)
+                    ? 1
+                    : 0.5,
+              }}
               onClick={() => void handleImport()}
             >
               {t('importExecuteBtn')}

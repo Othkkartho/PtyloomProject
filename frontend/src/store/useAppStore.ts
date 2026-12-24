@@ -15,7 +15,6 @@ import {
 import {
   canSplitPaneAt,
   collectPanes,
-  findAdjacentPane,
   findPane,
   firstPane,
   insertSplitAtPane,
@@ -25,6 +24,31 @@ import {
   updateSplitRatioInTree,
   type PaneNavigationDirection,
 } from '../utils/splitTree';
+import {
+  computeNextFontSize,
+  type FontZoomAction,
+} from '../utils/fontZoom';
+import {
+  addTabToGroup,
+  canDropOnGroup,
+  collectAllTabs,
+  collectGroups,
+  countTotalTabs,
+  findAdjacentGroup,
+  findGroup,
+  findGroupContainingTab,
+  firstGroup,
+  mapAllTabs,
+  moveTabToGroup,
+  removeTabFromWorkspace,
+  reorderTabInGroup,
+  splitGroupWithNewTab,
+  splitGroupWithTab,
+  updateWorkspaceSplitRatio,
+  type WorkspaceDropZone,
+  type WorkspaceGroupNode,
+  type WorkspaceSplitTree,
+} from '../utils/workspaceTree';
 export { canSplitPaneAt, collectPanes };
 import type {
   AppSettings,
@@ -42,6 +66,7 @@ import type {
   FtpTlsMode,
   ImportMode,
   LayoutState,
+  MasterKeyMode,
   PaneNode,
   PendingCloseState,
   PendingDeleteState,
@@ -52,6 +77,7 @@ import type {
   SavedPaneNode,
   SavedSplitNode,
   SavedTabItem,
+  SavedWorkspaceNode,
   SessionConfig,
   SessionId,
   SftpTabItem,
@@ -75,7 +101,7 @@ export function isTerminalTab(tab: TabItem): tab is TerminalTabItem {
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-const ALL_DOCK_VIEWS: DockViewId[] = ['bookmarks', 'broadcast', 'sftp'];
+const ALL_DOCK_VIEWS: DockViewId[] = ['bookmarks', 'broadcast'];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'tokyo-night',
@@ -87,6 +113,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   scrollback: 10000,
   confirm_on_close: true,
   master_password_enabled: false,
+  master_key_mode: 'default',
   language: 'en',
   copy_on_select: true,
   right_click_paste: true,
@@ -103,11 +130,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
     save_bookmark: 'Ctrl+Shift+D',
     toggle_bookmarks: 'Ctrl+Shift+B',
     toggle_broadcast: 'Ctrl+Shift+M',
-    toggle_sftp: 'Ctrl+Shift+S',
+    open_sftp: 'Ctrl+Shift+S',
     toggle_left_sidebar: 'Ctrl+B',
     toggle_bottom_panel: 'Ctrl+J',
     toggle_right_sidebar: 'Ctrl+Alt+B',
     search_terminal: 'Ctrl+Shift+F',
+    font_size_increase: 'Ctrl+=',
+    font_size_decrease: 'Ctrl+-',
+    font_size_reset: 'Ctrl+0',
     open_settings: 'Ctrl+,',
   },
 };
@@ -219,7 +249,8 @@ export function getViewsInZone(
 
 function normalizeSettings(
   loaded: Partial<AppSettings>,
-  mpEnabled: boolean
+  mpEnabled: boolean,
+  mode?: MasterKeyMode
 ): AppSettings {
   return {
     ...DEFAULT_SETTINGS,
@@ -239,6 +270,11 @@ function normalizeSettings(
     custom_themes: Array.isArray(loaded.custom_themes)
       ? loaded.custom_themes.slice(0, 6)
       : [],
+    shortcuts: {
+      ...DEFAULT_SETTINGS.shortcuts,
+      ...(loaded.shortcuts ?? {}),
+    },
+    master_key_mode: mode ?? loaded.master_key_mode ?? (mpEnabled ? 'vault' : 'default'),
     master_password_enabled: mpEnabled,
   };
 }
@@ -285,11 +321,7 @@ function serializeSplitNode(node: SplitNode): SavedSplitNode {
   };
 }
 
-const SFTP_MIN_SIDE_WIDTH = 240;
-
-function getMinSideWidth(activeView: DockViewId | null): number {
-  return activeView === 'sftp' ? SFTP_MIN_SIDE_WIDTH : 180;
-}
+const getMinSideWidth = (_activeView: DockViewId | null): number => 180;
 
 function clampSideWidth(width: number, activeView: DockViewId | null): number {
   return Math.min(640, Math.max(getMinSideWidth(activeView), width));
@@ -314,7 +346,6 @@ function normalizeLayoutState(raw?: Partial<LayoutState>): {
   const viewZone: Record<DockViewId, DockZone> = {
     bookmarks: validZone(raw?.view_zone?.bookmarks, 'left'),
     broadcast: validZone(raw?.view_zone?.broadcast, 'bottom'),
-    sftp: validZone(raw?.view_zone?.sftp, 'bottom'),
   };
 
   const resolveActive = (
@@ -506,10 +537,14 @@ interface AppState {
   tabs: TabItem[];
   activeTabId: string | null;
   activePaneId: string | null;
+  workspaceTree: WorkspaceSplitTree<TabItem> | null;
+  activeGroupId: string | null;
+  fontZoomBadge: number | null;
   bookmarkTree: BookmarkTree;
   settings: AppSettings;
   appLockState: 'checking' | 'locked' | 'unlocked';
   masterPasswordEnabled: boolean;
+  masterKeyMode: MasterKeyMode;
   workspaceHydrated: boolean;
 
   // System fonts cache
@@ -551,12 +586,19 @@ interface AppState {
 
   initialize: () => Promise<void>;
   unlockWithMasterPassword: (password: string) => Promise<boolean>;
+  setMasterKeyMode: (
+    mode: MasterKeyMode,
+    newPassword?: string | null,
+    currentPassword?: string | null
+  ) => Promise<void>;
   setMasterPassword: (
     newPassword: string,
     currentPassword?: string | null
   ) => Promise<void>;
   disableMasterPassword: (currentPassword: string) => Promise<void>;
   loadSystemFonts: () => Promise<void>;
+  adjustFontSize: (action: FontZoomAction) => void;
+  openSftpForActiveSession: () => Promise<void>;
 
   openSessionTab: (
     title: string,
@@ -571,6 +613,20 @@ interface AppState {
     targetTabId: string,
     position: 'before' | 'after'
   ) => void;
+  reorderSessionTabInGroup: (
+    groupId: string,
+    sourceTabId: string,
+    targetTabId: string,
+    position: 'before' | 'after'
+  ) => void;
+  setActiveSessionTab: (groupId: string, tabId: string) => void;
+  setWorkspaceSplitRatio: (splitId: string, ratio: number) => void;
+  dropOnGroup: (
+    targetGroupId: string,
+    zone: WorkspaceDropZone,
+    payload: DragPayload
+  ) => Promise<void>;
+  openLocalTabInGroup: (groupId: string) => void;
   setActivePane: (paneId: string) => void;
   navigateSplitPane: (direction: PaneNavigationDirection) => boolean;
   closeTab: (tabId: string) => void;
@@ -671,7 +727,8 @@ interface AppState {
   exportBookmarksBundle: (includeSecrets: boolean) => Promise<BookmarkExportBundle>;
   importBookmarksBundle: (
     bundle: BookmarkExportBundle,
-    mode: ImportMode
+    mode: ImportMode,
+    vaultPassword?: string | null
   ) => Promise<BookmarkImportResult>;
   connectBookmark: (bookmark: Bookmark) => Promise<void>;
   connectBookmarks: (bookmarks: Bookmark[]) => Promise<void>;
@@ -704,6 +761,43 @@ const pendingBookmarkPasswordSaves = new Map<
 >();
 
 let workspaceSaveTimer: number | undefined;
+let fontZoomSaveTimer: number | undefined;
+let fontZoomBadgeTimer: number | undefined;
+
+function serializeWorkspaceNode(
+  node: WorkspaceSplitTree<TabItem>
+): SavedWorkspaceNode | null {
+  if (node.type === 'group') {
+    const savedTabs: SavedPaneNode[] = [];
+    for (const t of node.tabs) {
+      if (isTerminalTab(t)) {
+        savedTabs.push(serializePane(firstPane(t.root)));
+      }
+    }
+    if (savedTabs.length === 0) return null;
+    const activeTabId = savedTabs.some((st) => st.id === node.activeTabId)
+      ? node.activeTabId
+      : savedTabs[0].id;
+    return {
+      type: 'group',
+      id: node.id,
+      tabs: savedTabs,
+      active_tab_id: activeTabId,
+    };
+  }
+  const first = serializeWorkspaceNode(node.first);
+  const second = serializeWorkspaceNode(node.second);
+  if (!first) return second;
+  if (!second) return first;
+  return {
+    type: 'split',
+    id: node.id,
+    direction: node.direction,
+    ratio: node.ratio,
+    first,
+    second,
+  };
+}
 
 function buildWorkspaceSnapshot(state: AppState): WorkspaceState {
   const terminalTabs = state.tabs.filter(isTerminalTab);
@@ -741,6 +835,64 @@ function buildWorkspaceSnapshot(state: AppState): WorkspaceState {
     })),
     active_tab_id: fallbackTab?.id ?? null,
     active_pane_id: activePaneId,
+    workspace_tree: state.workspaceTree
+      ? serializeWorkspaceNode(state.workspaceTree)
+      : null,
+    active_group_id: state.activeGroupId,
+  };
+}
+
+async function restoreWorkspaceTree(
+  saved: SavedWorkspaceNode,
+  tree: BookmarkTree,
+  transport: AppTransport
+): Promise<WorkspaceSplitTree<TabItem> | null> {
+  if (saved.type === 'group') {
+    const restored: TabItem[] = [];
+    for (const sp of saved.tabs) {
+      const pane = (await restoreSplitNode(
+        { type: 'pane', ...sp },
+        tree,
+        transport
+      )) as PaneNode;
+      restored.push({
+        id: pane.id,
+        title: pane.title,
+        root: pane,
+      });
+    }
+    if (restored.length === 0) return null;
+    const activeTabId = restored.some((t) => t.id === saved.active_tab_id)
+      ? saved.active_tab_id
+      : restored[0].id;
+    return {
+      type: 'group',
+      id: saved.id || `grp-${uid()}`,
+      tabs: restored,
+      activeTabId,
+    };
+  }
+  const [first, second] = await Promise.all([
+    restoreWorkspaceTree(saved.first, tree, transport),
+    restoreWorkspaceTree(saved.second, tree, transport),
+  ]);
+  if (!first) return second;
+  if (!second) return first;
+  return {
+    type: 'split',
+    id: saved.id || `wsplit-${uid()}`,
+    direction: saved.direction === 'vertical' ? 'vertical' : 'horizontal',
+    ratio: Math.min(0.85, Math.max(0.15, saved.ratio ?? 0.5)),
+    first,
+    second,
+  };
+}
+
+function makeSingleTabFromPane(pane: PaneNode): TerminalTabItem {
+  return {
+    id: pane.id,
+    title: pane.title,
+    root: pane,
   };
 }
 
@@ -751,6 +903,8 @@ async function hydrateUnlockedWorkspace(
   tabs: TabItem[];
   activeTabId: string | null;
   activePaneId: string | null;
+  workspaceTree: WorkspaceSplitTree<TabItem>;
+  activeGroupId: string;
   layout: ReturnType<typeof normalizeLayoutState>;
 }> {
   const [tree, ws] = await Promise.all([
@@ -759,48 +913,264 @@ async function hydrateUnlockedWorkspace(
   ]);
 
   const layout = normalizeLayoutState(ws?.layout);
-  const restoredTabs: TerminalTabItem[] = [];
+  let workspaceTree: WorkspaceSplitTree<TabItem> | null = null;
 
-  if (ws && Array.isArray(ws.tabs) && ws.tabs.length > 0) {
+  if (ws?.workspace_tree) {
+    try {
+      workspaceTree = await restoreWorkspaceTree(
+        ws.workspace_tree,
+        tree,
+        transport
+      );
+    } catch (err) {
+      console.warn('Failed to restore workspace_tree:', err);
+    }
+  }
+
+  // Migrate legacy tabs (flattening each pane into a single unified session tab)
+  if (!workspaceTree && ws && Array.isArray(ws.tabs) && ws.tabs.length > 0) {
+    const migrated: TabItem[] = [];
     for (const savedTab of ws.tabs) {
       try {
         const root = await restoreSplitNode(savedTab.root, tree, transport);
-        restoredTabs.push({
-          id: savedTab.id || `tab-${uid()}`,
-          title: savedTab.title || firstPane(root).title,
-          root,
-        });
+        for (const p of collectPanes(root)) {
+          migrated.push(makeSingleTabFromPane(p));
+        }
       } catch (err) {
         console.warn('Skipped invalid saved tab:', err);
       }
     }
+    if (migrated.length > 0) {
+      const preferredId =
+        migrated.find((t) => t.id === ws.active_pane_id)?.id ??
+        migrated[0].id;
+      workspaceTree = {
+        type: 'group',
+        id: `grp-${uid()}`,
+        tabs: migrated,
+        activeTabId: preferredId,
+      };
+    }
   }
 
-  if (restoredTabs.length === 0) {
+  if (!workspaceTree) {
     const fallbackPane = makePane('Local Shell', createLocalPtyConfig());
-    restoredTabs.push({
-      id: `tab-${uid()}`,
-      title: 'Local Shell',
-      root: fallbackPane,
-    });
+    const fallbackTab = makeSingleTabFromPane(fallbackPane);
+    workspaceTree = {
+      type: 'group',
+      id: `grp-${uid()}`,
+      tabs: [fallbackTab],
+      activeTabId: fallbackTab.id,
+    };
   }
 
+  const allTabs = collectAllTabs(workspaceTree);
+  const activeGroup =
+    (ws?.active_group_id && findGroup(workspaceTree, ws.active_group_id)) ||
+    firstGroup(workspaceTree);
   const activeTab =
-    restoredTabs.find((t) => t.id === ws?.active_tab_id) ?? restoredTabs[0];
+    activeGroup.tabs.find((t) => t.id === activeGroup.activeTabId) ??
+    activeGroup.tabs[0] ??
+    allTabs[0];
   const activePane =
-    (ws?.active_pane_id && findPane(activeTab.root, ws.active_pane_id)) ||
-    firstPane(activeTab.root);
+    activeTab && isTerminalTab(activeTab) ? firstPane(activeTab.root) : null;
 
   return {
     bookmarkTree: tree,
-    tabs: restoredTabs,
-    activeTabId: activeTab.id,
-    activePaneId: activePane.id,
+    tabs: allTabs,
+    activeTabId: activeTab?.id ?? null,
+    activePaneId: activePane?.id ?? null,
+    workspaceTree,
+    activeGroupId: activeGroup.id,
     layout,
   };
 }
 
-export const useAppStore = create<AppState>((set, get) => {
+export const useAppStore = create<AppState>((rawSet, get) => {
+  const syncTabsIntoTree = (
+    prevTree: WorkspaceSplitTree<TabItem> | null,
+    prevActiveGroupId: string | null,
+    nextTabs: TabItem[],
+    nextActiveTabId?: string | null
+  ): {
+    workspaceTree: WorkspaceSplitTree<TabItem> | null;
+    activeGroupId: string | null;
+  } => {
+    const byId = new Map(nextTabs.map((t) => [t.id, t]));
+    let tree = prevTree;
+
+    // 1. Update existing tabs in-place & remove deleted tabs
+    if (tree) {
+      const syncNode = (
+        node: WorkspaceSplitTree<TabItem>
+      ): WorkspaceSplitTree<TabItem> | null => {
+        if (node.type === 'group') {
+          const updatedTabs: TabItem[] = [];
+          for (const existing of node.tabs) {
+            const match = byId.get(existing.id);
+            if (match) updatedTabs.push(match);
+          }
+          if (updatedTabs.length === 0) return null;
+          const activeTabId = updatedTabs.some((t) => t.id === node.activeTabId)
+            ? node.activeTabId
+            : updatedTabs[updatedTabs.length - 1].id;
+          return { ...node, tabs: updatedTabs, activeTabId };
+        }
+        const first = syncNode(node.first);
+        const second = syncNode(node.second);
+        if (!first) return second;
+        if (!second) return first;
+        return { ...node, first, second };
+      };
+      tree = syncNode(tree);
+    }
+
+    // 2. Append any newly added tabs into active group (or create root group)
+    const existingIds = new Set(collectAllTabs(tree).map((t) => t.id));
+    const addedTabs = nextTabs.filter((t) => !existingIds.has(t.id));
+    let activeGroupId = prevActiveGroupId;
+
+    for (const added of addedTabs) {
+      if (!tree) {
+        const newGrpId = `grp-${uid()}`;
+        tree = {
+          type: 'group',
+          id: newGrpId,
+          tabs: [added],
+          activeTabId: added.id,
+        };
+        activeGroupId = newGrpId;
+      } else {
+        const targetGrpId =
+          activeGroupId && findGroup(tree, activeGroupId)
+            ? activeGroupId
+            : firstGroup(tree).id;
+        tree = addTabToGroup(tree, targetGrpId, added, true);
+        activeGroupId = targetGrpId;
+      }
+    }
+
+    // 3. Ensure activeGroupId points to an existing group and activate nextActiveTabId if specified
+    if (tree) {
+      if (nextActiveTabId) {
+        const owning = findGroupContainingTab(tree, nextActiveTabId);
+        if (owning) {
+          activeGroupId = owning.id;
+          tree = mapAllTabs(tree, (t) => t);
+          const activateInGroup = (
+            node: WorkspaceSplitTree<TabItem>
+          ): WorkspaceSplitTree<TabItem> => {
+            if (node.type === 'group') {
+              return node.id === owning.id
+                ? { ...node, activeTabId: nextActiveTabId }
+                : node;
+            }
+            return {
+              ...node,
+              first: activateInGroup(node.first),
+              second: activateInGroup(node.second),
+            };
+          };
+          tree = activateInGroup(tree);
+        }
+      } else if (!activeGroupId || !findGroup(tree, activeGroupId)) {
+        activeGroupId = firstGroup(tree).id;
+      }
+    } else {
+      activeGroupId = null;
+    }
+
+    return { workspaceTree: tree, activeGroupId };
+  };
+
+  const set: typeof rawSet = (partial, replace) => {
+    if (replace) {
+      rawSet(partial as AppState, true);
+      return;
+    }
+    rawSet((prev) => {
+      const nextPatch =
+        typeof partial === 'function' ? partial(prev) : partial;
+      if (
+        nextPatch &&
+        typeof nextPatch === 'object' &&
+        'tabs' in nextPatch &&
+        !('workspaceTree' in nextPatch) &&
+        Array.isArray(nextPatch.tabs)
+      ) {
+        const synced = syncTabsIntoTree(
+          prev.workspaceTree,
+          prev.activeGroupId,
+          nextPatch.tabs,
+          'activeTabId' in nextPatch ? nextPatch.activeTabId : undefined
+        );
+        return {
+          ...nextPatch,
+          workspaceTree: synced.workspaceTree,
+          activeGroupId: synced.activeGroupId,
+        };
+      }
+      return nextPatch;
+    });
+  };
+
+  const commitTree = (
+    tree: WorkspaceSplitTree<TabItem> | null,
+    preferredGroupId?: string | null,
+    preferredTabId?: string | null
+  ) => {
+    if (!tree) {
+      set({
+        workspaceTree: null,
+        activeGroupId: null,
+        tabs: [],
+        activeTabId: null,
+        activePaneId: null,
+      });
+      return;
+    }
+    const allTabs = collectAllTabs(tree);
+    let grp: WorkspaceGroupNode<TabItem> | null = null;
+    if (preferredTabId) {
+      grp = findGroupContainingTab(tree, preferredTabId);
+    }
+    if (!grp && preferredGroupId) {
+      grp = findGroup(tree, preferredGroupId);
+    }
+    if (!grp) {
+      grp = firstGroup(tree);
+    }
+    const activeTab =
+      (preferredTabId && grp.tabs.find((t) => t.id === preferredTabId)) ||
+      grp.tabs.find((t) => t.id === grp.activeTabId) ||
+      grp.tabs[0];
+    const ensureActive = (
+      node: WorkspaceSplitTree<TabItem>
+    ): WorkspaceSplitTree<TabItem> => {
+      if (node.type === 'group') {
+        return node.id === grp!.id
+          ? { ...node, activeTabId: activeTab?.id ?? null }
+          : node;
+      }
+      return {
+        ...node,
+        first: ensureActive(node.first),
+        second: ensureActive(node.second),
+      };
+    };
+    const finalTree = activeTab ? ensureActive(tree) : tree;
+    set({
+      workspaceTree: finalTree,
+      activeGroupId: grp.id,
+      tabs: allTabs,
+      activeTabId: activeTab?.id ?? null,
+      activePaneId:
+        activeTab && isTerminalTab(activeTab)
+          ? firstPane(activeTab.root).id
+          : null,
+    });
+  };
+
   const scheduleSaveWorkspaceState = () => {
     const s = get();
     if (!s.workspaceHydrated || s.appLockState !== 'unlocked') return;
@@ -830,10 +1200,14 @@ export const useAppStore = create<AppState>((set, get) => {
     tabs: [],
     activeTabId: null,
     activePaneId: null,
+    workspaceTree: null,
+    activeGroupId: null,
+    fontZoomBadge: null,
     bookmarkTree: { folders: [], bookmarks: [] },
     settings: DEFAULT_SETTINGS,
     appLockState: 'checking',
     masterPasswordEnabled: false,
+    masterKeyMode: 'default',
     workspaceHydrated: false,
 
     systemFonts: [],
@@ -842,7 +1216,6 @@ export const useAppStore = create<AppState>((set, get) => {
     viewZone: {
       bookmarks: 'left',
       broadcast: 'bottom',
-      sftp: 'bottom',
     },
     leftOpen: true,
     leftActiveView: 'bookmarks',
@@ -886,9 +1259,14 @@ export const useAppStore = create<AppState>((set, get) => {
           transport.getSettings(),
           transport.isStoreManagedInstall().catch(() => false),
         ]);
+        const mode: MasterKeyMode =
+          mpStatus.mode ??
+          loadedSettings.master_key_mode ??
+          (mpStatus.enabled ? 'vault' : 'default');
         const normalized = normalizeSettings(
           loadedSettings,
-          mpStatus.enabled && mpStatus.configured
+          mpStatus.enabled && mpStatus.configured,
+          mode
         );
         applySettingsToAllTerminals(normalized);
 
@@ -898,6 +1276,7 @@ export const useAppStore = create<AppState>((set, get) => {
             settings: normalized,
             appLockState: 'locked',
             masterPasswordEnabled: true,
+            masterKeyMode: mode,
           });
           return;
         }
@@ -909,10 +1288,13 @@ export const useAppStore = create<AppState>((set, get) => {
           tabs: hydrated.tabs,
           activeTabId: hydrated.activeTabId,
           activePaneId: hydrated.activePaneId,
+          workspaceTree: hydrated.workspaceTree,
+          activeGroupId: hydrated.activeGroupId,
           ...hydrated.layout,
           settings: normalized,
           appLockState: 'unlocked',
           masterPasswordEnabled: mpStatus.enabled && mpStatus.configured,
+          masterKeyMode: mode,
           workspaceHydrated: true,
         });
         if (!storeManaged) {
@@ -944,16 +1326,19 @@ export const useAppStore = create<AppState>((set, get) => {
         transport.getSettings(),
         hydrateUnlockedWorkspace(transport),
       ]);
-      const normalized = normalizeSettings(loadedSettings, true);
+      const normalized = normalizeSettings(loadedSettings, true, 'vault');
       set({
         bookmarkTree: hydrated.bookmarkTree,
         tabs: hydrated.tabs,
         activeTabId: hydrated.activeTabId,
         activePaneId: hydrated.activePaneId,
+        workspaceTree: hydrated.workspaceTree,
+        activeGroupId: hydrated.activeGroupId,
         ...hydrated.layout,
         settings: normalized,
         appLockState: 'unlocked',
         masterPasswordEnabled: true,
+        masterKeyMode: 'vault',
         workspaceHydrated: true,
       });
       applySettingsToAllTerminals(normalized);
@@ -961,23 +1346,69 @@ export const useAppStore = create<AppState>((set, get) => {
       return true;
     },
 
-    setMasterPassword: async (newPassword, currentPassword) => {
-      await get().transport.setMasterPassword(
-        newPassword,
+    setMasterKeyMode: async (mode, newPassword, currentPassword) => {
+      const status = await get().transport.setMasterKeyMode(
+        mode,
+        newPassword ?? null,
         currentPassword ?? null
       );
+      const nextMode: MasterKeyMode = status.mode ?? mode;
+      const enabled = nextMode === 'vault';
       set((s) => ({
-        masterPasswordEnabled: true,
-        settings: { ...s.settings, master_password_enabled: true },
+        masterKeyMode: nextMode,
+        masterPasswordEnabled: enabled,
+        settings: {
+          ...s.settings,
+          master_key_mode: nextMode,
+          master_password_enabled: enabled,
+        },
       }));
     },
 
+    setMasterPassword: async (newPassword, currentPassword) => {
+      await get().setMasterKeyMode(
+        'vault',
+        newPassword,
+        currentPassword ?? null
+      );
+    },
+
     disableMasterPassword: async (currentPassword) => {
-      await get().transport.disableMasterPassword(currentPassword);
-      set((s) => ({
-        masterPasswordEnabled: false,
-        settings: { ...s.settings, master_password_enabled: false },
-      }));
+      await get().setMasterKeyMode('default', null, currentPassword);
+    },
+
+    adjustFontSize: (action) => {
+      const cur = get().settings.font_size ?? 14;
+      const nextSize = computeNextFontSize(cur, action);
+      const nextSettings = { ...get().settings, font_size: nextSize };
+      set({ settings: nextSettings, fontZoomBadge: nextSize });
+      applySettingsToAllTerminals(nextSettings);
+      window.clearTimeout(fontZoomBadgeTimer);
+      fontZoomBadgeTimer = window.setTimeout(() => {
+        set({ fontZoomBadge: null });
+      }, 1200);
+      window.clearTimeout(fontZoomSaveTimer);
+      fontZoomSaveTimer = window.setTimeout(() => {
+        void get()
+          .transport.saveSettings(get().settings)
+          .catch((err) => console.warn('Font size save failed:', err));
+      }, 300);
+    },
+
+    openSftpForActiveSession: async () => {
+      const s = get();
+      const pane = s.getActivePane();
+      if (!pane || pane.config.protocol !== 'ssh') return;
+      if (pane.bookmarkId) {
+        const bm = s.bookmarkTree.bookmarks.find(
+          (b) => b.id === pane.bookmarkId
+        );
+        if (bm && bm.protocol === 'ssh') {
+          await s.connectBookmarkSftp(bm);
+          return;
+        }
+      }
+      await s.openSftpDirectTab(pane.config, pane.title);
     },
 
     loadSystemFonts: async () => {
@@ -1074,18 +1505,179 @@ export const useAppStore = create<AppState>((set, get) => {
       scheduleSaveWorkspaceState();
     },
 
+    openLocalTabInGroup: (groupId) => {
+      const pane = makePane('Local Shell', createLocalPtyConfig());
+      const tab: TabItem = {
+        id: pane.id,
+        title: 'Local Shell',
+        root: pane,
+      };
+      const tree = get().workspaceTree;
+      if (!tree) {
+        commitTree(
+          { type: 'group', id: groupId, tabs: [tab], activeTabId: tab.id },
+          groupId,
+          tab.id
+        );
+      } else {
+        commitTree(addTabToGroup(tree, groupId, tab, true), groupId, tab.id);
+      }
+      scheduleSaveWorkspaceState();
+    },
+
+    setActiveSessionTab: (groupId, tabId) => {
+      const tree = get().workspaceTree;
+      if (!tree) return;
+      const grp = findGroup(tree, groupId);
+      if (!grp || !grp.tabs.some((t) => t.id === tabId)) return;
+      commitTree(tree, groupId, tabId);
+      const tab = grp.tabs.find((t) => t.id === tabId);
+      if (tab && isTerminalTab(tab)) {
+        focusTerminal(firstPane(tab.root).id);
+      }
+      scheduleSaveWorkspaceState();
+    },
+
+    reorderSessionTabInGroup: (groupId, sourceTabId, targetTabId, position) => {
+      const tree = get().workspaceTree;
+      if (!tree) return;
+      const next = reorderTabInGroup(
+        tree,
+        groupId,
+        sourceTabId,
+        targetTabId,
+        position
+      );
+      if (next !== tree) {
+        commitTree(next, groupId, sourceTabId);
+        scheduleSaveWorkspaceState();
+      }
+    },
+
+    setWorkspaceSplitRatio: (splitId, ratio) => {
+      const tree = get().workspaceTree;
+      if (!tree) return;
+      commitTree(
+        updateWorkspaceSplitRatio(tree, splitId, ratio),
+        get().activeGroupId,
+        get().activeTabId
+      );
+      scheduleSaveWorkspaceState();
+    },
+
+    dropOnGroup: async (targetGroupId, zone, payload) => {
+      const { workspaceTree, transport } = get();
+      if (!workspaceTree) return;
+
+      if (payload.kind === 'session-tab') {
+        const check = canDropOnGroup(workspaceTree, targetGroupId, zone, payload);
+        if (!check.allowed) return;
+        if (zone === 'center') {
+          const next = moveTabToGroup(
+            workspaceTree,
+            payload.tabId,
+            targetGroupId
+          );
+          commitTree(next, targetGroupId, payload.tabId);
+          scheduleSaveWorkspaceState();
+          return;
+        }
+        const next = splitGroupWithTab(
+          workspaceTree,
+          payload.tabId,
+          targetGroupId,
+          zone,
+          () => `wsplit-${uid()}`,
+          () => `grp-${uid()}`
+        );
+        commitTree(next, undefined, payload.tabId);
+        scheduleSaveWorkspaceState();
+        return;
+      }
+
+      if (payload.kind === 'bookmark') {
+        const list =
+          payload.bookmarks && payload.bookmarks.length > 0
+            ? payload.bookmarks
+            : [payload.bookmark];
+        if (list.length > 1) {
+          await get().connectBookmarks(list);
+          return;
+        }
+        const bm = list[0];
+        if ((bm.protocol as string) === 'ftp' || (bm.protocol as string) === 'ftps') {
+          await get().connectBookmark(bm);
+          return;
+        }
+        if (bookmarkNeedsPasswordPrompt(bm)) {
+          await get().connectBookmark(bm);
+          return;
+        }
+        try {
+          const cfg = await transport.buildConfigFromBookmark(bm.id, {
+            cols: 100,
+            rows: 30,
+          });
+          const pane = makePane(bm.name, cfg, bm.id);
+          const newTab: TabItem = makeSingleTabFromPane(pane);
+          const latestTree = get().workspaceTree;
+          if (!latestTree) {
+            commitTree(
+              {
+                type: 'group',
+                id: `grp-${uid()}`,
+                tabs: [newTab],
+                activeTabId: newTab.id,
+              },
+              undefined,
+              newTab.id
+            );
+          } else if (
+            zone === 'center' ||
+            countTotalTabs(latestTree) <= 1
+          ) {
+            commitTree(
+              addTabToGroup(latestTree, targetGroupId, newTab, true),
+              targetGroupId,
+              newTab.id
+            );
+          } else {
+            const splitRes = splitGroupWithNewTab(
+              latestTree,
+              newTab,
+              targetGroupId,
+              zone,
+              () => `wsplit-${uid()}`,
+              () => `grp-${uid()}`
+            );
+            commitTree(splitRes.tree, splitRes.groupId, newTab.id);
+          }
+          scheduleSaveWorkspaceState();
+        } catch (err) {
+          console.error('Failed to drop bookmark on group:', err);
+        }
+      }
+    },
+
     navigateSplitPane: (direction) => {
-      const { tabs, activeTabId, activePaneId } = get();
-      const tab = tabs.find((t) => t.id === activeTabId);
-      if (!tab || !isTerminalTab(tab)) return false;
-      const originId =
-        activePaneId && findPane(tab.root, activePaneId)
-          ? activePaneId
-          : firstPane(tab.root).id;
-      const nextId = findAdjacentPane(tab.root, originId, direction);
-      if (!nextId || nextId === originId) return false;
-      set({ activePaneId: nextId });
-      focusTerminal(nextId);
+      const { workspaceTree, activeGroupId } = get();
+      if (!workspaceTree || !activeGroupId) return false;
+      const nextGroupId = findAdjacentGroup(
+        workspaceTree,
+        activeGroupId,
+        direction
+      );
+      if (!nextGroupId || nextGroupId === activeGroupId) return false;
+      const nextGrp = findGroup(workspaceTree, nextGroupId);
+      if (!nextGrp) return false;
+      const nextTab =
+        nextGrp.tabs.find((t) => t.id === nextGrp.activeTabId) ??
+        nextGrp.tabs[0];
+      if (!nextTab) return false;
+      commitTree(workspaceTree, nextGroupId, nextTab.id);
+      if (isTerminalTab(nextTab)) {
+        focusTerminal(firstPane(nextTab.root).id);
+      }
       scheduleSaveWorkspaceState();
       return true;
     },
@@ -1925,10 +2517,18 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     getVisibleConnectedPanes: () => {
-      const { tabs, activeTabId } = get();
-      const tab = tabs.find((t) => t.id === activeTabId);
-      if (!tab || !isTerminalTab(tab)) return [];
-      return collectPanes(tab.root).filter((p) => p.sessionId !== null);
+      const { workspaceTree } = get();
+      if (!workspaceTree) return [];
+      const panes: PaneNode[] = [];
+      for (const grp of collectGroups(workspaceTree)) {
+        const activeTab =
+          grp.tabs.find((t) => t.id === grp.activeTabId) ?? grp.tabs[0];
+        if (activeTab && isTerminalTab(activeTab)) {
+          const p = firstPane(activeTab.root);
+          if (p.sessionId !== null) panes.push(p);
+        }
+      }
+      return panes;
     },
 
     getBroadcastTargetIds: () => {
@@ -2555,8 +3155,12 @@ export const useAppStore = create<AppState>((set, get) => {
     exportBookmarksBundle: (includeSecrets) =>
       get().transport.exportBookmarks(includeSecrets),
 
-    importBookmarksBundle: async (bundle, mode) => {
-      const res = await get().transport.importBookmarks(bundle, mode);
+    importBookmarksBundle: async (bundle, mode, vaultPassword) => {
+      const res = await get().transport.importBookmarks(
+        bundle,
+        mode,
+        vaultPassword ?? null
+      );
       await get().refreshBookmarks();
       return res;
     },

@@ -68,15 +68,45 @@ pub fn build_app_menu<R: tauri::Runtime>(
     )
     .accelerator("CmdOrCtrl+Shift+M")
     .build(app)?;
-    let view_sftp = MenuItemBuilder::with_id(
-        "toggle_view_sftp",
+    let open_active_sftp_item = MenuItemBuilder::with_id(
+        "open_active_sftp",
         if is_ko {
-            "SFTP 탐색기"
+            "현재 세션 SFTP 열기"
         } else {
-            "SFTP Explorer"
+            "Open SFTP for Active Session"
         },
     )
     .accelerator("CmdOrCtrl+Shift+S")
+    .build(app)?;
+    let font_size_increase_item = MenuItemBuilder::with_id(
+        "font_size_increase",
+        if is_ko {
+            "글자 크기 확대"
+        } else {
+            "Increase Font Size"
+        },
+    )
+    .accelerator("CmdOrCtrl+=")
+    .build(app)?;
+    let font_size_decrease_item = MenuItemBuilder::with_id(
+        "font_size_decrease",
+        if is_ko {
+            "글자 크기 축소"
+        } else {
+            "Decrease Font Size"
+        },
+    )
+    .accelerator("CmdOrCtrl+-")
+    .build(app)?;
+    let font_size_reset_item = MenuItemBuilder::with_id(
+        "font_size_reset",
+        if is_ko {
+            "글자 크기 초기화"
+        } else {
+            "Reset Font Size"
+        },
+    )
+    .accelerator("CmdOrCtrl+0")
     .build(app)?;
     let save_bookmark_item = MenuItemBuilder::with_id(
         "save_bookmark",
@@ -125,7 +155,11 @@ pub fn build_app_menu<R: tauri::Runtime>(
         .separator()
         .item(&view_bookmarks)
         .item(&view_broadcast)
-        .item(&view_sftp)
+        .item(&open_active_sftp_item)
+        .separator()
+        .item(&font_size_increase_item)
+        .item(&font_size_decrease_item)
+        .item(&font_size_reset_item)
         .separator()
         .item(&open_sessions_item)
         .item(&quick_ssh_item)
@@ -318,8 +352,17 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             "toggle_view_broadcast" => {
                 let _ = app.emit("toggle-view-broadcast", ());
             }
-            "toggle_view_sftp" => {
-                let _ = app.emit("toggle-view-sftp", ());
+            "open_active_sftp" => {
+                let _ = app.emit("open-active-sftp", ());
+            }
+            "font_size_increase" => {
+                let _ = app.emit("font-size-increase", ());
+            }
+            "font_size_decrease" => {
+                let _ = app.emit("font-size-decrease", ());
+            }
+            "font_size_reset" => {
+                let _ = app.emit("font-size-reset", ());
             }
             "close_session" => {
                 let focused_aux = app
@@ -369,6 +412,7 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::save_workspace_state,
             commands::get_master_password_status,
             commands::verify_master_password,
+            commands::set_master_key_mode,
             commands::set_master_password,
             commands::disable_master_password,
             commands::list_system_fonts,

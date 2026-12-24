@@ -7,6 +7,7 @@ import {
   formatBookmarkModifiedDate,
   getFolderBreadcrumb,
   getValidParentFoldersForEdit,
+  resolveFallbackFolderAfterDeletion,
   resolveSessionManagerRows,
   sortSessionManagerItems,
 } from '../src/utils/sessionManagerUtils.ts';
@@ -117,25 +118,32 @@ test('sortSessionManagerItems respects manual sort_order when sortKey is null', 
   );
 });
 
-test('getValidParentFoldersForEdit excludes self, descendants, and depth-overflow targets', () => {
-  // f1 (height 3: f1 -> f2 -> f3) cannot move under ANY other folder without exceeding depth 3
+test('getValidParentFoldersForEdit excludes self and descendants while allowing unlimited depth', () => {
+  // f1 can move under f4 (but not self, f2, or f3 which are descendants)
   assert.deepEqual(
     getValidParentFoldersForEdit(FOLDERS, 'f1').map((f) => f.id),
-    []
+    ['f4']
   );
-  // f2 (height 2: f2 -> f3) can move under f4 (depth 1 -> 1+2=3), but not under f1 (current parent is valid!), not self, not f3
+  // f2 can move under f1 or f4 (not self or descendant f3)
   assert.deepEqual(
     getValidParentFoldersForEdit(FOLDERS, 'f2').map((f) => f.id),
     ['f1', 'f4']
   );
-  // f4 (height 1) can move under f1 (depth 1) or f2 (depth 2), but NOT f3 (depth 3 -> 3+1=4)
+  // f4 can move under f1, f2, or f3 (unlimited depth)
   assert.deepEqual(
     getValidParentFoldersForEdit(FOLDERS, 'f4').map((f) => f.id),
-    ['f1', 'f2']
+    ['f1', 'f2', 'f3']
   );
   assert.equal(canMoveFolderToParent(FOLDERS, 'f4', null), true);
   assert.equal(canMoveFolderToParent(FOLDERS, 'f1', 'f2'), false);
-  assert.equal(canMoveFolderToParent(FOLDERS, 'f4', 'f3'), false);
+  assert.equal(canMoveFolderToParent(FOLDERS, 'f4', 'f3'), true);
+});
+
+test('resolveFallbackFolderAfterDeletion navigates to immediate surviving parent folder', () => {
+  const remaining = FOLDERS.filter((f) => f.id !== 'f3');
+  assert.equal(resolveFallbackFolderAfterDeletion(['f1', 'f2', 'f3'], remaining), 'f2');
+  const onlyRoot = FOLDERS.filter((f) => f.id === 'f4');
+  assert.equal(resolveFallbackFolderAfterDeletion(['f1', 'f2', 'f3'], onlyRoot), null);
 });
 
 test('computeSessionManagerDropReorder handles folder/bookmark reorder, moves, and validation', () => {
@@ -153,14 +161,15 @@ test('computeSessionManagerDropReorder handles folder/bookmark reorder, moves, a
     { id: 'f1', parent_id: null, sort_order: 1 },
   ]);
 
-  // Move f1 inside f4 -> max_depth (f1 has height 3, f4 is depth 1 -> 4 > 3)
-  const depthErr = computeSessionManagerDropReorder(
+  // Move f1 inside f4 -> allowed (unlimited depth)
+  const deepMove = computeSessionManagerDropReorder(
     FOLDERS,
     BOOKMARKS,
     { folderIds: ['f1'], bookmarkIds: [] },
     { kind: 'folder', folderId: 'f4', position: 'inside' }
   );
-  assert.deepEqual(depthErr, { ok: false, reason: 'max_depth' });
+  assert.equal(deepMove.ok, true);
+  assert.equal(deepMove.folders[0].parent_id, 'f4');
 
   // Move f1 inside its descendant f2 -> invalid_hierarchy
   const cycleErr = computeSessionManagerDropReorder(

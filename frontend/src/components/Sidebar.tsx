@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowDownAZ,
   ChevronDown,
   ChevronRight,
   Download,
@@ -87,6 +88,7 @@ export const Sidebar: React.FC = () => {
   const [folderModal, setFolderModal] = useState<FolderModalState | null>(null);
   const [folderNameInput, setFolderNameInput] = useState('');
   const [folderParentInput, setFolderParentInput] = useState('');
+  const [sortMode, setSortMode] = useState<'custom' | 'az'>('custom');
   const [folderModalError, setFolderModalError] = useState<string | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -206,14 +208,17 @@ export const Sidebar: React.FC = () => {
       map.set(key, arr);
     }
     map.forEach((arr) =>
-      arr.sort((a, b) =>
-        a.sort_order !== b.sort_order
+      arr.sort((a, b) => {
+        if (sortMode === 'az') {
+          return a.name.localeCompare(b.name);
+        }
+        return a.sort_order !== b.sort_order
           ? a.sort_order - b.sort_order
-          : a.name.localeCompare(b.name)
-      )
+          : a.name.localeCompare(b.name);
+      })
     );
     return map;
-  }, [bookmarkTree.folders]);
+  }, [bookmarkTree.folders, sortMode]);
 
   const bookmarksByFolder = useMemo(() => {
     const map = new Map<string | null, Bookmark[]>();
@@ -225,12 +230,15 @@ export const Sidebar: React.FC = () => {
     }
     map.forEach((arr) =>
       arr.sort((a, b) => {
+        if (sortMode === 'az') {
+          return a.name.localeCompare(b.name);
+        }
         const diff = (a.sort_order ?? 0) - (b.sort_order ?? 0);
         return diff !== 0 ? diff : a.name.localeCompare(b.name);
       })
     );
     return map;
-  }, [filteredBookmarks]);
+  }, [filteredBookmarks, sortMode]);
 
   const visibleOrderedBookmarks = useMemo(() => {
     const ordered: Bookmark[] = [];
@@ -315,9 +323,7 @@ export const Sidebar: React.FC = () => {
     if (targetParentId && isDescendantFolder(draggedFolderId, targetParentId)) {
       return false;
     }
-    const parentDepth = getFolderDepth(targetParentId);
-    const subtreeHeight = getSubtreeMaxHeight(draggedFolderId);
-    return parentDepth + subtreeHeight <= 3;
+    return true;
   };
 
   const isTreeDrag =
@@ -333,9 +339,6 @@ export const Sidebar: React.FC = () => {
   };
 
   const handleAddFolder = (parentId: string | null) => {
-    if (parentId && getFolderDepth(parentId) >= 3) {
-      return;
-    }
     const parentName = parentId ? folderMap.get(parentId)?.name ?? null : null;
     setFolderNameInput('');
     setFolderParentInput(parentId ?? '');
@@ -783,7 +786,7 @@ export const Sidebar: React.FC = () => {
     const isCollapsed = hasActiveFilter ? false : collapsed.has(folder.id);
     const childFolders = foldersByParent.get(folder.id) ?? [];
     const childBookmarks = bookmarksByFolder.get(folder.id) ?? [];
-    const atMaxDepth = getFolderDepth(folder.id) >= 3;
+    const atMaxDepth = false;
     const hintPos =
       dropHint?.kind === 'folder' && dropHint.id === folder.id
         ? dropHint.pos
@@ -975,6 +978,20 @@ export const Sidebar: React.FC = () => {
         <span>{t('viewBookmarks')}</span>
         <div style={{ display: 'flex', gap: 2 }}>
           <button
+            className={`icon-btn ${sortMode === 'az' ? 'active' : ''}`}
+            style={{ padding: 4 }}
+            onClick={() =>
+              setSortMode((prev) => (prev === 'custom' ? 'az' : 'custom'))
+            }
+            title={
+              sortMode === 'az'
+                ? t('bookmarkSortAzActiveTooltip')
+                : t('bookmarkSortCustomTooltip')
+            }
+          >
+            <ArrowDownAZ size={13} />
+          </button>
+          <button
             className="icon-btn"
             style={{ padding: 4 }}
             onClick={() => void transport.openSessionManagerWindow()}
@@ -1082,7 +1099,11 @@ export const Sidebar: React.FC = () => {
           }
         }}
         onClick={(e) => {
-          if (e.target === e.currentTarget) {
+          const target = e.target as HTMLElement;
+          if (
+            e.target === e.currentTarget ||
+            target.classList.contains('sidebar-tree-content')
+          ) {
             setSelectedBookmarkIds(new Set());
             setBookmarkAnchorId(null);
           }
@@ -1120,8 +1141,12 @@ export const Sidebar: React.FC = () => {
           setContextMenu({ kind: 'root', x: e.clientX, y: e.clientY });
         }}
       >
-        {rootFolders.map((f) => renderFolder(f, new Set()))}
-        {rootBookmarks.map(renderBookmark)}
+        {(rootFolders.length > 0 || rootBookmarks.length > 0) && (
+          <div className="sidebar-tree-content">
+            {rootFolders.map((f) => renderFolder(f, new Set()))}
+            {rootBookmarks.map(renderBookmark)}
+          </div>
+        )}
 
         {bookmarkTree.folders.length === 0 && filteredBookmarks.length === 0 && (
           <div style={{ padding: 12, color: 'var(--text-muted)', fontSize: 12 }}>
@@ -1148,36 +1173,18 @@ export const Sidebar: React.FC = () => {
               <div className="context-menu-title">
                 {t('contextFolderPrefix', { name: contextMenu.folder.name })}
               </div>
-              {(() => {
-                const ctxMaxDepth = getFolderDepth(contextMenu.folder.id) >= 3;
-                return (
-                  <span
-                    title={ctxMaxDepth ? undefined : t('addSubfolderTooltip')}
-                    style={{ display: 'flex' }}
-                    onMouseEnter={ctxMaxDepth ? showMaxDepthTooltip : undefined}
-                    onMouseLeave={ctxMaxDepth ? hideMaxDepthTooltip : undefined}
-                  >
-                    <button
-                      className="context-menu-item"
-                      style={{
-                        width: '100%',
-                        opacity: ctxMaxDepth ? 0.4 : 1,
-                        cursor: ctxMaxDepth ? 'not-allowed' : 'pointer',
-                      }}
-                      disabled={ctxMaxDepth}
-                      onClick={() => {
-                        const targetId = contextMenu.folder.id;
-                        setContextMenu(null);
-                        hideMaxDepthTooltip();
-                        handleAddFolder(targetId);
-                      }}
-                    >
-                      <FolderPlus size={13} />
-                      <span>{t('addSubfolderTooltip')}</span>
-                    </button>
-                  </span>
-                );
-              })()}
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  const targetId = contextMenu.folder.id;
+                  setContextMenu(null);
+                  hideMaxDepthTooltip();
+                  handleAddFolder(targetId);
+                }}
+              >
+                <FolderPlus size={13} />
+                <span>{t('addSubfolderTooltip')}</span>
+              </button>
               <button
                 className="context-menu-item"
                 onClick={() => {
