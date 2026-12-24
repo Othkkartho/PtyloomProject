@@ -461,7 +461,7 @@ textarea:focus {
 .sidebar-tree {
   flex: 1;
   overflow: auto;
-  padding: 4px 6px 16px;
+  padding: 4px 0 16px 6px;
 }
 
 .sidebar-tree-content {
@@ -472,6 +472,7 @@ textarea:focus {
 .sidebar-tree .folder-row,
 .sidebar-tree .bookmark-row {
   width: 100%;
+  padding: 5px 0 5px 6px;
 }
 
 .sidebar-tree .row-main {
@@ -490,7 +491,7 @@ textarea:focus {
   right: 0;
   margin-left: auto;
   flex-shrink: 0;
-  padding-left: 8px;
+  padding: 0 6px 0 8px;
   background: var(--bg-surface);
   border-radius: 0 6px 6px 0;
   box-shadow: -6px 0 8px -4px var(--bg-surface);
@@ -538,6 +539,7 @@ textarea:focus {
 .bookmark-row.selected {
   background: rgba(122, 162, 247, 0.22);
   outline: 1px solid rgba(122, 162, 247, 0.55);
+  outline-offset: -1px;
 }
 
 .bookmark-row.selected:hover {
