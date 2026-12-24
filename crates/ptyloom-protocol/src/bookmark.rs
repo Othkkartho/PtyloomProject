@@ -89,12 +89,39 @@ pub struct TreeReorderRequest {
     pub bookmarks: Vec<BookmarkPosition>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MasterKeyMode {
+    #[default]
+    Default,
+    Vault,
+    Convenience,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExportVaultMetadata {
+    pub kdf: String,
+    pub cipher: String,
+    pub iterations: u32,
+    pub salt_b64: String,
+    pub verifier_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EncryptedSecretPayload {
+    pub iv_b64: String,
+    pub ciphertext_b64: String,
+    pub mac_b64: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportedBookmark {
     #[serde(flatten)]
     pub bookmark: Bookmark,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_secret: Option<EncryptedSecretPayload>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +130,8 @@ pub struct BookmarkExportBundle {
     pub exported_at: String,
     pub folders: Vec<Folder>,
     pub bookmarks: Vec<ExportedBookmark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<ExportVaultMetadata>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -119,6 +148,8 @@ pub struct BookmarkImportRequest {
     pub bundle: BookmarkExportBundle,
     #[serde(default)]
     pub mode: ImportMode,
+    #[serde(default)]
+    pub vault_password: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,6 +233,7 @@ pub struct CustomThemeTemplate {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
     pub theme: String,
     pub font_family: String,
@@ -214,6 +246,8 @@ pub struct AppSettings {
     pub confirm_on_close: bool,
     #[serde(default)]
     pub master_password_enabled: bool,
+    #[serde(default)]
+    pub master_key_mode: MasterKeyMode,
     #[serde(default = "default_language")]
     pub language: String,
     #[serde(default = "default_true")]
@@ -234,6 +268,8 @@ pub struct MasterPasswordStatus {
     pub enabled: bool,
     pub configured: bool,
     pub unlocked: bool,
+    #[serde(default)]
+    pub mode: MasterKeyMode,
 }
 
 impl Default for AppSettings {
@@ -248,11 +284,14 @@ impl Default for AppSettings {
         shortcuts.insert("save_bookmark".into(), "Ctrl+Shift+D".into());
         shortcuts.insert("toggle_bookmarks".into(), "Ctrl+Shift+B".into());
         shortcuts.insert("toggle_broadcast".into(), "Ctrl+Shift+M".into());
-        shortcuts.insert("toggle_sftp".into(), "Ctrl+Shift+S".into());
+        shortcuts.insert("open_sftp".into(), "Ctrl+Shift+S".into());
         shortcuts.insert("toggle_left_sidebar".into(), "Ctrl+B".into());
         shortcuts.insert("toggle_bottom_panel".into(), "Ctrl+J".into());
         shortcuts.insert("toggle_right_sidebar".into(), "Ctrl+Alt+B".into());
         shortcuts.insert("search_terminal".into(), "Ctrl+Shift+F".into());
+        shortcuts.insert("font_size_increase".into(), "Ctrl+=".into());
+        shortcuts.insert("font_size_decrease".into(), "Ctrl+-".into());
+        shortcuts.insert("font_size_reset".into(), "Ctrl+0".into());
         shortcuts.insert("open_settings".into(), "Ctrl+,".into());
 
         Self {
@@ -265,6 +304,7 @@ impl Default for AppSettings {
             scrollback: 10000,
             confirm_on_close: true,
             master_password_enabled: false,
+            master_key_mode: MasterKeyMode::Default,
             language: "en".into(),
             copy_on_select: true,
             right_click_paste: true,
@@ -296,7 +336,6 @@ impl Default for LayoutState {
         let mut view_zone = HashMap::new();
         view_zone.insert("bookmarks".into(), "left".into());
         view_zone.insert("broadcast".into(), "bottom".into());
-        view_zone.insert("sftp".into(), "bottom".into());
 
         Self {
             view_zone,
@@ -363,6 +402,28 @@ pub struct SavedTabItem {
     pub root: SavedSplitNode,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SavedWorkspaceGroup {
+    pub id: String,
+    #[serde(default)]
+    pub tabs: Vec<SavedPaneNode>,
+    #[serde(default)]
+    pub active_tab_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SavedWorkspaceNode {
+    Group(SavedWorkspaceGroup),
+    Split {
+        id: String,
+        direction: String,
+        ratio: f64,
+        first: Box<SavedWorkspaceNode>,
+        second: Box<SavedWorkspaceNode>,
+    },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct WorkspaceState {
     #[serde(default)]
@@ -373,6 +434,10 @@ pub struct WorkspaceState {
     pub active_tab_id: Option<String>,
     #[serde(default)]
     pub active_pane_id: Option<String>,
+    #[serde(default)]
+    pub workspace_tree: Option<SavedWorkspaceNode>,
+    #[serde(default)]
+    pub active_group_id: Option<String>,
 }
 
 #[cfg(test)]
