@@ -33,6 +33,7 @@ import type {
 } from '../types';
 import { resizeAdjacentColumns } from '../utils/columnResize';
 import {
+  clampMarqueeRect,
   computeClickSelection,
   computeMarqueeSelection,
   resolveContextMenuTargets,
@@ -1490,10 +1491,11 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   ) => {
     if (e.button !== 0 || !boxEl) return;
     const targetEl = e.target as HTMLElement;
+    // Never start marquee selection when clicking/dragging on filenames so users can drag directly to transfer
     if (
       targetEl.closest('thead') ||
       targetEl.closest('.sftp-col-resizer') ||
-      targetEl.closest('tr[data-selected="true"] td[data-name-cell="true"]')
+      targetEl.closest('td[data-name-cell="true"]')
     ) {
       return;
     }
@@ -1501,6 +1503,9 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     const boxRect = boxEl.getBoundingClientRect();
+    // Snapshot scrollable content bounds BEFORE mounting marquee overlay so dragging never expands scrollbars
+    const maxW = Math.max(boxEl.clientWidth, boxEl.scrollWidth);
+    const maxH = Math.max(boxEl.clientHeight, boxEl.scrollHeight);
     const startX = startClientX - boxRect.left + boxEl.scrollLeft;
     const startY = startClientY - boxRect.top + boxEl.scrollTop;
     const additive = e.shiftKey || isPrimaryModifier(e);
@@ -1543,22 +1548,24 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
       const curBoxRect = boxEl.getBoundingClientRect();
       const curX = ev.clientX - curBoxRect.left + boxEl.scrollLeft;
       const curY = ev.clientY - curBoxRect.top + boxEl.scrollTop;
-      const left = Math.max(0, Math.min(startX, curX));
-      const top = Math.max(0, Math.min(startY, curY));
-      const right = Math.max(startX, curX);
-      const bottom = Math.max(startY, curY);
+      const clamped = clampMarqueeRect(startX, startY, curX, curY, maxW, maxH);
 
       setMarqueeBox({
         side,
-        left,
-        top,
-        width: Math.max(1, right - left),
-        height: Math.max(1, bottom - top),
+        left: clamped.left,
+        top: clamped.top,
+        width: Math.max(1, clamped.width),
+        height: Math.max(1, clamped.height),
       });
 
       const nextSet = computeMarqueeSelection(
         getRowRects(),
-        { left, top, right, bottom },
+        {
+          left: clamped.left,
+          top: clamped.top,
+          right: clamped.right,
+          bottom: clamped.bottom,
+        },
         additive,
         baseSelection
       );
@@ -1926,7 +1933,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     <td
                       data-name-cell="true"
                       className="sftp-name-td"
-                      draggable={isSelected}
+                      draggable
                       onClick={(e) => {
                         if (suppressRowClickRef.current) return;
                         const ordered = sortedLocalEntries.map((item) => item.path);
@@ -1944,13 +1951,19 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                         setLocalAnchorPath(next.anchor);
                       }}
                       onDragStart={(e) => {
-                        const entries =
+                        let entries: LocalFsEntry[];
+                        if (
                           selectedLocalPaths.has(entry.path) &&
                           selectedLocalPaths.size > 0
-                            ? sortedLocalEntries.filter((item) =>
-                                selectedLocalPaths.has(item.path)
-                              )
-                            : [entry];
+                        ) {
+                          entries = sortedLocalEntries.filter((item) =>
+                            selectedLocalPaths.has(item.path)
+                          );
+                        } else {
+                          entries = [entry];
+                          setSelectedLocalPaths(new Set([entry.path]));
+                          setLocalAnchorPath(entry.path);
+                        }
                         dragRef.current = { side: 'local', entries };
                         e.dataTransfer.effectAllowed = 'copy';
                         e.dataTransfer.setData('text/plain', entry.path);
@@ -2387,7 +2400,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                     <td
                       data-name-cell="true"
                       className="sftp-name-td"
-                      draggable={isSelected}
+                      draggable
                       onClick={(e) => {
                         if (suppressRowClickRef.current) return;
                         const ordered = sortedRemoteEntries.map((item) => item.path);
@@ -2405,13 +2418,19 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
                         setRemoteAnchorPath(next.anchor);
                       }}
                       onDragStart={(e) => {
-                        const entries =
+                        let entries: SftpEntry[];
+                        if (
                           selectedRemotePaths.has(entry.path) &&
                           selectedRemotePaths.size > 0
-                            ? sortedRemoteEntries.filter((item) =>
-                                selectedRemotePaths.has(item.path)
-                              )
-                            : [entry];
+                        ) {
+                          entries = sortedRemoteEntries.filter((item) =>
+                            selectedRemotePaths.has(item.path)
+                          );
+                        } else {
+                          entries = [entry];
+                          setSelectedRemotePaths(new Set([entry.path]));
+                          setRemoteAnchorPath(entry.path);
+                        }
                         dragRef.current = { side: 'remote', entries };
                         e.dataTransfer.effectAllowed = 'copy';
                         e.dataTransfer.setData('text/plain', entry.path);

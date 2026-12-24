@@ -31,6 +31,7 @@ import type { DropZone, PaneNode } from '../types';
 interface TerminalPaneProps {
   tabId: string;
   pane: PaneNode;
+  hideHeader?: boolean;
 }
 
 function detectDropZone(
@@ -47,7 +48,11 @@ function detectDropZone(
   return 'center';
 }
 
-export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
+export const TerminalPane: React.FC<TerminalPaneProps> = ({
+  tabId,
+  pane,
+  hideHeader = false,
+}) => {
   const { t } = useI18n();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -266,16 +271,17 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
         focusTerminal(pane.id);
       }}
       onDragEnter={(e) => {
-        if (isPaneDragActive) e.preventDefault();
+        if (!hideHeader && isPaneDragActive) e.preventDefault();
       }}
-      onDragOver={handleDragOver}
+      onDragOver={hideHeader ? undefined : handleDragOver}
       onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        if (!hideHeader && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
           setDropHint(null);
         }
       }}
-      onDrop={handleDrop}
+      onDrop={hideHeader ? undefined : handleDrop}
     >
+      {!hideHeader && (
       <div
         className="pane-header"
         draggable
@@ -380,6 +386,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ tabId, pane }) => {
           </button>
         </div>
       </div>
+      )}
 
       {isSearchOpen && (
         <div className="pane-search-bar">

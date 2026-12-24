@@ -3,13 +3,11 @@ import { useI18n, type MessageKey } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import type { DockViewId } from '../types';
 import { BroadcastDrawer } from './BroadcastDrawer';
-import { SftpDrawer } from './SftpDrawer';
 import { Sidebar } from './Sidebar';
 
 const VIEW_TITLE_KEY: Record<DockViewId, MessageKey> = {
   bookmarks: 'viewBookmarks',
   broadcast: 'viewBroadcast',
-  sftp: 'viewSftp',
 };
 
 function renderDockView(viewId: DockViewId): React.ReactNode {
@@ -18,8 +16,6 @@ function renderDockView(viewId: DockViewId): React.ReactNode {
       return <Sidebar />;
     case 'broadcast':
       return <BroadcastDrawer />;
-    case 'sftp':
-      return <SftpDrawer />;
   }
 }
 

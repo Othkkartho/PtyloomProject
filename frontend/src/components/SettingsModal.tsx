@@ -26,6 +26,7 @@ import type {
   AppLanguage,
   AppSettings,
   CustomThemeTemplate,
+  MasterKeyMode,
   UpdateCheckResult,
 } from '../types';
 import {
@@ -249,13 +250,13 @@ export const SettingsModal: React.FC = () => {
     setSettingsOpen,
     settings,
     masterPasswordEnabled,
+    masterKeyMode,
     systemFonts,
     systemFontsLoading,
     loadSystemFonts,
     updateSettings,
     resetTerminalSettings,
-    setMasterPassword,
-    disableMasterPassword,
+    setMasterKeyMode,
     resetSavedSessions,
     isStoreManaged,
     availableUpdate,
@@ -291,6 +292,7 @@ export const SettingsModal: React.FC = () => {
   const [mpMode, setMpMode] = useState<
     'idle' | 'enable' | 'change' | 'disable'
   >('idle');
+  const [mpTargetMode, setMpTargetMode] = useState<MasterKeyMode>('default');
   const [mpCurrent, setMpCurrent] = useState('');
   const [mpNew, setMpNew] = useState('');
   const [mpConfirm, setMpConfirm] = useState('');
@@ -340,7 +342,7 @@ export const SettingsModal: React.FC = () => {
     void transport
       .getAppVersion()
       .then(setAppVersion)
-      .catch(() => setAppVersion('0.10.2'));
+      .catch(() => setAppVersion('0.10.3'));
   }, [settingsOpen, loadSystemFonts, transport]);
 
   useEffect(() => {
@@ -589,9 +591,56 @@ export const SettingsModal: React.FC = () => {
     setMpError(null);
   };
 
+  const handleSelectMasterKeyMode = async (target: MasterKeyMode) => {
+    setMpError(null);
+    setMpStatusMessage(null);
+    if (target === masterKeyMode) {
+      closeMpForm();
+      return;
+    }
+    if (target === 'vault') {
+      setMpTargetMode('vault');
+      setMpCurrent('');
+      setMpNew('');
+      setMpConfirm('');
+      setMpMode('enable');
+      return;
+    }
+    if (masterKeyMode === 'vault') {
+      setMpTargetMode(target);
+      setMpCurrent('');
+      setMpNew('');
+      setMpConfirm('');
+      setMpMode('disable');
+      return;
+    }
+    // Switching between default <-> convenience directly
+    setMpBusy(true);
+    try {
+      await setMasterKeyMode(target, null, null);
+      closeMpForm();
+      setMpStatusMessage(
+        t('masterKeyModeSwitchedMsg', {
+          mode:
+            target === 'convenience'
+              ? t('masterKeyModeConvenience')
+              : t('masterKeyModeDefault'),
+        })
+      );
+    } catch (err: unknown) {
+      setMpError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMpBusy(false);
+    }
+  };
+
   const handleSaveMasterPassword = async () => {
     setMpError(null);
     setMpStatusMessage(null);
+    if (mpMode === 'change' && !mpCurrent) {
+      setMpError(t('errEnterCurrentMasterPw'));
+      return;
+    }
     if (!mpNew) {
       setMpError(t('errEnterNewMasterPw'));
       return;
@@ -602,7 +651,11 @@ export const SettingsModal: React.FC = () => {
     }
     setMpBusy(true);
     try {
-      await setMasterPassword(mpNew, mpMode === 'change' ? mpCurrent : null);
+      await setMasterKeyMode(
+        'vault',
+        mpNew,
+        mpMode === 'change' ? mpCurrent : null
+      );
       closeMpForm();
       setMpStatusMessage(
         mpMode === 'change' ? t('msgMasterPwChanged') : t('msgMasterPwEnabled')
@@ -623,9 +676,16 @@ export const SettingsModal: React.FC = () => {
     }
     setMpBusy(true);
     try {
-      await disableMasterPassword(mpCurrent);
+      await setMasterKeyMode(mpTargetMode, null, mpCurrent);
       closeMpForm();
-      setMpStatusMessage(t('msgMasterPwDisabled'));
+      setMpStatusMessage(
+        t('masterKeyModeSwitchedMsg', {
+          mode:
+            mpTargetMode === 'convenience'
+              ? t('masterKeyModeConvenience')
+              : t('masterKeyModeDefault'),
+        })
+      );
     } catch (err: unknown) {
       setMpError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1475,7 +1535,7 @@ export const SettingsModal: React.FC = () => {
                     >
                       <div className="obsidian-setting-info">
                         <div className="obsidian-setting-name">
-                          {t('masterPwLabel')}
+                          {t('masterKeyModeTitle')}
                         </div>
                       </div>
                       <div className="obsidian-setting-control">
@@ -1484,11 +1544,13 @@ export const SettingsModal: React.FC = () => {
                             masterPasswordEnabled ? 'on' : ''
                           }`}
                         >
-                          {masterPasswordEnabled
-                            ? t('statusEnabled')
-                            : t('statusDisabledDefault')}
+                          {masterKeyMode === 'vault'
+                            ? t('masterKeyModeVault')
+                            : masterKeyMode === 'convenience'
+                              ? t('masterKeyModeConvenience')
+                              : t('masterKeyModeDefault')}
                         </span>
-                        {masterPasswordEnabled && mpMode === 'idle' && (
+                        {masterKeyMode === 'vault' && mpMode === 'idle' && (
                           <button
                             type="button"
                             className="btn-secondary"
@@ -1502,28 +1564,52 @@ export const SettingsModal: React.FC = () => {
                             {t('changeMasterPwBtn')}
                           </button>
                         )}
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={masterPasswordEnabled}
-                          className={`obsidian-switch ${
-                            masterPasswordEnabled ? 'on' : ''
-                          }`}
-                          onClick={() => {
-                            setMpStatusMessage(null);
-                            setMpError(null);
-                            if (!masterPasswordEnabled) {
-                              setMpMode(
-                                mpMode === 'enable' ? 'idle' : 'enable'
-                              );
-                            } else {
-                              setMpMode(
-                                mpMode === 'disable' ? 'idle' : 'disable'
-                              );
-                            }
-                          }}
-                        />
                       </div>
+                    </div>
+
+                    <div className="master-key-mode-list">
+                      {(
+                        [
+                          {
+                            id: 'default' as MasterKeyMode,
+                            label: t('masterKeyModeDefault'),
+                            desc: t('masterKeyModeDefaultDesc'),
+                          },
+                          {
+                            id: 'vault' as MasterKeyMode,
+                            label: t('masterKeyModeVault'),
+                            desc: t('masterKeyModeVaultDesc'),
+                          },
+                          {
+                            id: 'convenience' as MasterKeyMode,
+                            label: t('masterKeyModeConvenience'),
+                            desc: t('masterKeyModeConvenienceDesc'),
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = masterKeyMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={mpBusy}
+                            className={`master-key-mode-card ${
+                              selected ? 'active' : ''
+                            }`}
+                            onClick={() => void handleSelectMasterKeyMode(opt.id)}
+                          >
+                            <div className="master-key-mode-radio" />
+                            <div className="master-key-mode-body">
+                              <div className="master-key-mode-title">
+                                {opt.label}
+                              </div>
+                              <div className="master-key-mode-desc">
+                                {opt.desc}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
 
                     {mpStatusMessage && (
@@ -1596,7 +1682,7 @@ export const SettingsModal: React.FC = () => {
                     {mpMode === 'disable' && (
                       <div className="form-grid" style={{ marginTop: 4 }}>
                         <div className="form-field full">
-                          <label>{t('disableMasterPwHint')}</label>
+                          <label>{t('leaveVaultVerifyHint')}</label>
                           <input
                             type="password"
                             value={mpCurrent}
@@ -1626,13 +1712,13 @@ export const SettingsModal: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            className="btn-danger"
+                            className="btn-primary"
                             disabled={mpBusy}
                             onClick={() => void handleDisableMasterPassword()}
                           >
                             {mpBusy
                               ? t('processingBtn')
-                              : t('disableMasterPwBtn')}
+                              : t('confirmSwitchModeBtn')}
                           </button>
                         </div>
                       </div>
@@ -1703,7 +1789,7 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('updateCurrentVersionLabel')}: v
                         {updateResult?.current_version ??
-                          (appVersion || '0.10.2')}
+                          (appVersion || '0.10.3')}
                       </div>
                     </div>
                     <button

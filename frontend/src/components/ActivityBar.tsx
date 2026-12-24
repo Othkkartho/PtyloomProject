@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FolderOpen, FolderTree, Radio } from 'lucide-react';
+import { FolderTree, Radio } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { getViewsInZone, useAppStore } from '../store/useAppStore';
 import type { DockViewId, DockZone } from '../types';
@@ -18,11 +18,6 @@ const VIEW_META: Record<
     labelKey: 'viewBroadcast',
     shortcut: 'Ctrl+Shift+M',
     icon: ({ size = 18 }) => <Radio size={size} />,
-  },
-  sftp: {
-    labelKey: 'viewSftp',
-    shortcut: 'Ctrl+Shift+S',
-    icon: ({ size = 18 }) => <FolderOpen size={size} />,
   },
 };
 

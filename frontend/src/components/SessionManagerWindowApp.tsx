@@ -37,6 +37,7 @@ import {
   getValidParentFoldersForEdit,
   makeBookmarkRowKey,
   makeFolderRowKey,
+  resolveFallbackFolderAfterDeletion,
   resolveSessionManagerRows,
   sortSessionManagerItems,
   type SessionManagerDragPayload,
@@ -157,6 +158,7 @@ export const SessionManagerWindowApp: React.FC = () => {
 
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const tableContainerRef = useRef<HTMLDivElement | null>(null);
+  const lastBreadcrumbIdsRef = useRef<string[]>([]);
 
   const showError = useCallback((msg: string) => {
     setErrorToast(msg);
@@ -240,13 +242,32 @@ export const SessionManagerWindowApp: React.FC = () => {
     applyThemeCssVars(settings);
   }, [settings]);
 
-  // Reset currentFolderId if the active folder was deleted elsewhere
+  // Track active folder ancestor chain so deleting a nested folder navigates to its immediate parent
+  useEffect(() => {
+    if (
+      currentFolderId &&
+      bookmarkTree.folders.some((f) => f.id === currentFolderId)
+    ) {
+      lastBreadcrumbIdsRef.current = getFolderBreadcrumb(
+        bookmarkTree.folders,
+        currentFolderId
+      ).map((f) => f.id);
+    } else if (!currentFolderId) {
+      lastBreadcrumbIdsRef.current = [];
+    }
+  }, [currentFolderId, bookmarkTree.folders]);
+
+  // If the active folder is deleted, fall back to its nearest surviving ancestor (e.g. test3 -> test2)
   useEffect(() => {
     if (
       currentFolderId &&
       !bookmarkTree.folders.some((f) => f.id === currentFolderId)
     ) {
-      setCurrentFolderId(null);
+      const nextFolderId = resolveFallbackFolderAfterDeletion(
+        lastBreadcrumbIdsRef.current,
+        bookmarkTree.folders
+      );
+      setCurrentFolderId(nextFolderId);
     }
   }, [currentFolderId, bookmarkTree.folders]);
 
@@ -598,16 +619,12 @@ export const SessionManagerWindowApp: React.FC = () => {
 
   const openCreateFolder = useCallback(
     (parentId: string | null = currentFolderId) => {
-      if (getFolderDepth(parentId) >= 3) {
-        showError(t('folderMaxDepthError'));
-        return;
-      }
       setFolderNameInput('');
       setFolderParentInput(parentId ?? '');
       setFolderModalErr(null);
       setFolderModal({ mode: 'create', parentId });
     },
-    [currentFolderId, bookmarkTree.folders, showError, t]
+    [currentFolderId]
   );
 
   const openRenameFolder = useCallback((folder: Folder) => {
