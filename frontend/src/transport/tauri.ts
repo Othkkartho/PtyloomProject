@@ -17,6 +17,7 @@ import type {
   LocalFsEntry,
   LocalFsInfo,
   LocalUploadFile,
+  MasterKeyMode,
   MasterPasswordStatus,
   PasteBookmarkItemsRequest,
   PasteBookmarkItemsResult,
@@ -145,10 +146,11 @@ export class TauriTransport implements AppTransport {
 
   async importBookmarks(
     bundle: BookmarkExportBundle,
-    mode: ImportMode
+    mode: ImportMode,
+    vaultPassword?: string | null
   ): Promise<BookmarkImportResult> {
     return invoke<BookmarkImportResult>('import_bookmarks', {
-      req: { bundle, mode },
+      req: { bundle, mode, vault_password: vaultPassword ?? null },
     });
   }
 
@@ -195,6 +197,18 @@ export class TauriTransport implements AppTransport {
 
   async verifyMasterPassword(password: string): Promise<boolean> {
     return invoke<boolean>('verify_master_password', { password });
+  }
+
+  async setMasterKeyMode(
+    mode: MasterKeyMode,
+    newPassword?: string | null,
+    currentPassword?: string | null
+  ): Promise<MasterPasswordStatus> {
+    return invoke<MasterPasswordStatus>('set_master_key_mode', {
+      mode,
+      newPassword: newPassword ?? null,
+      currentPassword: currentPassword ?? null,
+    });
   }
 
   async setMasterPassword(
@@ -532,7 +546,10 @@ export class TauriTransport implements AppTransport {
       'toggle-bottom-panel',
       'toggle-view-bookmarks',
       'toggle-view-broadcast',
-      'toggle-view-sftp',
+      'open-active-sftp',
+      'font-size-increase',
+      'font-size-decrease',
+      'font-size-reset',
       'close-active-session',
       'app-close-requested',
     ];

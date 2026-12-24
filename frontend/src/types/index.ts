@@ -140,8 +140,25 @@ export interface PasteBookmarkItemsResult {
   bookmarks_affected: number;
 }
 
+export type MasterKeyMode = 'default' | 'vault' | 'convenience';
+
+export interface ExportVaultMetadata {
+  kdf: string;
+  cipher: string;
+  iterations: number;
+  salt_b64: string;
+  verifier_b64: string;
+}
+
+export interface EncryptedSecretPayload {
+  iv_b64: string;
+  ciphertext_b64: string;
+  mac_b64: string;
+}
+
 export interface ExportedBookmark extends Bookmark {
   secret?: string;
+  encrypted_secret?: EncryptedSecretPayload;
 }
 
 export interface BookmarkExportBundle {
@@ -149,6 +166,7 @@ export interface BookmarkExportBundle {
   exported_at: string;
   folders: Folder[];
   bookmarks: ExportedBookmark[];
+  vault?: ExportVaultMetadata;
 }
 
 export type ImportMode = 'new_folder' | 'merge' | 'replace';
@@ -198,6 +216,7 @@ export interface AppSettings {
   scrollback: number;
   confirm_on_close?: boolean;
   master_password_enabled?: boolean;
+  master_key_mode?: MasterKeyMode;
   language: AppLanguage;
   copy_on_select: boolean;
   right_click_paste: boolean;
@@ -259,17 +278,37 @@ export interface SavedTabItem {
   root: SavedSplitNode;
 }
 
+export interface SavedWorkspaceGroup {
+  id: string;
+  tabs: SavedPaneNode[];
+  active_tab_id: string | null;
+}
+
+export type SavedWorkspaceNode =
+  | ({ type: 'group' } & SavedWorkspaceGroup)
+  | {
+      type: 'split';
+      id: string;
+      direction: SplitDirection;
+      ratio: number;
+      first: SavedWorkspaceNode;
+      second: SavedWorkspaceNode;
+    };
+
 export interface WorkspaceState {
   layout: LayoutState;
   tabs: SavedTabItem[];
   active_tab_id: string | null;
   active_pane_id: string | null;
+  workspace_tree?: SavedWorkspaceNode | null;
+  active_group_id?: string | null;
 }
 
 export interface MasterPasswordStatus {
   enabled: boolean;
   configured: boolean;
   unlocked: boolean;
+  mode?: MasterKeyMode;
 }
 
 export type RemoteOsKind = 'linux' | 'windows' | 'macos' | 'unknown';
@@ -371,11 +410,12 @@ export type SplitDirection = 'horizontal' | 'vertical';
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
 export type BroadcastMode = 'all' | 'visible' | 'selected';
 export type DockZone = 'left' | 'right' | 'bottom';
-export type DockViewId = 'bookmarks' | 'broadcast' | 'sftp';
+export type DockViewId = 'bookmarks' | 'broadcast';
 
 export type DragPayload =
   | { kind: 'pane'; tabId: string; paneId: string }
   | { kind: 'tab'; tabId: string }
+  | { kind: 'session-tab'; groupId: string; tabId: string }
   | { kind: 'bookmark'; bookmark: Bookmark; bookmarks?: Bookmark[] }
   | { kind: 'folder'; folder: Folder }
   | { kind: 'dock-view'; viewId: DockViewId };
@@ -457,7 +497,10 @@ export type HostMenuEvent =
   | 'toggle-bottom-panel'
   | 'toggle-view-bookmarks'
   | 'toggle-view-broadcast'
-  | 'toggle-view-sftp'
+  | 'open-active-sftp'
+  | 'font-size-increase'
+  | 'font-size-decrease'
+  | 'font-size-reset'
   | 'close-active-session'
   | 'app-close-requested';
 

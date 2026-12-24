@@ -15,6 +15,7 @@ import type {
   LocalFsEntry,
   LocalFsInfo,
   LocalUploadFile,
+  MasterKeyMode,
   MasterPasswordStatus,
   PasteBookmarkItemsRequest,
   PasteBookmarkItemsResult,
@@ -65,7 +66,8 @@ export interface AppTransport {
   exportBookmarks(includeSecrets: boolean): Promise<BookmarkExportBundle>;
   importBookmarks(
     bundle: BookmarkExportBundle,
-    mode: ImportMode
+    mode: ImportMode,
+    vaultPassword?: string | null
   ): Promise<BookmarkImportResult>;
   buildConfigFromBookmark(bookmarkId: string, size: TerminalSize): Promise<SessionConfig>;
   getSettings(): Promise<AppSettings>;
@@ -76,6 +78,11 @@ export interface AppTransport {
   saveWorkspaceState(workspace: WorkspaceState): Promise<void>;
   getMasterPasswordStatus(): Promise<MasterPasswordStatus>;
   verifyMasterPassword(password: string): Promise<boolean>;
+  setMasterKeyMode(
+    mode: MasterKeyMode,
+    newPassword?: string | null,
+    currentPassword?: string | null
+  ): Promise<MasterPasswordStatus>;
   setMasterPassword(newPassword: string, currentPassword?: string | null): Promise<void>;
   disableMasterPassword(currentPassword: string): Promise<void>;
 

@@ -15,6 +15,7 @@ import type {
   LocalFsEntry,
   LocalFsInfo,
   LocalUploadFile,
+  MasterKeyMode,
   MasterPasswordStatus,
   PasteBookmarkItemsRequest,
   PasteBookmarkItemsResult,
@@ -163,6 +164,10 @@ export class DemoPreviewTransport implements AppTransport {
   private remoteEntries = new Map<string, SftpEntry>(
     INITIAL_REMOTE_ENTRIES.map((e) => [e.name, e])
   );
+  private folders: Folder[] = [...DEMO_FOLDERS];
+  private bookmarks: Bookmark[] = [...DEMO_BOOKMARKS];
+  private masterKeyMode: MasterKeyMode = 'default';
+  private vaultPassword: string | null = null;
   private settings: AppSettings = {
     theme: 'tokyo-night',
     font_family: "'Cascadia Code', 'JetBrains Mono', monospace",
@@ -173,6 +178,7 @@ export class DemoPreviewTransport implements AppTransport {
     scrollback: 5000,
     confirm_on_close: true,
     master_password_enabled: false,
+    master_key_mode: 'default',
     language: 'ko',
     copy_on_select: true,
     right_click_paste: true,
@@ -219,12 +225,38 @@ export class DemoPreviewTransport implements AppTransport {
   async resetSavedSessions(): Promise<void> {}
 
   async listBookmarkTree(): Promise<BookmarkTree> {
-    return { folders: DEMO_FOLDERS, bookmarks: DEMO_BOOKMARKS };
+    return { folders: [...this.folders], bookmarks: [...this.bookmarks] };
   }
-  async upsertFolder(): Promise<void> {}
-  async deleteFolder(): Promise<void> {}
-  async upsertBookmark(): Promise<void> {}
-  async deleteBookmark(): Promise<void> {}
+  async upsertFolder(folder: Folder): Promise<void> {
+    const idx = this.folders.findIndex((f) => f.id === folder.id);
+    if (idx >= 0) this.folders[idx] = { ...folder };
+    else this.folders.push({ ...folder });
+  }
+  async deleteFolder(id: string): Promise<void> {
+    const removeIds = new Set<string>([id]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of this.folders) {
+        if (f.parent_id && removeIds.has(f.parent_id) && !removeIds.has(f.id)) {
+          removeIds.add(f.id);
+          changed = true;
+        }
+      }
+    }
+    this.folders = this.folders.filter((f) => !removeIds.has(f.id));
+    this.bookmarks = this.bookmarks.filter(
+      (b) => !b.folder_id || !removeIds.has(b.folder_id)
+    );
+  }
+  async upsertBookmark(bm: Bookmark): Promise<void> {
+    const idx = this.bookmarks.findIndex((b) => b.id === bm.id);
+    if (idx >= 0) this.bookmarks[idx] = { ...bm };
+    else this.bookmarks.push({ ...bm });
+  }
+  async deleteBookmark(id: string): Promise<void> {
+    this.bookmarks = this.bookmarks.filter((b) => b.id !== id);
+  }
   async updateBookmarkEncoding(): Promise<void> {}
   async reorderBookmarkTree(): Promise<void> {}
   async pasteBookmarkItems(
@@ -243,12 +275,30 @@ export class DemoPreviewTransport implements AppTransport {
     );
   }
   async connectBookmarksFromWindow(): Promise<void> {}
-  async exportBookmarks(): Promise<BookmarkExportBundle> {
+  async exportBookmarks(includeSecrets: boolean): Promise<BookmarkExportBundle> {
+    if (includeSecrets && this.masterKeyMode === 'vault') {
+      return {
+        version: 2,
+        exported_at: new Date().toISOString(),
+        folders: [...this.folders],
+        bookmarks: this.bookmarks.map((b) => ({
+          ...b,
+          encrypted_secret: { iv_b64: 'ZGVtbw==', ciphertext_b64: 'ZGVtbw==', mac_b64: 'ZGVtbw==' },
+        })),
+        vault: {
+          kdf: 'pbkdf2-sha512',
+          cipher: 'aes-256-cbc',
+          iterations: 200000,
+          salt_b64: 'ZGVtbw==',
+          verifier_b64: 'ZGVtbw==',
+        },
+      };
+    }
     return {
       version: 1,
       exported_at: new Date().toISOString(),
-      folders: DEMO_FOLDERS,
-      bookmarks: DEMO_BOOKMARKS,
+      folders: [...this.folders],
+      bookmarks: [...this.bookmarks],
     };
   }
   async importBookmarks(): Promise<BookmarkImportResult> {
@@ -308,14 +358,14 @@ export class DemoPreviewTransport implements AppTransport {
   async getWorkspaceState(): Promise<WorkspaceState> {
     return {
       layout: {
-        view_zone: { bookmarks: 'left', broadcast: 'bottom', sftp: 'bottom' },
+        view_zone: { bookmarks: 'left', broadcast: 'bottom' },
         left_open: true,
         left_active_view: 'bookmarks',
         left_width: 265,
         right_open: false,
         right_active_view: null,
         right_width: 260,
-        bottom_open: true,
+        bottom_open: false,
         bottom_active_view: 'broadcast',
         bottom_height: 150,
         broadcast_mode: 'visible',
@@ -393,13 +443,39 @@ export class DemoPreviewTransport implements AppTransport {
   }
   async saveWorkspaceState(): Promise<void> {}
   async getMasterPasswordStatus(): Promise<MasterPasswordStatus> {
-    return { enabled: false, configured: false, unlocked: true };
+    return {
+      enabled: this.masterKeyMode === 'vault',
+      configured: this.masterKeyMode === 'vault' && Boolean(this.vaultPassword),
+      unlocked: true,
+      mode: this.masterKeyMode,
+    };
   }
-  async verifyMasterPassword(): Promise<boolean> {
-    return true;
+  async verifyMasterPassword(password: string): Promise<boolean> {
+    return !this.vaultPassword || password === this.vaultPassword;
   }
-  async setMasterPassword(): Promise<void> {}
-  async disableMasterPassword(): Promise<void> {}
+  async setMasterKeyMode(
+    mode: MasterKeyMode,
+    newPassword?: string | null,
+    currentPassword?: string | null
+  ): Promise<MasterPasswordStatus> {
+    if (this.masterKeyMode === 'vault' && this.vaultPassword && currentPassword !== this.vaultPassword) {
+      throw new Error('현재 마스터 패스워드가 일치하지 않습니다.');
+    }
+    this.masterKeyMode = mode;
+    this.vaultPassword = mode === 'vault' ? newPassword ?? this.vaultPassword : null;
+    this.settings = {
+      ...this.settings,
+      master_key_mode: mode,
+      master_password_enabled: mode === 'vault',
+    };
+    return this.getMasterPasswordStatus();
+  }
+  async setMasterPassword(newPassword: string, currentPassword?: string | null): Promise<void> {
+    await this.setMasterKeyMode('vault', newPassword, currentPassword);
+  }
+  async disableMasterPassword(currentPassword: string): Promise<void> {
+    await this.setMasterKeyMode('default', null, currentPassword);
+  }
   async listSystemFonts(): Promise<import('../types').SystemFontInfo[]> {
     return [
       { family: 'Cascadia Code' },
@@ -549,7 +625,7 @@ export class DemoPreviewTransport implements AppTransport {
     return '';
   }
   async getAppVersion(): Promise<string> {
-    return '0.10.2';
+    return '0.10.3';
   }
   async openExternalUrl(url: string): Promise<void> {
     window.open(url, '_blank', 'noopener,noreferrer');

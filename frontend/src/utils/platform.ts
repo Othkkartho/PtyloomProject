@@ -41,10 +41,16 @@ export function isAppShortcutEvent(
   if (!e.altKey && !e.shiftKey) {
     if (
       e.key === ',' ||
+      e.key === '0' ||
+      e.key === '-' ||
+      e.key === '=' ||
+      e.key === '+' ||
+      e.key === '_' ||
       e.key === 'ArrowUp' ||
       e.key === 'ArrowDown' ||
       e.key === 'ArrowLeft' ||
       e.key === 'ArrowRight' ||
+      upper === 'O' ||
       upper === 'W' ||
       upper === 'B' ||
       upper === 'J'
@@ -54,6 +60,8 @@ export function isAppShortcutEvent(
   }
   if (!e.altKey && e.shiftKey) {
     if (
+      e.key === '+' ||
+      e.key === '_' ||
       upper === 'T' ||
       upper === 'E' ||
       upper === 'D' ||

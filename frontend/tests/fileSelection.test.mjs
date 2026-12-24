@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  clampMarqueeRect,
   computeClickSelection,
   computeMarqueeSelection,
   rectsIntersect,
@@ -119,4 +120,26 @@ test('marquee selection computes intersecting rows and supports additive selecti
     new Set()
   );
   assert.deepEqual([...rightColMarquee], ['/a.txt', '/b.txt', '/c.txt']);
+});
+
+test('clampMarqueeRect prevents dragging past container bounds', () => {
+  const clamped = clampMarqueeRect(100, 120, 9999, 9999, 500, 400);
+  assert.deepEqual(clamped, {
+    left: 100,
+    top: 120,
+    right: 500,
+    bottom: 400,
+    width: 400,
+    height: 280,
+  });
+
+  const negative = clampMarqueeRect(50, 60, -200, -150, 500, 400);
+  assert.deepEqual(negative, {
+    left: 0,
+    top: 0,
+    right: 50,
+    bottom: 60,
+    width: 50,
+    height: 60,
+  });
 });
