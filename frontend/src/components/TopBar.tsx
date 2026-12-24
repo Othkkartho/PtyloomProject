@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, FolderOpen, Info, Plus, Settings, Zap } from 'lucide-react';
+import { BookOpen, FolderOpen, Info, Settings, Zap } from 'lucide-react';
 import iconDark from '../assets/icon-dark.png';
 import iconLight from '../assets/icon-light.png';
 import { useI18n } from '../i18n';
@@ -79,7 +79,6 @@ export const TopBar: React.FC = () => {
     leftOpen,
     rightOpen,
     bottomOpen,
-    openLocalTab,
     openQuickSshModal,
     settings,
     transport,
@@ -99,13 +98,6 @@ export const TopBar: React.FC = () => {
           <img src={appIconSrc} alt="Ptyloom" className="brand-app-icon" />
           <span>Ptyloom</span>
         </div>
-        <button
-          className="icon-btn"
-          onClick={openLocalTab}
-          title={formatShortcutLabel(t('newLocalTabTooltip'))}
-        >
-          <Plus size={15} />
-        </button>
       </div>
 
       <div className="topbar-actions">

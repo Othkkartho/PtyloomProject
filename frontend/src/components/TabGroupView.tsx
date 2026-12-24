@@ -402,7 +402,12 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
       </div>
 
       <div
-        className="group-body"
+        className={`group-body ${
+          draggingItem?.kind === 'session-tab' ||
+          draggingItem?.kind === 'bookmark'
+            ? 'drag-active'
+            : ''
+        }`}
         onDragEnter={(e) => {
           const payload = draggingItem ?? useAppStore.getState().draggingItem;
           const checkPayload = toDropCheckPayload(payload);
@@ -474,8 +479,8 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
         ) : null}
 
         {bodyDropZone && (
-          <div className={`drop-zone-overlay zone-${bodyDropZone} allowed`}>
-            <span className="drop-zone-label">{zoneLabel[bodyDropZone]}</span>
+          <div className={`drop-overlay zone-${bodyDropZone} allowed`}>
+            <span>{zoneLabel[bodyDropZone]}</span>
           </div>
         )}
       </div>

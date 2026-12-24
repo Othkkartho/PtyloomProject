@@ -1165,36 +1165,18 @@ export const Sidebar: React.FC = () => {
               <div className="context-menu-title">
                 {t('contextFolderPrefix', { name: contextMenu.folder.name })}
               </div>
-              {(() => {
-                const ctxMaxDepth = getFolderDepth(contextMenu.folder.id) >= 3;
-                return (
-                  <span
-                    title={ctxMaxDepth ? undefined : t('addSubfolderTooltip')}
-                    style={{ display: 'flex' }}
-                    onMouseEnter={ctxMaxDepth ? showMaxDepthTooltip : undefined}
-                    onMouseLeave={ctxMaxDepth ? hideMaxDepthTooltip : undefined}
-                  >
-                    <button
-                      className="context-menu-item"
-                      style={{
-                        width: '100%',
-                        opacity: ctxMaxDepth ? 0.4 : 1,
-                        cursor: ctxMaxDepth ? 'not-allowed' : 'pointer',
-                      }}
-                      disabled={ctxMaxDepth}
-                      onClick={() => {
-                        const targetId = contextMenu.folder.id;
-                        setContextMenu(null);
-                        hideMaxDepthTooltip();
-                        handleAddFolder(targetId);
-                      }}
-                    >
-                      <FolderPlus size={13} />
-                      <span>{t('addSubfolderTooltip')}</span>
-                    </button>
-                  </span>
-                );
-              })()}
+              <button
+                className="context-menu-item"
+                onClick={() => {
+                  const targetId = contextMenu.folder.id;
+                  setContextMenu(null);
+                  hideMaxDepthTooltip();
+                  handleAddFolder(targetId);
+                }}
+              >
+                <FolderPlus size={13} />
+                <span>{t('addSubfolderTooltip')}</span>
+              </button>
               <button
                 className="context-menu-item"
                 onClick={() => {

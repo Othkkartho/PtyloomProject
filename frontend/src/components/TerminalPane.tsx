@@ -88,6 +88,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     draggingItem !== null &&
     (draggingItem.kind === 'pane' ||
       draggingItem.kind === 'tab' ||
+      draggingItem.kind === 'session-tab' ||
       draggingItem.kind === 'bookmark');
 
   useEffect(() => {

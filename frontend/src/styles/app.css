@@ -1067,13 +1067,10 @@ textarea:focus {
 }
 
 .sftp-name-cell {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  max-width: 100%;
-  padding: 2px 6px;
-  border-radius: 4px;
 }
 
 .sftp-name-text {
@@ -2701,7 +2698,7 @@ textarea:focus {
   cursor: pointer;
 }
 
-.sftp-table tbody td[data-name-cell='true']:hover .sftp-name-cell {
+.sftp-table tbody td[data-name-cell='true']:hover {
   background: rgba(122, 162, 247, 0.14);
 }
 
@@ -2714,15 +2711,15 @@ textarea:focus {
   cursor: pointer;
 }
 
-/* Highlight ONLY the filename chip, never the entire row */
+/* Highlight the entire filename column cell (selectable range) */
 .sftp-row-selected,
 .sftp-table tbody tr.sftp-row-selected,
 .sftp-table tbody tr.sftp-row-selected td {
   background: transparent;
 }
 
-.sftp-table tbody tr.sftp-row-selected td[data-name-cell='true'] .sftp-name-cell {
-  background: rgba(122, 162, 247, 0.3);
+.sftp-table tbody tr.sftp-row-selected td[data-name-cell='true'] {
+  background: rgba(122, 162, 247, 0.28);
   color: var(--text-primary);
 }
 
@@ -3463,6 +3460,10 @@ textarea:focus {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.group-body.drag-active .pane-xterm {
+  pointer-events: none;
 }
 
 .tab-status-dot {
