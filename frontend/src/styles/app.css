@@ -486,7 +486,32 @@ textarea:focus {
 }
 
 .sidebar-tree .row-actions {
+  position: sticky;
+  right: 0;
+  margin-left: auto;
   flex-shrink: 0;
+  padding-left: 8px;
+  background: var(--bg-surface);
+  border-radius: 0 6px 6px 0;
+  box-shadow: -6px 0 8px -4px var(--bg-surface);
+}
+
+.sidebar-tree .folder-row:hover .row-actions,
+.sidebar-tree .bookmark-row:hover .row-actions {
+  background: var(--bg-elevated);
+  box-shadow: -6px 0 8px -4px var(--bg-elevated);
+  opacity: 1;
+}
+
+.sidebar-tree .bookmark-row.selected .row-actions {
+  background: var(--bg-elevated);
+  background: color-mix(in srgb, var(--bg-surface) 78%, var(--accent) 22%);
+  box-shadow: -6px 0 8px -4px color-mix(in srgb, var(--bg-surface) 78%, var(--accent) 22%);
+}
+
+.sidebar-tree .bookmark-row.selected:hover .row-actions {
+  background: color-mix(in srgb, var(--bg-surface) 72%, var(--accent) 28%);
+  box-shadow: -6px 0 8px -4px color-mix(in srgb, var(--bg-surface) 72%, var(--accent) 28%);
 }
 
 .folder-block {
