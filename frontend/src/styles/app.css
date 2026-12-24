@@ -460,8 +460,33 @@ textarea:focus {
 
 .sidebar-tree {
   flex: 1;
-  overflow-y: auto;
+  overflow: auto;
   padding: 4px 6px 16px;
+}
+
+.sidebar-tree-content {
+  min-width: 100%;
+  width: max-content;
+}
+
+.sidebar-tree .folder-row,
+.sidebar-tree .bookmark-row {
+  width: 100%;
+}
+
+.sidebar-tree .row-main {
+  min-width: auto;
+  flex: 1 0 auto;
+}
+
+.sidebar-tree .row-label {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.sidebar-tree .row-actions {
+  flex-shrink: 0;
 }
 
 .folder-block {

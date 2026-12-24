@@ -1099,7 +1099,11 @@ export const Sidebar: React.FC = () => {
           }
         }}
         onClick={(e) => {
-          if (e.target === e.currentTarget) {
+          const target = e.target as HTMLElement;
+          if (
+            e.target === e.currentTarget ||
+            target.classList.contains('sidebar-tree-content')
+          ) {
             setSelectedBookmarkIds(new Set());
             setBookmarkAnchorId(null);
           }
@@ -1137,8 +1141,12 @@ export const Sidebar: React.FC = () => {
           setContextMenu({ kind: 'root', x: e.clientX, y: e.clientY });
         }}
       >
-        {rootFolders.map((f) => renderFolder(f, new Set()))}
-        {rootBookmarks.map(renderBookmark)}
+        {(rootFolders.length > 0 || rootBookmarks.length > 0) && (
+          <div className="sidebar-tree-content">
+            {rootFolders.map((f) => renderFolder(f, new Set()))}
+            {rootBookmarks.map(renderBookmark)}
+          </div>
+        )}
 
         {bookmarkTree.folders.length === 0 && filteredBookmarks.length === 0 && (
           <div style={{ padding: 12, color: 'var(--text-muted)', fontSize: 12 }}>
