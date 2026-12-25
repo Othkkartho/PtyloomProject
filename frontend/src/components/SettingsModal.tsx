@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Download,
   FolderOpen,
+  Keyboard,
   Palette,
   Pencil,
   Plus,
@@ -14,6 +17,22 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  DEFAULT_SHORTCUTS_MAP,
+  SHORTCUT_ACTIONS,
+  findShortcutConflict,
+  keyboardEventToShortcut,
+  validateShortcutsNoDuplicates,
+} from '../utils/keybindings';
+import { isMacPlatform } from '../utils/platform';
+import { SEARCH_ENGINE_PRESETS } from '../utils/searchEngine';
+import {
+  DEFAULT_TOOLBAR_BUTTONS,
+  TOOLBAR_BUTTON_CATALOG,
+  moveToolbarButton,
+  resolveVisibleToolbarButtons,
+  toggleToolbarButton,
+} from '../utils/toolbarConfig';
 import { useI18n, type MessageKey } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import {
@@ -42,7 +61,13 @@ import {
 import { CustomThemeModal } from './CustomThemeModal';
 import { SearchableComboBox } from './SearchableComboBox';
 
-type SettingsTab = 'general' | 'appearance' | 'terminal' | 'security' | 'updates';
+type SettingsTab =
+  | 'general'
+  | 'appearance'
+  | 'terminal'
+  | 'keybindings'
+  | 'security'
+  | 'updates';
 
 interface SettingsCategoryMeta {
   id: SettingsTab;
@@ -73,6 +98,11 @@ const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
     id: 'terminal',
     labelKey: 'tabTerminal',
     icon: ({ size = 15 }) => <Terminal size={size} />,
+  },
+  {
+    id: 'keybindings',
+    labelKey: 'tabKeybindings',
+    icon: ({ size = 15 }) => <Keyboard size={size} />,
   },
   {
     id: 'security',
@@ -209,6 +239,111 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
     descKey: 'updateSectionDesc',
     keywords: ['update', 'version', 'release', '업데이트', '버전'],
   },
+  {
+    id: 'non-ascii-font',
+    category: 'appearance',
+    titleKey: 'fieldNonAsciiFont',
+    descKey: 'fieldNonAsciiFontDesc',
+    keywords: ['non-ascii', 'korean', 'cjk', 'hangul', '한글', '비ascii', '글꼴'],
+  },
+  {
+    id: 'ligatures',
+    category: 'appearance',
+    titleKey: 'fieldLigatures',
+    descKey: 'fieldLigaturesDesc',
+    keywords: ['ligature', '합자', 'font'],
+  },
+  {
+    id: 'color-emoji',
+    category: 'appearance',
+    titleKey: 'fieldColorEmoji',
+    descKey: 'fieldColorEmojiDesc',
+    keywords: ['emoji', 'color', '이모지', '컬러'],
+  },
+  {
+    id: 'cursor-color',
+    category: 'appearance',
+    titleKey: 'fieldCursorColor',
+    descKey: 'fieldCursorColorDesc',
+    keywords: ['cursor', 'color', '커서', '색'],
+  },
+  {
+    id: 'toolbar-buttons',
+    category: 'appearance',
+    titleKey: 'fieldToolbarButtons',
+    descKey: 'fieldToolbarButtonsDesc',
+    keywords: ['toolbar', 'button', '도구 모음', '표준 단추'],
+  },
+  {
+    id: 'status-bar',
+    category: 'appearance',
+    titleKey: 'fieldShowStatusBar',
+    descKey: 'fieldShowStatusBarDesc',
+    keywords: ['status bar', 'traffic', 'lock', '상태 표시줄', '트래픽', '자물쇠'],
+  },
+  {
+    id: 'quick-cmd-bar',
+    category: 'appearance',
+    titleKey: 'fieldShowQuickCommandBar',
+    descKey: 'fieldShowQuickCommandBarDesc',
+    keywords: ['quick command', 'snippet', '빠른 명령'],
+  },
+  {
+    id: 'line-height',
+    category: 'terminal',
+    titleKey: 'fieldLineHeight',
+    descKey: 'fieldLineHeightDesc',
+    keywords: ['line height', 'spacing', '줄 간격'],
+  },
+  {
+    id: 'terminal-padding',
+    category: 'terminal',
+    titleKey: 'fieldTerminalPadding',
+    descKey: 'fieldTerminalPaddingDesc',
+    keywords: ['padding', 'margin', '여백'],
+  },
+  {
+    id: 'ctrl-cv',
+    category: 'terminal',
+    titleKey: 'fieldCtrlCV',
+    descKey: 'fieldCtrlCVDesc',
+    keywords: ['ctrl+c', 'ctrl+v', 'copy', 'paste', '복사', '붙여넣기'],
+  },
+  {
+    id: 'search-engine',
+    category: 'terminal',
+    titleKey: 'fieldSearchEngine',
+    descKey: 'fieldSearchEngineDesc',
+    keywords: ['search engine', 'google', 'web', '검색 엔진'],
+  },
+  {
+    id: 'highlights',
+    category: 'terminal',
+    titleKey: 'fieldHighlights',
+    descKey: 'fieldHighlightsDesc',
+    keywords: ['highlight', 'keyword', 'color', '하이라이트', '키워드'],
+  },
+  {
+    id: 'task-progress',
+    category: 'terminal',
+    titleKey: 'fieldTaskProgressDefault',
+    descKey: 'fieldTaskProgressDefaultDesc',
+    keywords: ['progress', 'notification', '진행률', '알림'],
+  },
+  {
+    id: 'paste-delay',
+    category: 'terminal',
+    titleKey: 'fieldPasteDelayEnabled',
+    descKey: 'fieldPasteDelayEnabledDesc',
+    keywords: ['delay', 'paste', 'chunk', '지연 전송'],
+  },
+  {
+    id: 'keybindings',
+    category: 'keybindings',
+    titleKey: 'tabKeybindings',
+    descKey: 'keybindingsDesc',
+    keywords: ['shortcut', 'keybinding', 'hotkey', '단축키', '키 매핑'],
+  },
 ];
 
 let cachedMeasureCtx: CanvasRenderingContext2D | null = null;
@@ -258,11 +393,16 @@ export const SettingsModal: React.FC = () => {
     resetTerminalSettings,
     setMasterKeyMode,
     resetSavedSessions,
+    setHighlightModalOpen,
+    setKeybindCapturing,
     isStoreManaged,
     availableUpdate,
     setAvailableUpdate,
   } = useAppStore();
   void availableUpdate;
+
+  const [capturingActionId, setCapturingActionId] = useState<string | null>(null);
+  const [keybindError, setKeybindError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [searchQuery, setSearchQuery] = useState('');
@@ -273,6 +413,7 @@ export const SettingsModal: React.FC = () => {
 
   const highlightTimerRef = useRef<number | undefined>(undefined);
   const wasOpenRef = useRef(false);
+  const settingsContentRef = useRef<HTMLDivElement | null>(null);
   const sftpDefaultLabelRef = useRef<HTMLSpanElement | null>(null);
   const [sftpDefaultLabelWidth, setSftpDefaultLabelWidth] = useState(0);
 
@@ -338,18 +479,68 @@ export const SettingsModal: React.FC = () => {
     setUpdateError(null);
     setUpdateChecking(false);
     setUpdateInstalling(false);
+    setCapturingActionId(null);
+    setKeybindError(null);
+    setKeybindCapturing(false);
     void loadSystemFonts();
     void transport
       .getAppVersion()
       .then(setAppVersion)
-      .catch(() => setAppVersion('0.10.3'));
-  }, [settingsOpen, loadSystemFonts, transport]);
+      .catch(() => setAppVersion('0.11.0'));
+  }, [settingsOpen, loadSystemFonts, transport, setKeybindCapturing]);
+
+  useEffect(() => {
+    setKeybindCapturing(capturingActionId !== null);
+    return () => setKeybindCapturing(false);
+  }, [capturingActionId, setKeybindCapturing]);
+
+  useEffect(() => {
+    if (settingsContentRef.current) {
+      settingsContentRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (!settingsOpen || !capturingActionId) return;
+    const onCaptureKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setCapturingActionId(null);
+        setKeybindError(null);
+        return;
+      }
+      const recorded = keyboardEventToShortcut(e, isMacPlatform());
+      if (!recorded) return;
+      const conflictId = findShortcutConflict(
+        draft.shortcuts,
+        capturingActionId,
+        recorded
+      );
+      if (conflictId) {
+        const meta = SHORTCUT_ACTIONS.find((a) => a.id === conflictId);
+        const actionName = meta ? t(meta.labelKey as MessageKey) : conflictId;
+        setKeybindError(
+          t('keybindingConflictErr', { binding: recorded, action: actionName })
+        );
+        return;
+      }
+      setKeybindError(null);
+      setDraft((prev) => ({
+        ...prev,
+        shortcuts: { ...prev.shortcuts, [capturingActionId]: recorded },
+      }));
+      setCapturingActionId(null);
+    };
+    window.addEventListener('keydown', onCaptureKey, true);
+    return () => window.removeEventListener('keydown', onCaptureKey, true);
+  }, [settingsOpen, capturingActionId, draft.shortcuts, t]);
 
   useEffect(() => {
     if (!settingsOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (customModalOpen) return;
+        if (customModalOpen || capturingActionId) return;
         if (resetDefaultsConfirmOpen) {
           setResetDefaultsConfirmOpen(false);
         } else if (resetModalOpen) {
@@ -710,11 +901,38 @@ export const SettingsModal: React.FC = () => {
   };
 
   const saveAndClose = async () => {
+    const dupCheck = validateShortcutsNoDuplicates(draft.shortcuts);
+    if (!dupCheck.valid) {
+      setActiveTab('keybindings');
+      const meta = SHORTCUT_ACTIONS.find((a) => a.id === dupCheck.duplicateA);
+      setKeybindError(
+        t('keybindingConflictErr', {
+          binding: dupCheck.binding ?? '',
+          action: meta ? t(meta.labelKey as MessageKey) : dupCheck.duplicateA ?? '',
+        })
+      );
+      return;
+    }
     const clampedFontSize = Math.min(
       48,
       Math.max(8, Number(draft.font_size) || 14)
     );
-    await updateSettings({ ...draft, font_size: clampedFontSize });
+    const clampedLineHeight = Math.min(
+      2.5,
+      Math.max(1.0, Number(draft.line_height ?? 1.0) || 1.0)
+    );
+    const clampedPadding = Math.min(
+      40,
+      Math.max(0, Math.round(Number(draft.terminal_padding ?? 6)))
+    );
+    setCapturingActionId(null);
+    setKeybindCapturing(false);
+    await updateSettings({
+      ...draft,
+      font_size: clampedFontSize,
+      line_height: clampedLineHeight,
+      terminal_padding: clampedPadding,
+    });
     setSettingsOpen(false);
   };
 
@@ -724,6 +942,9 @@ export const SettingsModal: React.FC = () => {
     <div className="modal-backdrop">
       <div
         className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('settingsTitle')}
         style={{ width: 'min(880px, 95vw)', height: 'min(640px, 88vh)' }}
       >
         <div className="modal-header">
@@ -822,7 +1043,7 @@ export const SettingsModal: React.FC = () => {
             )}
           </aside>
 
-          <div className="obsidian-settings-content">
+          <div ref={settingsContentRef} className="obsidian-settings-content">
             {resetDefaultsDone && (
               <div
                 className="manual-tip"
@@ -1077,14 +1298,287 @@ export const SettingsModal: React.FC = () => {
                     <div
                       className="font-sample-preview"
                       style={{
-                        fontFamily: draft.font_family,
+                        fontFamily: draft.non_ascii_font_family
+                          ? `"${extractPrimaryFontName(draft.font_family)}", "${extractPrimaryFontName(draft.non_ascii_font_family)}", monospace`
+                          : draft.font_family,
                         fontSize: Math.min(
                           22,
                           Math.max(11, draft.font_size || 14)
                         ),
                       }}
                     >
-                      0123456789 ABCDEFG abcdefg != =&gt; -&gt; {'{}'} [] ()
+                      0123456789 ABCDEFG != =&gt; -&gt; 한글 日本語 🚀
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-non-ascii-font"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'non-ascii-font' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">
+                        {t('fieldNonAsciiFont')}
+                      </div>
+                      <div className="obsidian-setting-desc">
+                        {t('fieldNonAsciiFontDesc')}
+                      </div>
+                    </div>
+                    <div className="obsidian-setting-control" style={{ width: 250 }}>
+                      <SearchableComboBox
+                        options={[
+                          { value: '', label: t('fieldNonAsciiFontAuto') },
+                          ...fontComboOptions,
+                        ]}
+                        value={draft.non_ascii_font_family || ''}
+                        displayLabel={
+                          draft.non_ascii_font_family
+                            ? extractPrimaryFontName(draft.non_ascii_font_family)
+                            : t('fieldNonAsciiFontAuto')
+                        }
+                        onChange={(val) =>
+                          setDraft({
+                            ...draft,
+                            non_ascii_font_family: val,
+                          })
+                        }
+                        searchPlaceholder={t('fontSearchPlaceholder')}
+                        emptyText={t('noMatchingFonts')}
+                        loading={systemFontsLoading}
+                        loadingText={t('loadingFonts')}
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-ligatures"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'ligatures' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldLigatures')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldLigaturesDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(draft.ligatures)}
+                        className={`obsidian-switch ${draft.ligatures ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({ ...draft, ligatures: !draft.ligatures })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-color-emoji"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'color-emoji' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldColorEmoji')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldColorEmojiDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.color_emoji !== false}
+                        className={`obsidian-switch ${draft.color_emoji !== false ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({ ...draft, color_emoji: draft.color_emoji === false })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-cursor-color"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'cursor-color' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldCursorColor')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldCursorColorDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <input
+                        type="color"
+                        className="color-swatch-input"
+                        value={draft.cursor_color || previewPreset.xterm.cursor || '#7aa2f7'}
+                        onChange={(e) =>
+                          setDraft({ ...draft, cursor_color: e.target.value })
+                        }
+                      />
+                      <input
+                        type="text"
+                        style={{ width: 88, fontSize: 12, fontFamily: 'monospace' }}
+                        placeholder={previewPreset.xterm.cursor}
+                        value={draft.cursor_color || ''}
+                        onChange={(e) =>
+                          setDraft({ ...draft, cursor_color: e.target.value })
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '4px 8px', fontSize: 11 }}
+                        onClick={() => setDraft({ ...draft, cursor_color: '' })}
+                      >
+                        {t('fieldCursorColorReset')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-status-bar"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'status-bar' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldShowStatusBar')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldShowStatusBarDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.show_status_bar !== false}
+                        className={`obsidian-switch ${draft.show_status_bar !== false ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({ ...draft, show_status_bar: draft.show_status_bar === false })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-quick-cmd-bar"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'quick-cmd-bar' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldShowQuickCommandBar')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldShowQuickCommandBarDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(draft.show_quick_command_bar)}
+                        className={`obsidian-switch ${draft.show_quick_command_bar ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            show_quick_command_bar: !draft.show_quick_command_bar,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-toolbar-buttons"
+                    className={`obsidian-setting-row vertical ${
+                      highlightedSettingId === 'toolbar-buttons' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div className="obsidian-setting-info">
+                        <div className="obsidian-setting-name">{t('fieldToolbarButtons')}</div>
+                        <div className="obsidian-setting-desc">{t('fieldToolbarButtonsDesc')}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '4px 8px', fontSize: 11 }}
+                        onClick={() =>
+                          setDraft({ ...draft, toolbar_buttons: [...DEFAULT_TOOLBAR_BUTTONS] })
+                        }
+                      >
+                        {t('toolbarResetBtn')}
+                      </button>
+                    </div>
+                    <div className="toolbar-settings-list">
+                      {(() => {
+                        const visible = resolveVisibleToolbarButtons(draft.toolbar_buttons);
+                        const ordered = [
+                          ...visible
+                            .map((id) => TOOLBAR_BUTTON_CATALOG.find((b) => b.id === id))
+                            .filter((b): b is NonNullable<typeof b> => Boolean(b)),
+                          ...TOOLBAR_BUTTON_CATALOG.filter((b) => !visible.includes(b.id)),
+                        ];
+                        return ordered.map((item) => {
+                          const checked = visible.includes(item.id);
+                          const idx = visible.indexOf(item.id);
+                          return (
+                            <div key={item.id} className="toolbar-customize-row">
+                              <label className="toolbar-customize-label">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setDraft({
+                                      ...draft,
+                                      toolbar_buttons: toggleToolbarButton(
+                                        draft.toolbar_buttons,
+                                        item.id
+                                      ),
+                                    })
+                                  }
+                                />
+                                <span>{t(item.labelKey as MessageKey)}</span>
+                              </label>
+                              {checked && (
+                                <div className="toolbar-customize-order">
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    disabled={idx <= 0}
+                                    onClick={() =>
+                                      setDraft({
+                                        ...draft,
+                                        toolbar_buttons: moveToolbarButton(
+                                          draft.toolbar_buttons,
+                                          item.id,
+                                          -1
+                                        ),
+                                      })
+                                    }
+                                  >
+                                    <ArrowUp size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    disabled={idx >= visible.length - 1}
+                                    onClick={() =>
+                                      setDraft({
+                                        ...draft,
+                                        toolbar_buttons: moveToolbarButton(
+                                          draft.toolbar_buttons,
+                                          item.id,
+                                          1
+                                        ),
+                                      })
+                                    }
+                                  >
+                                    <ArrowDown size={12} />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
 
@@ -1510,8 +2004,423 @@ export const SettingsModal: React.FC = () => {
                       />
                     </div>
                   </div>
+
+                  <div
+                    id="setting-item-line-height"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'line-height' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldLineHeight')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldLineHeightDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <input
+                        type="number"
+                        min={1.0}
+                        max={2.5}
+                        step={0.1}
+                        value={draft.line_height ?? 1.0}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            line_height: Number(e.target.value) || 1.0,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-terminal-padding"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'terminal-padding' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldTerminalPadding')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldTerminalPaddingDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <input
+                        type="number"
+                        min={0}
+                        max={40}
+                        step={1}
+                        value={draft.terminal_padding ?? 6}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            terminal_padding: Math.max(0, Math.min(40, Number(e.target.value) || 0)),
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-ctrl-cv"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'ctrl-cv' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldCtrlCV')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldCtrlCVDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.ctrl_c_v_copy_paste !== false}
+                        className={`obsidian-switch ${draft.ctrl_c_v_copy_paste !== false ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            ctrl_c_v_copy_paste: draft.ctrl_c_v_copy_paste === false,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="obsidian-setting-row">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldCopyOnSelect')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldCopyOnSelectDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.copy_on_select !== false}
+                        className={`obsidian-switch ${draft.copy_on_select !== false ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            copy_on_select: draft.copy_on_select === false,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="obsidian-setting-row">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldRightClickPaste')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldRightClickPasteDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.right_click_paste !== false}
+                        className={`obsidian-switch ${draft.right_click_paste !== false ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            right_click_paste: draft.right_click_paste === false,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-search-engine"
+                    className={`obsidian-setting-row vertical ${
+                      highlightedSettingId === 'search-engine' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                      <div className="obsidian-setting-info">
+                        <div className="obsidian-setting-name">{t('fieldSearchEngine')}</div>
+                        <div className="obsidian-setting-desc">{t('fieldSearchEngineDesc')}</div>
+                      </div>
+                      <select
+                        value={
+                          SEARCH_ENGINE_PRESETS.some((p) => p.template === draft.search_engine_url)
+                            ? draft.search_engine_url
+                            : '__custom__'
+                        }
+                        onChange={(e) => {
+                          if (e.target.value !== '__custom__') {
+                            setDraft({ ...draft, search_engine_url: e.target.value });
+                          }
+                        }}
+                      >
+                        {SEARCH_ENGINE_PRESETS.map((p) => (
+                          <option key={p.id} value={p.template}>
+                            {p.label}
+                          </option>
+                        ))}
+                        <option value="__custom__">{t('fieldSearchEngineCustom')}</option>
+                      </select>
+                    </div>
+                    <input
+                      type="text"
+                      value={draft.search_engine_url ?? ''}
+                      placeholder="https://www.google.com/search?q={query}"
+                      onChange={(e) =>
+                        setDraft({ ...draft, search_engine_url: e.target.value })
+                      }
+                      style={{ width: '100%', fontSize: 12, fontFamily: 'monospace' }}
+                    />
+                  </div>
+
+                  <div
+                    id="setting-item-highlights"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'highlights' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldHighlights')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldHighlightsDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                        onClick={() => setHighlightModalOpen(true)}
+                      >
+                        {t('highlightEditTitle')} ({(settings.highlight_rules ?? []).length})
+                      </button>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.highlights_enabled !== false}
+                        className={`obsidian-switch ${draft.highlights_enabled !== false ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            highlights_enabled: draft.highlights_enabled === false,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-task-progress"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'task-progress' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldTaskProgressDefault')}</div>
+                      <div className="obsidian-setting-desc">{t('fieldTaskProgressDefaultDesc')}</div>
+                    </div>
+                    <div className="obsidian-setting-control">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.task_progress_enabled !== false}
+                        className={`obsidian-switch ${draft.task_progress_enabled !== false ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            task_progress_enabled: draft.task_progress_enabled === false,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    id="setting-item-paste-delay"
+                    className={`obsidian-setting-row vertical ${
+                      highlightedSettingId === 'paste-delay' ? 'highlighted' : ''
+                    }`}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div className="obsidian-setting-info">
+                        <div className="obsidian-setting-name">{t('fieldPasteDelayEnabled')}</div>
+                        <div className="obsidian-setting-desc">{t('fieldPasteDelayEnabledDesc')}</div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.paste_delay_enabled !== false}
+                        className={`obsidian-switch ${draft.paste_delay_enabled !== false ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            paste_delay_enabled: draft.paste_delay_enabled === false,
+                          })
+                        }
+                      />
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+                      <label className="form-field" style={{ fontSize: 11 }}>
+                        <span>{t('fieldPasteDelayThreshold')}</span>
+                        <input
+                          type="number"
+                          min={16}
+                          max={65536}
+                          value={draft.paste_delay_threshold_bytes ?? 256}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              paste_delay_threshold_bytes: Math.max(16, Number(e.target.value) || 256),
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="form-field" style={{ fontSize: 11 }}>
+                        <span>{t('fieldPasteDelayChunkSize')}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={4096}
+                          value={draft.paste_delay_chunk_size ?? 64}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              paste_delay_chunk_size: Math.max(1, Number(e.target.value) || 64),
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="form-field" style={{ fontSize: 11 }}>
+                        <span>{t('fieldPasteDelayMs')}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={5000}
+                          value={draft.paste_delay_ms ?? 15}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              paste_delay_ms: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="form-field" style={{ fontSize: 11 }}>
+                        <span>{t('fieldPasteDelayLineMs')}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={5000}
+                          value={draft.paste_delay_line_ms ?? 20}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              paste_delay_line_ms: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
                 </div>
               </>
+            )}
+
+            {activeTab === 'keybindings' && (
+              <div id="setting-item-keybindings" className="obsidian-settings-group">
+                <div className="obsidian-setting-row vertical">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                    <div className="obsidian-setting-desc">{t('keybindingsDesc')}</div>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => {
+                        setKeybindError(null);
+                        setDraft({ ...draft, shortcuts: { ...DEFAULT_SHORTCUTS_MAP } });
+                      }}
+                    >
+                      {t('keybindingResetAllBtn')}
+                    </button>
+                  </div>
+                  {keybindError && (
+                    <div className="modal-error-banner" role="alert">
+                      {keybindError}
+                    </div>
+                  )}
+                  <div className="keybindings-list">
+                    {SHORTCUT_ACTIONS.map((action) => {
+                      const val = draft.shortcuts[action.id] ?? '';
+                      const isCapturing = capturingActionId === action.id;
+                      return (
+                        <div key={action.id} className="keybinding-row">
+                          <span className="keybinding-label">
+                            {t(action.labelKey as MessageKey)}
+                          </span>
+                          <div className="keybinding-controls">
+                            <button
+                              type="button"
+                              className={`keybinding-record-btn ${isCapturing ? 'recording' : ''}`}
+                              onClick={() => {
+                                setKeybindError(null);
+                                setCapturingActionId(isCapturing ? null : action.id);
+                              }}
+                            >
+                              {isCapturing
+                                ? t('keybindingPressKeys')
+                                : val || t('keybindingUnassigned')}
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ padding: 4, fontSize: 11 }}
+                              title={t('keybindingClearBtn')}
+                              onClick={() => {
+                                setKeybindError(null);
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  shortcuts: { ...prev.shortcuts, [action.id]: '' },
+                                }));
+                              }}
+                            >
+                              <X size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ padding: 4 }}
+                              title={t('keybindingResetBtn')}
+                              onClick={() => {
+                                const conflictId = findShortcutConflict(
+                                  draft.shortcuts,
+                                  action.id,
+                                  action.defaultBinding
+                                );
+                                if (conflictId) {
+                                  const meta = SHORTCUT_ACTIONS.find((a) => a.id === conflictId);
+                                  setKeybindError(
+                                    t('keybindingConflictErr', {
+                                      binding: action.defaultBinding,
+                                      action: meta
+                                        ? t(meta.labelKey as MessageKey)
+                                        : conflictId,
+                                    })
+                                  );
+                                  return;
+                                }
+                                setKeybindError(null);
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  shortcuts: {
+                                    ...prev.shortcuts,
+                                    [action.id]: action.defaultBinding,
+                                  },
+                                }));
+                              }}
+                            >
+                              <RotateCcw size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             )}
 
             {activeTab === 'security' && (
@@ -1789,7 +2698,7 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('updateCurrentVersionLabel')}: v
                         {updateResult?.current_version ??
-                          (appVersion || '0.10.3')}
+                          (appVersion || '0.11.0')}
                       </div>
                     </div>
                     <button

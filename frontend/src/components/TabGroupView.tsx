@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookmarkPlus,
+  Check,
   FileDown,
   FolderOpen,
   Plus,
@@ -20,6 +21,8 @@ import { firstPane } from '../utils/splitTree';
 import { exportTerminalLog, focusTerminal } from '../utils/terminalRegistry';
 import {
   canDropOnGroup,
+  collectGroups,
+  countTotalTabs,
   type WorkspaceDropZone,
   type WorkspaceGroupNode,
 } from '../utils/workspaceTree';
@@ -62,6 +65,7 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
   const {
     workspaceTree,
     activeGroupId,
+    settings,
     draggingItem,
     setDraggingItem,
     setActiveSessionTab,
@@ -73,6 +77,9 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
     openSaveBookmarkFromPane,
     openSftpForActiveSession,
     toggleSearchPane,
+    toggleTabProgressMonitor,
+    moveTabToNewGroup,
+    moveTabToExistingGroup,
   } = useAppStore();
 
   const [tabReorderHint, setTabReorderHint] = useState<{
@@ -81,6 +88,28 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
   } | null>(null);
   const [tabbarDropHover, setTabbarDropHover] = useState(false);
   const [bodyDropZone, setBodyDropZone] = useState<WorkspaceDropZone | null>(null);
+  const [tabMenu, setTabMenu] = useState<{
+    x: number;
+    y: number;
+    tab: TabItem;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = () => setTabMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTabMenu(null);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [tabMenu]);
+
+  const allGroups = collectGroups(workspaceTree);
+  const totalTabCount = countTotalTabs(workspaceTree);
 
   const activeTab =
     group.tabs.find((item) => item.id === group.activeTabId) ?? group.tabs[0];
@@ -206,6 +235,9 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
               isTerminalTab(tab) && firstPane(tab.root).protocol === 'ssh'
                 ? firstPane(tab.root).detectedHostname
                 : undefined;
+            const progressState = isTerminalTab(tab)
+              ? firstPane(tab.root).progressState
+              : null;
             const dropClass =
               tabReorderHint?.tabId === tab.id
                 ? tabReorderHint.position === 'before'
@@ -229,6 +261,15 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
                   if (isTerminalTab(tab)) {
                     focusTerminal(firstPane(tab.root).id);
                   }
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setTabMenu({
+                    x: Math.min(e.clientX, window.innerWidth - 240),
+                    y: Math.min(e.clientY, window.innerHeight - 240),
+                    tab,
+                  });
                 }}
                 onDragStart={(e) => {
                   e.dataTransfer.effectAllowed = 'move';
@@ -293,6 +334,17 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
                   setDraggingItem(null);
                 }}
               >
+                {progressState && (
+                  <div
+                    className={`tab-progress-bar state-${progressState.state}`}
+                    style={
+                      progressState.state === 'indeterminate'
+                        ? undefined
+                        : { width: `${Math.max(4, Math.min(100, progressState.percent))}%` }
+                    }
+                    title={progressState.label ?? `${progressState.percent}%`}
+                  />
+                )}
                 <span
                   className={`tab-status-dot ${status}`}
                   aria-label={status}
@@ -484,6 +536,112 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
           </div>
         )}
       </div>
+
+      {tabMenu && (
+        <div
+          className="context-menu"
+          style={{ left: tabMenu.x, top: tabMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {isTerminalTab(tabMenu.tab) && (
+            <>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  toggleTabProgressMonitor(tabMenu.tab.id);
+                  setTabMenu(null);
+                }}
+              >
+                <span className="context-menu-check">
+                  {(firstPane(tabMenu.tab.root).progressMonitorEnabled ??
+                    settings.task_progress_enabled !== false) ? (
+                    <Check size={13} />
+                  ) : null}
+                </span>
+                <span>{t('tabProgressMonitorToggle')}</span>
+              </button>
+              <div className="context-menu-sep" />
+            </>
+          )}
+
+          {totalTabCount > 1 && group.tabs.length > 1 && (
+            <>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  moveTabToNewGroup(tabMenu.tab.id, 'right');
+                  setTabMenu(null);
+                }}
+              >
+                <span>{t('moveTabToNewRightGroup')}</span>
+              </button>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  moveTabToNewGroup(tabMenu.tab.id, 'bottom');
+                  setTabMenu(null);
+                }}
+              >
+                <span>{t('moveTabToNewBottomGroup')}</span>
+              </button>
+            </>
+          )}
+
+          {allGroups
+            .map((g, idx) => ({ g, idx }))
+            .filter(({ g }) => g.id !== group.id)
+            .map(({ g, idx }) => (
+              <button
+                key={g.id}
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  moveTabToExistingGroup(tabMenu.tab.id, g.id);
+                  setTabMenu(null);
+                }}
+              >
+                <span>{t('moveTabToGroup', { index: idx + 1 })}</span>
+              </button>
+            ))}
+
+          {(totalTabCount > 1 || allGroups.length > 1) && (
+            <div className="context-menu-sep" />
+          )}
+
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              const targetId = tabMenu.tab.id;
+              setTabMenu(null);
+              requestCloseTab(targetId);
+            }}
+          >
+            <span>{t('closeTabTooltip')}</span>
+          </button>
+
+          {group.tabs.length > 1 && (
+            <button
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                const keepId = tabMenu.tab.id;
+                setTabMenu(null);
+                for (const other of group.tabs) {
+                  if (other.id !== keepId) {
+                    requestCloseTab(other.id);
+                  }
+                }
+              }}
+            >
+              <span>{t('closeOtherTabs')}</span>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 };

@@ -6,11 +6,18 @@ import { ActivityBar } from './components/ActivityBar';
 import { BookmarkTransferModal } from './components/BookmarkTransferModal';
 import { ConfirmCloseModal } from './components/ConfirmCloseModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
+import { DelayedSendModal } from './components/DelayedSendModal';
 import { BottomPanel, SidePanel } from './components/DockPanels';
+import { HighlightRulesModal } from './components/HighlightRulesModal';
 import { MasterPasswordLockScreen } from './components/MasterPasswordLockScreen';
+import { ModemTransferModal } from './components/ModemTransferModal';
+import { QuickCommandBar } from './components/QuickCommandBar';
+import { QuickCommandModal } from './components/QuickCommandModal';
 import { QuickConnectModal } from './components/QuickConnectModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SshPasswordModal } from './components/SshPasswordModal';
+import { StatusBar } from './components/StatusBar';
+import { TaskNotificationToasts } from './components/TaskNotificationToasts';
 import { TopBar } from './components/TopBar';
 import { UpdateNotification } from './components/UpdateNotification';
 import { UserManualModal } from './components/UserManualModal';
@@ -19,7 +26,8 @@ import { useI18n } from './i18n';
 import { useAppStore } from './store/useAppStore';
 import { getThemePreset } from './themes/presets';
 import { classifyFontZoomKeyEvent } from './utils/fontZoom';
-import { formatShortcutLabel, isPrimaryModifier } from './utils/platform';
+import { matchesShortcut } from './utils/keybindings';
+import { formatShortcutLabel, isMacPlatform, isPrimaryModifier } from './utils/platform';
 
 export const App: React.FC = () => {
   const { t } = useI18n();
@@ -40,6 +48,12 @@ export const App: React.FC = () => {
     openSaveBookmarkFromPane,
     toggleZoneOpen,
     toggleView,
+    toggleStatusBar,
+    toggleQuickCommandBar,
+    toggleFullscreen,
+    openModemModal,
+    setModemProgress,
+    setDelayedSendProgress,
     openSftpForActiveSession,
     adjustFontSize,
     setSettingsOpen,
@@ -137,6 +151,15 @@ export const App: React.FC = () => {
           case 'toggle-view-broadcast':
             toggleView('broadcast');
             break;
+          case 'toggle-status-bar':
+            void toggleStatusBar();
+            break;
+          case 'toggle-quick-command-bar':
+            void toggleQuickCommandBar();
+            break;
+          case 'toggle-fullscreen':
+            void toggleFullscreen();
+            break;
           case 'open-active-sftp':
             void openSftpForActiveSession();
             break;
@@ -170,9 +193,54 @@ export const App: React.FC = () => {
     getActivePane,
     toggleZoneOpen,
     toggleView,
+    toggleStatusBar,
+    toggleQuickCommandBar,
+    toggleFullscreen,
     openSftpForActiveSession,
     adjustFontSize,
   ]);
+
+  // Modem & Delayed Send backend event streams
+  useEffect(() => {
+    let cleanupAuto: (() => void) | undefined;
+    let cleanupModem: (() => void) | undefined;
+    let cleanupDelay: (() => void) | undefined;
+
+    if (transport.onModemAutoDetect) {
+      void transport
+        .onModemAutoDetect((ev) => {
+          openModemModal({
+            sessionId: ev.session_id,
+            protocol: 'zmodem',
+            direction: ev.direction === 'send' ? 'send' : 'receive',
+            autoDetected: true,
+          });
+        })
+        .then((fn) => {
+          cleanupAuto = fn;
+        });
+    }
+    if (transport.onModemTransferProgress) {
+      void transport
+        .onModemTransferProgress((ev) => setModemProgress(ev))
+        .then((fn) => {
+          cleanupModem = fn;
+        });
+    }
+    if (transport.onDelayedSendProgress) {
+      void transport
+        .onDelayedSendProgress((ev) => setDelayedSendProgress(ev))
+        .then((fn) => {
+          cleanupDelay = fn;
+        });
+    }
+
+    return () => {
+      cleanupAuto?.();
+      cleanupModem?.();
+      cleanupDelay?.();
+    };
+  }, [transport, openModemModal, setModemProgress, setDelayedSendProgress]);
 
   // Cross-window bookmark sync and connect requests from Session Manager window
   useEffect(() => {
@@ -227,21 +295,142 @@ export const App: React.FC = () => {
     };
   }, [transport, refreshBookmarks, connectBookmarks]);
 
-  // Global keyboard shortcuts
+  // Global keyboard shortcuts driven by customizable settings.shortcuts
   useEffect(() => {
     if (appLockState !== 'unlocked') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
-      if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') {
+      if (useAppStore.getState().keybindCapturing) return;
+
+      const isMac = isMacPlatform();
+      const sc = useAppStore.getState().settings.shortcuts;
+
+      if (matchesShortcut(e, sc.next_tab ?? 'Ctrl+Tab', isMac)) {
         e.preventDefault();
         e.stopPropagation();
-        cycleTab(e.shiftKey ? -1 : 1);
+        cycleTab(1);
         return;
       }
-      if (e.key === 'F1') {
+      if (matchesShortcut(e, sc.prev_tab ?? 'Ctrl+Shift+Tab', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        cycleTab(-1);
+        return;
+      }
+      if (matchesShortcut(e, sc.manual ?? 'F1', isMac)) {
         e.preventDefault();
         e.stopPropagation();
         openManual();
+        return;
+      }
+      if (matchesShortcut(e, sc.toggle_fullscreen ?? 'Alt+Enter', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        void toggleFullscreen();
+        return;
+      }
+      if (matchesShortcut(e, sc.open_settings ?? 'Ctrl+,', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSettingsOpen(true);
+        return;
+      }
+      if (matchesShortcut(e, sc.open_session_manager ?? 'Ctrl+O', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        void transport.openSessionManagerWindow();
+        return;
+      }
+      if (matchesShortcut(e, sc.close_session ?? 'Ctrl+W', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        requestCloseActiveSession();
+        return;
+      }
+      if (matchesShortcut(e, sc.new_tab ?? 'Ctrl+Shift+T', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        openLocalTab();
+        return;
+      }
+      if (matchesShortcut(e, sc.quick_connect ?? 'Ctrl+Shift+E', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        openQuickSshModal();
+        return;
+      }
+      if (matchesShortcut(e, sc.save_bookmark ?? 'Ctrl+Shift+D', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const pane = getActivePane();
+        if (pane) openSaveBookmarkFromPane(pane);
+        return;
+      }
+      if (matchesShortcut(e, sc.toggle_bookmarks ?? 'Ctrl+Shift+B', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleView('bookmarks');
+        return;
+      }
+      if (matchesShortcut(e, sc.toggle_broadcast ?? 'Ctrl+Shift+M', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleView('broadcast');
+        return;
+      }
+      if (matchesShortcut(e, sc.toggle_quick_commands ?? 'Ctrl+Shift+Q', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleView('quick_commands');
+        return;
+      }
+      if (matchesShortcut(e, sc.open_sftp ?? 'Ctrl+Shift+S', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        void openSftpForActiveSession();
+        return;
+      }
+      if (matchesShortcut(e, sc.search_terminal ?? 'Ctrl+Shift+F', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const pane = getActivePane();
+        if (pane) toggleSearchPane(pane.id);
+        return;
+      }
+      if (matchesShortcut(e, sc.toggle_left_sidebar ?? 'Ctrl+B', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleZoneOpen('left');
+        return;
+      }
+      if (matchesShortcut(e, sc.toggle_bottom_panel ?? 'Ctrl+J', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleZoneOpen('bottom');
+        return;
+      }
+      if (matchesShortcut(e, sc.toggle_right_sidebar ?? 'Ctrl+Alt+B', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleZoneOpen('right');
+        return;
+      }
+      if (matchesShortcut(e, sc.font_size_increase ?? 'Ctrl+=', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        adjustFontSize('increase');
+        return;
+      }
+      if (matchesShortcut(e, sc.font_size_decrease ?? 'Ctrl+-', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        adjustFontSize('decrease');
+        return;
+      }
+      if (matchesShortcut(e, sc.font_size_reset ?? 'Ctrl+0', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        adjustFontSize('reset');
         return;
       }
 
@@ -255,107 +444,35 @@ export const App: React.FC = () => {
 
       if (!isPrimaryModifier(e)) return;
 
-      if (!e.shiftKey && !e.altKey && e.key === ',') {
-        e.preventDefault();
-        e.stopPropagation();
-        setSettingsOpen(true);
-        return;
-      }
-
-      const key = e.key.toUpperCase();
-      if (e.altKey && !e.shiftKey && key === 'B') {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleZoneOpen('right');
-        return;
-      }
-      if (!e.shiftKey && !e.altKey) {
-        if (
-          e.key === 'ArrowUp' ||
+      if (
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.key === 'ArrowUp' ||
           e.key === 'ArrowDown' ||
           e.key === 'ArrowLeft' ||
-          e.key === 'ArrowRight'
-        ) {
-          const activeEl = document.activeElement as HTMLElement | null;
-          const isFormInput =
-            activeEl &&
-            (activeEl.tagName === 'INPUT' ||
-              activeEl.tagName === 'SELECT' ||
-              (activeEl.tagName === 'TEXTAREA' &&
-                !activeEl.classList.contains('xterm-helper-textarea')));
-          if (!isFormInput) {
-            const dir =
-              e.key === 'ArrowUp'
-                ? 'up'
-                : e.key === 'ArrowDown'
-                  ? 'down'
-                  : e.key === 'ArrowLeft'
-                    ? 'left'
-                    : 'right';
-            if (navigateSplitPane(dir)) {
-              e.preventDefault();
-              e.stopPropagation();
-            }
+          e.key === 'ArrowRight')
+      ) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const isFormInput =
+          activeEl &&
+          (activeEl.tagName === 'INPUT' ||
+            activeEl.tagName === 'SELECT' ||
+            (activeEl.tagName === 'TEXTAREA' &&
+              !activeEl.classList.contains('xterm-helper-textarea')));
+        if (!isFormInput) {
+          const dir =
+            e.key === 'ArrowUp'
+              ? 'up'
+              : e.key === 'ArrowDown'
+                ? 'down'
+                : e.key === 'ArrowLeft'
+                  ? 'left'
+                  : 'right';
+          if (navigateSplitPane(dir)) {
+            e.preventDefault();
+            e.stopPropagation();
           }
-          return;
         }
-        if (key === 'O') {
-          e.preventDefault();
-          e.stopPropagation();
-          void transport.openSessionManagerWindow();
-          return;
-        }
-        if (key === 'W') {
-          e.preventDefault();
-          e.stopPropagation();
-          requestCloseActiveSession();
-          return;
-        }
-        if (key === 'B') {
-          e.preventDefault();
-          e.stopPropagation();
-          toggleZoneOpen('left');
-          return;
-        }
-        if (key === 'J') {
-          e.preventDefault();
-          e.stopPropagation();
-          toggleZoneOpen('bottom');
-          return;
-        }
-      }
-
-      if (!e.shiftKey || e.altKey) return;
-      if (key === 'T') {
-        e.preventDefault();
-        e.stopPropagation();
-        openLocalTab();
-      } else if (key === 'E') {
-        e.preventDefault();
-        e.stopPropagation();
-        openQuickSshModal();
-      } else if (key === 'D') {
-        e.preventDefault();
-        e.stopPropagation();
-        const pane = getActivePane();
-        if (pane) openSaveBookmarkFromPane(pane);
-      } else if (key === 'B') {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleView('bookmarks');
-      } else if (key === 'M') {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleView('broadcast');
-      } else if (key === 'S') {
-        e.preventDefault();
-        e.stopPropagation();
-        void openSftpForActiveSession();
-      } else if (key === 'F') {
-        e.preventDefault();
-        e.stopPropagation();
-        const pane = getActivePane();
-        if (pane) toggleSearchPane(pane.id);
       }
     };
 
@@ -374,6 +491,7 @@ export const App: React.FC = () => {
     openSaveBookmarkFromPane,
     toggleZoneOpen,
     toggleView,
+    toggleFullscreen,
     getActivePane,
     navigateSplitPane,
     toggleSearchPane,
@@ -462,12 +580,15 @@ export const App: React.FC = () => {
             )}
           </div>
           <BottomPanel />
+          <QuickCommandBar />
           <ActivityBar zone="bottom" />
         </main>
 
         <SidePanel zone="right" />
         <ActivityBar zone="right" />
       </div>
+
+      <StatusBar />
 
       <QuickConnectModal />
       <SshPasswordModal />
@@ -477,6 +598,11 @@ export const App: React.FC = () => {
       <ConfirmCloseModal />
       <ConfirmDeleteModal />
       <BookmarkTransferModal />
+      <QuickCommandModal />
+      <ModemTransferModal />
+      <DelayedSendModal />
+      <HighlightRulesModal />
+      <TaskNotificationToasts />
       <UpdateNotification />
       {fontZoomBadge !== null && (
         <div className="font-zoom-hud" aria-live="polite">

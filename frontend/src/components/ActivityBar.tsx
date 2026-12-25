@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FolderTree, Radio } from 'lucide-react';
+import { FolderTree, Radio, Zap } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { getViewsInZone, useAppStore } from '../store/useAppStore';
 import type { DockViewId, DockZone } from '../types';
@@ -18,6 +18,11 @@ const VIEW_META: Record<
     labelKey: 'viewBroadcast',
     shortcut: 'Ctrl+Shift+M',
     icon: ({ size = 18 }) => <Radio size={size} />,
+  },
+  quick_commands: {
+    labelKey: 'viewQuickCommands',
+    shortcut: 'Ctrl+Shift+Q',
+    icon: ({ size = 18 }) => <Zap size={size} />,
   },
 };
 

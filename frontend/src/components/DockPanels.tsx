@@ -3,11 +3,13 @@ import { useI18n, type MessageKey } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import type { DockViewId } from '../types';
 import { BroadcastDrawer } from './BroadcastDrawer';
+import { QuickCommandPanel } from './QuickCommandPanel';
 import { Sidebar } from './Sidebar';
 
 const VIEW_TITLE_KEY: Record<DockViewId, MessageKey> = {
   bookmarks: 'viewBookmarks',
   broadcast: 'viewBroadcast',
+  quick_commands: 'viewQuickCommands',
 };
 
 function renderDockView(viewId: DockViewId): React.ReactNode {
@@ -16,6 +18,8 @@ function renderDockView(viewId: DockViewId): React.ReactNode {
       return <Sidebar />;
     case 'broadcast':
       return <BroadcastDrawer />;
+    case 'quick_commands':
+      return <QuickCommandPanel />;
   }
 }
 
