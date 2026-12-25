@@ -48,6 +48,78 @@ fn validate_folder_hierarchy(
     Ok(())
 }
 
+/// Canonicalizes a keyboard shortcut combo so duplicate checks are case- and order-insensitive.
+pub fn canonicalize_shortcut(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = trimmed
+        .split('+')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| match s.to_ascii_lowercase().as_str() {
+            "cmd" | "command" | "meta" | "super" | "cmdorctrl" | "ctrl" | "control" => {
+                "ctrl".into()
+            }
+            "option" | "alt" => "alt".into(),
+            "shift" => "shift".into(),
+            "return" | "enter" => "enter".into(),
+            "esc" | "escape" => "escape".into(),
+            other => other.to_string(),
+        })
+        .collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    let mut has_ctrl = false;
+    let mut has_alt = false;
+    let mut has_shift = false;
+    let mut key_parts = Vec::new();
+    for p in parts {
+        match p.as_str() {
+            "ctrl" => has_ctrl = true,
+            "alt" => has_alt = true,
+            "shift" => has_shift = true,
+            _ => key_parts.push(p),
+        }
+    }
+    let mut out = Vec::new();
+    if has_ctrl {
+        out.push("ctrl".to_string());
+    }
+    if has_alt {
+        out.push("alt".to_string());
+    }
+    if has_shift {
+        out.push("shift".to_string());
+    }
+    out.extend(key_parts);
+    out.join("+")
+}
+
+/// Rejects duplicate non-empty shortcut bindings across actions.
+pub fn validate_no_duplicate_shortcuts(
+    shortcuts: &HashMap<String, String>,
+) -> Result<(), StorageError> {
+    let mut seen: HashMap<String, String> = HashMap::new();
+    let mut keys: Vec<&String> = shortcuts.keys().collect();
+    keys.sort();
+    for action in keys {
+        let raw = &shortcuts[action];
+        let canon = canonicalize_shortcut(raw);
+        if canon.is_empty() {
+            continue;
+        }
+        if let Some(existing_action) = seen.insert(canon, action.clone()) {
+            return Err(StorageError::Invalid(format!(
+                "Duplicate shortcut '{raw}' assigned to both '{existing_action}' and '{action}'."
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredMasterPassword {
     salt_b64: String,
@@ -1392,9 +1464,24 @@ impl StorageRepository {
             None => AppSettings::default(),
         };
         // Preserve user settings across updates while populating newly added default shortcuts
+        // without introducing collisions against shortcuts already assigned by the user.
         let defaults = AppSettings::default();
+        let mut used_shortcuts: HashSet<String> = settings
+            .shortcuts
+            .values()
+            .map(|v| canonicalize_shortcut(v))
+            .filter(|v| !v.is_empty())
+            .collect();
         for (k, v) in defaults.shortcuts {
-            settings.shortcuts.entry(k).or_insert(v);
+            if !settings.shortcuts.contains_key(&k) {
+                let canon = canonicalize_shortcut(&v);
+                if canon.is_empty() || used_shortcuts.contains(&canon) {
+                    settings.shortcuts.insert(k, String::new());
+                } else {
+                    used_shortcuts.insert(canon);
+                    settings.shortcuts.insert(k, v);
+                }
+            }
         }
         if let Ok(state) = self.vault_state.read() {
             settings.master_key_mode = state.config.master_key_mode;
@@ -1421,12 +1508,17 @@ impl StorageRepository {
                 "At most 6 custom color templates are allowed.".into(),
             ));
         }
+        validate_no_duplicate_shortcuts(&settings.shortcuts)?;
         let prev = self.get_settings()?;
         let mut to_save = settings.clone();
         if to_save.language != "en" && to_save.language != "ko" {
             to_save.language = "en".into();
         }
+        to_save.line_height = to_save.line_height.clamp(1.0, 2.5);
+        to_save.terminal_padding = to_save.terminal_padding.min(40);
         to_save.sftp_default_local_dir = to_save.sftp_default_local_dir.trim().to_string();
+        to_save.cursor_color = to_save.cursor_color.trim().to_string();
+        to_save.non_ascii_font_family = to_save.non_ascii_font_family.trim().to_string();
         to_save.master_password_enabled = prev.master_password_enabled;
         to_save.master_key_mode = prev.master_key_mode;
         self.save_settings_raw(&to_save)
@@ -3429,5 +3521,53 @@ mod tests {
         assert_eq!(loaded.master_key_mode, MasterKeyMode::Default);
         assert!(loaded.shortcuts.contains_key("font_size_increase"));
         assert!(loaded.shortcuts.contains_key("open_sftp"));
+        assert!(loaded.shortcuts.contains_key("toggle_fullscreen"));
+        assert!(loaded.shortcuts.contains_key("toggle_quick_commands"));
+        assert!(loaded.shortcuts.contains_key("open_session_manager"));
+    }
+
+    #[test]
+    fn save_settings_rejects_duplicate_shortcuts_and_clamps_values() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        let mut settings = AppSettings::default();
+        settings.shortcuts.insert("new_tab".into(), "Ctrl+W".into());
+        assert!(repo.save_settings(&settings).is_err());
+
+        // Order and case insensitivity for duplicate detection
+        let mut reordered = AppSettings::default();
+        reordered
+            .shortcuts
+            .insert("new_tab".into(), "shift+ctrl+e".into());
+        assert!(repo.save_settings(&reordered).is_err());
+
+        // Empty shortcuts are allowed and don't collide with each other
+        let mut valid = AppSettings::default();
+        valid.shortcuts.insert("new_tab".into(), "".into());
+        valid.shortcuts.insert("open_sftp".into(), "".into());
+        valid.line_height = 5.0;
+        valid.terminal_padding = 99;
+        repo.save_settings(&valid).unwrap();
+        let loaded = repo.get_settings().unwrap();
+        assert_eq!(loaded.line_height, 2.5);
+        assert_eq!(loaded.terminal_padding, 40);
+    }
+
+    #[test]
+    fn get_settings_does_not_assign_colliding_new_default_shortcut() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        {
+            let conn = repo.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value_json) VALUES ('app_settings', ?1)",
+                params![r#"{"shortcuts":{"new_tab":"Alt+Enter"}}"#],
+            )
+            .unwrap();
+        }
+        let loaded = repo.get_settings().unwrap();
+        assert_eq!(loaded.shortcuts.get("new_tab").map(String::as_str), Some("Alt+Enter"));
+        assert_eq!(
+            loaded.shortcuts.get("toggle_fullscreen").map(String::as_str),
+            Some("")
+        );
     }
 }

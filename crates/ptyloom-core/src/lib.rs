@@ -5,6 +5,8 @@ pub mod filename_norm;
 pub mod fonts;
 pub mod local_fs;
 pub mod manager;
+pub mod modem;
+pub mod net;
 pub mod stream;
 pub mod updater;
 

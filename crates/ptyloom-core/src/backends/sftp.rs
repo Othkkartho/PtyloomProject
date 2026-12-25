@@ -154,6 +154,7 @@ impl SftpClient {
             remote_os: self.remote_os,
             last_path: self.last_path(),
             supports_chmod: self.remote_os != RemoteOsKind::Windows,
+            protocol_mode: "sftp".into(),
         }
     }
 
@@ -817,6 +818,7 @@ nobody:x:65534:65534:Kernel Overflow User:/:/sbin/nologin
             remote_os: RemoteOsKind::Linux,
             last_path: Some("/var/log".into()),
             supports_chmod: true,
+            protocol_mode: "sftp".into(),
         };
         let json = serde_json::to_string(&info).unwrap();
         let parsed: SftpSessionInfo = serde_json::from_str(&json).unwrap();

@@ -1,4 +1,5 @@
 use crate::backend::{SessionBackend, SessionError};
+use crate::net::strip_ipv6_brackets;
 use async_trait::async_trait;
 use bytes::{BufMut, Bytes, BytesMut};
 use ptyloom_protocol::{TelnetConfig, TerminalSize};
@@ -205,7 +206,8 @@ impl TelnetBackend {
         cfg: TelnetConfig,
         output_tx: mpsc::Sender<Bytes>,
     ) -> Result<Self, SessionError> {
-        let stream = TcpStream::connect((cfg.host.as_str(), cfg.port))
+        let bare_host = strip_ipv6_brackets(&cfg.host);
+        let stream = TcpStream::connect((bare_host, cfg.port))
             .await
             .map_err(|e| SessionError::Telnet(e.to_string()))?;
         let (mut reader, mut writer) = stream.into_split();

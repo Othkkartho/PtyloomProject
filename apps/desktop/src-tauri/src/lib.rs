@@ -3,155 +3,253 @@ mod commands;
 
 use commands::AppState;
 use ptyloom_core::SessionManager;
+use ptyloom_protocol::AppSettings;
 use ptyloom_storage::StorageRepository;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use tauri::menu::PredefinedMenuItem;
-use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager};
+
+fn to_tauri_accelerator(settings: &AppSettings, action: &str, fallback: &str) -> Option<String> {
+    let raw = settings
+        .shortcuts
+        .get(action)
+        .map(String::as_str)
+        .unwrap_or(fallback)
+        .trim();
+    if raw.is_empty() {
+        return None;
+    }
+    // Map "Ctrl+" to "CmdOrCtrl+" for cross-platform native menu display
+    let mapped = raw
+        .split('+')
+        .map(|part| {
+            let p = part.trim();
+            if p.eq_ignore_ascii_case("ctrl") || p.eq_ignore_ascii_case("cmd") {
+                "CmdOrCtrl".to_string()
+            } else {
+                p.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("+");
+    Some(mapped)
+}
 
 pub fn build_app_menu<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     lang: &str,
+    settings: &AppSettings,
 ) -> tauri::Result<Menu<R>> {
     let is_ko = lang == "ko";
 
-    let view_left = MenuItemBuilder::with_id(
+    let mut view_left_b = MenuItemBuilder::with_id(
         "toggle_left_sidebar",
         if is_ko {
             "좌측 사이드바 토글"
         } else {
             "Toggle Left Sidebar"
         },
-    )
-    .accelerator("CmdOrCtrl+B")
-    .build(app)?;
-    let view_right = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "toggle_left_sidebar", "Ctrl+B") {
+        view_left_b = view_left_b.accelerator(acc);
+    }
+    let view_left = view_left_b.build(app)?;
+
+    let mut view_right_b = MenuItemBuilder::with_id(
         "toggle_right_sidebar",
         if is_ko {
             "우측 사이드바 토글"
         } else {
             "Toggle Right Sidebar"
         },
-    )
-    .accelerator("CmdOrCtrl+Alt+B")
-    .build(app)?;
-    let view_bottom = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "toggle_right_sidebar", "Ctrl+Alt+B") {
+        view_right_b = view_right_b.accelerator(acc);
+    }
+    let view_right = view_right_b.build(app)?;
+
+    let mut view_bottom_b = MenuItemBuilder::with_id(
         "toggle_bottom_panel",
         if is_ko {
             "하단 패널 토글"
         } else {
             "Toggle Bottom Panel"
         },
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "toggle_bottom_panel", "Ctrl+J") {
+        view_bottom_b = view_bottom_b.accelerator(acc);
+    }
+    let view_bottom = view_bottom_b.build(app)?;
+
+    let view_status_bar = CheckMenuItemBuilder::with_id(
+        "toggle_status_bar",
+        if is_ko { "상태 표시줄" } else { "Status Bar" },
     )
-    .accelerator("CmdOrCtrl+J")
+    .checked(settings.show_status_bar)
     .build(app)?;
-    let view_bookmarks = MenuItemBuilder::with_id(
+
+    let view_quick_cmd_bar = CheckMenuItemBuilder::with_id(
+        "toggle_quick_command_bar",
+        if is_ko {
+            "빠른 명령 바"
+        } else {
+            "Quick Command Bar"
+        },
+    )
+    .checked(settings.show_quick_command_bar)
+    .build(app)?;
+
+    let mut view_fullscreen_b = MenuItemBuilder::with_id(
+        "toggle_fullscreen",
+        if is_ko { "전체 화면" } else { "Fullscreen" },
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "toggle_fullscreen", "Alt+Enter") {
+        view_fullscreen_b = view_fullscreen_b.accelerator(acc);
+    }
+    let view_fullscreen = view_fullscreen_b.build(app)?;
+
+    let mut view_bookmarks_b = MenuItemBuilder::with_id(
         "toggle_view_bookmarks",
         if is_ko {
             "세션 북마크"
         } else {
             "Session Bookmarks"
         },
-    )
-    .accelerator("CmdOrCtrl+Shift+B")
-    .build(app)?;
-    let view_broadcast = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "toggle_bookmarks", "Ctrl+Shift+B") {
+        view_bookmarks_b = view_bookmarks_b.accelerator(acc);
+    }
+    let view_bookmarks = view_bookmarks_b.build(app)?;
+
+    let mut view_broadcast_b = MenuItemBuilder::with_id(
         "toggle_view_broadcast",
         if is_ko {
             "Broadcast 입력"
         } else {
             "Broadcast Input"
         },
-    )
-    .accelerator("CmdOrCtrl+Shift+M")
-    .build(app)?;
-    let open_active_sftp_item = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "toggle_broadcast", "Ctrl+Shift+M") {
+        view_broadcast_b = view_broadcast_b.accelerator(acc);
+    }
+    let view_broadcast = view_broadcast_b.build(app)?;
+
+    let mut open_active_sftp_b = MenuItemBuilder::with_id(
         "open_active_sftp",
         if is_ko {
             "현재 세션 SFTP 열기"
         } else {
             "Open SFTP for Active Session"
         },
-    )
-    .accelerator("CmdOrCtrl+Shift+S")
-    .build(app)?;
-    let font_size_increase_item = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "open_sftp", "Ctrl+Shift+S") {
+        open_active_sftp_b = open_active_sftp_b.accelerator(acc);
+    }
+    let open_active_sftp_item = open_active_sftp_b.build(app)?;
+
+    let mut font_size_increase_b = MenuItemBuilder::with_id(
         "font_size_increase",
         if is_ko {
             "글자 크기 확대"
         } else {
             "Increase Font Size"
         },
-    )
-    .accelerator("CmdOrCtrl+=")
-    .build(app)?;
-    let font_size_decrease_item = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "font_size_increase", "Ctrl+=") {
+        font_size_increase_b = font_size_increase_b.accelerator(acc);
+    }
+    let font_size_increase_item = font_size_increase_b.build(app)?;
+
+    let mut font_size_decrease_b = MenuItemBuilder::with_id(
         "font_size_decrease",
         if is_ko {
             "글자 크기 축소"
         } else {
             "Decrease Font Size"
         },
-    )
-    .accelerator("CmdOrCtrl+-")
-    .build(app)?;
-    let font_size_reset_item = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "font_size_decrease", "Ctrl+-") {
+        font_size_decrease_b = font_size_decrease_b.accelerator(acc);
+    }
+    let font_size_decrease_item = font_size_decrease_b.build(app)?;
+
+    let mut font_size_reset_b = MenuItemBuilder::with_id(
         "font_size_reset",
         if is_ko {
             "글자 크기 초기화"
         } else {
             "Reset Font Size"
         },
-    )
-    .accelerator("CmdOrCtrl+0")
-    .build(app)?;
-    let save_bookmark_item = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "font_size_reset", "Ctrl+0") {
+        font_size_reset_b = font_size_reset_b.accelerator(acc);
+    }
+    let font_size_reset_item = font_size_reset_b.build(app)?;
+
+    let mut save_bookmark_b = MenuItemBuilder::with_id(
         "save_bookmark",
         if is_ko {
             "현재 세션을 북마크에 저장"
         } else {
             "Save Current Session to Bookmarks"
         },
-    )
-    .accelerator("CmdOrCtrl+Shift+D")
-    .build(app)?;
-    let open_sessions_item = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "save_bookmark", "Ctrl+Shift+D") {
+        save_bookmark_b = save_bookmark_b.accelerator(acc);
+    }
+    let save_bookmark_item = save_bookmark_b.build(app)?;
+
+    let mut open_sessions_b = MenuItemBuilder::with_id(
         "open_session_manager",
         if is_ko {
             "세션 관리"
         } else {
             "Session Manager"
         },
-    )
-    .accelerator("CmdOrCtrl+O")
-    .build(app)?;
-    let quick_ssh_item = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "open_session_manager", "Ctrl+O") {
+        open_sessions_b = open_sessions_b.accelerator(acc);
+    }
+    let open_sessions_item = open_sessions_b.build(app)?;
+
+    let mut quick_ssh_b = MenuItemBuilder::with_id(
         "open_quick_ssh",
         if is_ko {
             "간편 연결"
         } else {
             "Quick Connect"
         },
-    )
-    .accelerator("CmdOrCtrl+Shift+E")
-    .build(app)?;
-    let close_session_item = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "quick_connect", "Ctrl+Shift+E") {
+        quick_ssh_b = quick_ssh_b.accelerator(acc);
+    }
+    let quick_ssh_item = quick_ssh_b.build(app)?;
+
+    let mut close_session_b = MenuItemBuilder::with_id(
         "close_session",
         if is_ko {
             "세션 닫기"
         } else {
             "Close Session"
         },
-    )
-    .accelerator("CmdOrCtrl+W")
-    .build(app)?;
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "close_session", "Ctrl+W") {
+        close_session_b = close_session_b.accelerator(acc);
+    }
+    let close_session_item = close_session_b.build(app)?;
+
     let view_menu = SubmenuBuilder::new(app, if is_ko { "보기" } else { "View" })
         .item(&view_left)
         .item(&view_right)
         .item(&view_bottom)
+        .separator()
+        .item(&view_status_bar)
+        .item(&view_quick_cmd_bar)
+        .item(&view_fullscreen)
         .separator()
         .item(&view_bookmarks)
         .item(&view_broadcast)
@@ -168,26 +266,31 @@ pub fn build_app_menu<R: tauri::Runtime>(
         .item(&close_session_item)
         .build()?;
 
-    let manual_item = MenuItemBuilder::with_id(
+    let mut manual_b = MenuItemBuilder::with_id(
         "open_manual",
         if is_ko {
             "사용자 매뉴얼 (F1)"
         } else {
             "User Manual (F1)"
         },
-    )
-    .accelerator("F1")
-    .build(app)?;
-    let settings_item = MenuItemBuilder::with_id(
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "manual", "F1") {
+        manual_b = manual_b.accelerator(acc);
+    }
+    let manual_item = manual_b.build(app)?;
+
+    let mut settings_b = MenuItemBuilder::with_id(
         "open_settings",
         if is_ko {
             "터미널 설정"
         } else {
             "Terminal Settings"
         },
-    )
-    .accelerator("CmdOrCtrl+,")
-    .build(app)?;
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "open_settings", "Ctrl+,") {
+        settings_b = settings_b.accelerator(acc);
+    }
+    let settings_item = settings_b.build(app)?;
     let about_item = MenuItemBuilder::with_id(
         "open_about",
         if is_ko {
@@ -283,7 +386,7 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
                 dual_sftp_windows: dashmap::DashMap::new(),
             });
 
-            let menu = build_app_menu(app.handle(), &initial_lang)?;
+            let menu = build_app_menu(app.handle(), &initial_lang, &initial_settings)?;
             app.set_menu(menu)?;
 
             Ok(())
@@ -346,6 +449,15 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             "toggle_bottom_panel" => {
                 let _ = app.emit("toggle-bottom-panel", ());
             }
+            "toggle_status_bar" => {
+                let _ = app.emit("toggle-status-bar", ());
+            }
+            "toggle_quick_command_bar" => {
+                let _ = app.emit("toggle-quick-command-bar", ());
+            }
+            "toggle_fullscreen" => {
+                let _ = app.emit("toggle-fullscreen", ());
+            }
             "toggle_view_bookmarks" => {
                 let _ = app.emit("toggle-view-bookmarks", ());
             }
@@ -406,6 +518,14 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::build_config_from_bookmark,
             commands::get_settings,
             commands::save_settings,
+            commands::toggle_fullscreen,
+            commands::is_fullscreen,
+            commands::get_session_traffic,
+            commands::write_session_delayed,
+            commands::cancel_delayed_write,
+            commands::modem_send_files,
+            commands::modem_receive_files,
+            commands::modem_cancel,
             commands::get_sftp_last_local_dir,
             commands::set_sftp_last_local_dir,
             commands::get_workspace_state,

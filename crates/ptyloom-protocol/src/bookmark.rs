@@ -207,6 +207,117 @@ fn default_true() -> bool {
     true
 }
 
+fn default_quick_cmd_group() -> String {
+    "General".into()
+}
+
+fn default_line_height() -> f32 {
+    1.0
+}
+
+fn default_terminal_padding() -> u16 {
+    6
+}
+
+fn default_search_engine_url() -> String {
+    "https://www.google.com/search?q={query}".into()
+}
+
+pub fn default_toolbar_buttons() -> Vec<String> {
+    vec![
+        "session_manager".into(),
+        "quick_connect".into(),
+        "new_local".into(),
+        "open_sftp".into(),
+        "quick_commands".into(),
+        "layout_toggles".into(),
+        "fullscreen".into(),
+        "settings".into(),
+        "manual".into(),
+        "about".into(),
+    ]
+}
+
+fn default_paste_delay_threshold_bytes() -> u32 {
+    256
+}
+
+fn default_paste_delay_chunk_size() -> u32 {
+    64
+}
+
+fn default_paste_delay_ms() -> u32 {
+    15
+}
+
+fn default_paste_delay_line_ms() -> u32 {
+    20
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuickCommand {
+    pub id: String,
+    pub label: String,
+    pub command: String,
+    #[serde(default = "default_true")]
+    pub send_enter: bool,
+    #[serde(default = "default_quick_cmd_group")]
+    pub group: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HighlightRule {
+    pub id: String,
+    pub keyword: String,
+    #[serde(default)]
+    pub is_regex: bool,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub foreground: String,
+    #[serde(default)]
+    pub background: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SessionTrafficStats {
+    pub tx_bytes: u64,
+    pub rx_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModemTransferProgressEvent {
+    pub session_id: u32,
+    pub protocol: String,
+    pub direction: String,
+    pub file_name: String,
+    pub transferred: u64,
+    pub total: u64,
+    pub status: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModemAutoDetectEvent {
+    pub session_id: u32,
+    pub protocol: String,
+    pub direction: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DelayedSendProgressEvent {
+    pub session_id: u32,
+    pub transfer_id: String,
+    pub sent_bytes: u64,
+    pub total_bytes: u64,
+    pub status: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CustomThemeTemplate {
     pub id: String,
@@ -237,10 +348,20 @@ pub struct CustomThemeTemplate {
 pub struct AppSettings {
     pub theme: String,
     pub font_family: String,
+    #[serde(default)]
+    pub non_ascii_font_family: String,
     pub font_size: u16,
     pub ligatures: bool,
+    #[serde(default = "default_true")]
+    pub color_emoji: bool,
     pub cursor_style: String, // "block" | "underline" | "bar"
+    #[serde(default)]
+    pub cursor_color: String,
     pub cursor_blink: bool,
+    #[serde(default = "default_line_height")]
+    pub line_height: f32,
+    #[serde(default = "default_terminal_padding")]
+    pub terminal_padding: u16,
     pub scrollback: u32,
     #[serde(default = "default_confirm_on_close")]
     pub confirm_on_close: bool,
@@ -254,6 +375,34 @@ pub struct AppSettings {
     pub copy_on_select: bool,
     #[serde(default = "default_true")]
     pub right_click_paste: bool,
+    #[serde(default = "default_true")]
+    pub ctrl_c_v_copy_paste: bool,
+    #[serde(default = "default_search_engine_url")]
+    pub search_engine_url: String,
+    #[serde(default = "default_true")]
+    pub highlights_enabled: bool,
+    #[serde(default)]
+    pub highlight_rules: Vec<HighlightRule>,
+    #[serde(default = "default_true")]
+    pub task_progress_enabled: bool,
+    #[serde(default = "default_true")]
+    pub show_status_bar: bool,
+    #[serde(default)]
+    pub show_quick_command_bar: bool,
+    #[serde(default)]
+    pub quick_commands: Vec<QuickCommand>,
+    #[serde(default = "default_toolbar_buttons")]
+    pub toolbar_buttons: Vec<String>,
+    #[serde(default = "default_true")]
+    pub paste_delay_enabled: bool,
+    #[serde(default = "default_paste_delay_threshold_bytes")]
+    pub paste_delay_threshold_bytes: u32,
+    #[serde(default = "default_paste_delay_chunk_size")]
+    pub paste_delay_chunk_size: u32,
+    #[serde(default = "default_paste_delay_ms")]
+    pub paste_delay_ms: u32,
+    #[serde(default = "default_paste_delay_line_ms")]
+    pub paste_delay_line_ms: u32,
     #[serde(default)]
     pub keepalive_interval_secs: u32,
     #[serde(default)]
@@ -293,14 +442,22 @@ impl Default for AppSettings {
         shortcuts.insert("font_size_decrease".into(), "Ctrl+-".into());
         shortcuts.insert("font_size_reset".into(), "Ctrl+0".into());
         shortcuts.insert("open_settings".into(), "Ctrl+,".into());
+        shortcuts.insert("open_session_manager".into(), "Ctrl+O".into());
+        shortcuts.insert("toggle_fullscreen".into(), "Alt+Enter".into());
+        shortcuts.insert("toggle_quick_commands".into(), "Ctrl+Shift+Q".into());
 
         Self {
             theme: "tokyo-night".into(),
             font_family: "\"Cascadia Code\", \"JetBrainsMono Nerd Font\", \"FiraCode Nerd Font\", monospace".into(),
+            non_ascii_font_family: String::new(),
             font_size: 14,
             ligatures: true,
+            color_emoji: true,
             cursor_style: "bar".into(),
+            cursor_color: String::new(),
             cursor_blink: true,
+            line_height: 1.0,
+            terminal_padding: 6,
             scrollback: 10000,
             confirm_on_close: true,
             master_password_enabled: false,
@@ -308,6 +465,20 @@ impl Default for AppSettings {
             language: "en".into(),
             copy_on_select: true,
             right_click_paste: true,
+            ctrl_c_v_copy_paste: true,
+            search_engine_url: default_search_engine_url(),
+            highlights_enabled: true,
+            highlight_rules: Vec::new(),
+            task_progress_enabled: true,
+            show_status_bar: true,
+            show_quick_command_bar: false,
+            quick_commands: Vec::new(),
+            toolbar_buttons: default_toolbar_buttons(),
+            paste_delay_enabled: true,
+            paste_delay_threshold_bytes: default_paste_delay_threshold_bytes(),
+            paste_delay_chunk_size: default_paste_delay_chunk_size(),
+            paste_delay_ms: default_paste_delay_ms(),
+            paste_delay_line_ms: default_paste_delay_line_ms(),
             keepalive_interval_secs: 0,
             sftp_default_local_dir: String::new(),
             custom_themes: Vec::new(),
@@ -336,6 +507,7 @@ impl Default for LayoutState {
         let mut view_zone = HashMap::new();
         view_zone.insert("bookmarks".into(), "left".into());
         view_zone.insert("broadcast".into(), "bottom".into());
+        view_zone.insert("quick_commands".into(), "right".into());
 
         Self {
             view_zone,
@@ -464,6 +636,40 @@ mod tests {
         assert_eq!(
             settings.shortcuts.get("close_session").map(String::as_str),
             Some("Ctrl+W")
+        );
+        assert_eq!(
+            settings.shortcuts.get("toggle_fullscreen").map(String::as_str),
+            Some("Alt+Enter")
+        );
+        assert!(settings.color_emoji);
+        assert!(settings.ctrl_c_v_copy_paste);
+        assert!(settings.show_status_bar);
+        assert!(settings.task_progress_enabled);
+        assert!(settings.paste_delay_enabled);
+        assert_eq!(settings.line_height, 1.0);
+        assert_eq!(settings.terminal_padding, 6);
+    }
+
+    #[test]
+    fn legacy_settings_json_deserializes_with_v0110_defaults() {
+        let legacy = r#"{"theme":"dracula","font_size":15,"language":"ko"}"#;
+        let parsed: AppSettings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.theme, "dracula");
+        assert_eq!(parsed.font_size, 15);
+        assert_eq!(parsed.language, "ko");
+        assert!(parsed.show_status_bar);
+        assert!(parsed.color_emoji);
+        assert!(parsed.ctrl_c_v_copy_paste);
+        assert!(parsed.task_progress_enabled);
+        assert!(parsed.highlights_enabled);
+        assert_eq!(parsed.line_height, 1.0);
+        assert_eq!(parsed.terminal_padding, 6);
+        assert_eq!(parsed.toolbar_buttons, default_toolbar_buttons());
+        assert!(parsed.quick_commands.is_empty());
+        assert!(parsed.highlight_rules.is_empty());
+        assert_eq!(
+            parsed.search_engine_url,
+            "https://www.google.com/search?q={query}"
         );
     }
 }

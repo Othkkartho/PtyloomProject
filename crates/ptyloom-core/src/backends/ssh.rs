@@ -1,5 +1,7 @@
-use crate::backend::{SessionBackend, SessionError};
+use crate::backend::{RemoteFileClient, SessionBackend, SessionError};
+use crate::backends::scp::ScpClient;
 use crate::backends::sftp::{detect_remote_os, parse_etc_passwd_or_group, SftpClient};
+use crate::net::{format_host_port, strip_ipv6_brackets};
 use async_trait::async_trait;
 use bytes::Bytes;
 use ptyloom_protocol::{RemoteOsKind, SshAuth, TerminalSize};
@@ -56,7 +58,7 @@ enum SshControl {
 pub struct SshBackend {
     handle: Arc<client::Handle<SshClientHandler>>,
     ctrl_tx: Option<mpsc::Sender<SshControl>>,
-    sftp_cache: Mutex<Option<Arc<SftpClient>>>,
+    file_client_cache: Mutex<Option<RemoteFileClient>>,
 }
 
 async fn authenticate_handle(
@@ -110,8 +112,9 @@ impl SshBackend {
         auth: SshAuth,
     ) -> Result<Arc<client::Handle<SshClientHandler>>, SessionError> {
         let config = Arc::new(build_ssh_client_config());
+        let bare_host = strip_ipv6_brackets(host);
 
-        let stream = TcpStream::connect((host, port))
+        let stream = TcpStream::connect((bare_host, port))
             .await
             .map_err(|e| SessionError::Ssh(e.to_string()))?;
         let _ = stream.set_nodelay(true);
@@ -226,7 +229,7 @@ impl SshBackend {
         Ok(Self {
             handle,
             ctrl_tx: Some(ctrl_tx),
-            sftp_cache: Mutex::new(None),
+            file_client_cache: Mutex::new(None),
         })
     }
 
@@ -241,7 +244,7 @@ impl SshBackend {
         Ok(Self {
             handle,
             ctrl_tx: None,
-            sftp_cache: Mutex::new(None),
+            file_client_cache: Mutex::new(None),
         })
     }
 
@@ -256,8 +259,9 @@ impl SshBackend {
             inactivity_timeout: Some(Duration::from_secs(10)),
             ..Default::default()
         });
+        let bare_host = strip_ipv6_brackets(&host);
 
-        let mut handle = client::connect(config, (host.as_str(), port), SshClientHandler)
+        let mut handle = client::connect(config, (bare_host, port), SshClientHandler)
             .await
             .map_err(|e| SessionError::Ssh(e.to_string()))?;
 
@@ -280,12 +284,20 @@ impl SshBackend {
         target_host: String,
         target_port: u16,
     ) -> Result<(), SessionError> {
-        let listener = TcpListener::bind(bind_addr).await?;
+        let normalized_bind = match bind_addr.rsplit_once(':') {
+            Some((h, p)) => match p.parse::<u16>() {
+                Ok(port) => format_host_port(h, port),
+                Err(_) => bind_addr.to_string(),
+            },
+            None => bind_addr.to_string(),
+        };
+        let listener = TcpListener::bind(&normalized_bind).await?;
         let handle = Arc::clone(&self.handle);
+        let bare_target = strip_ipv6_brackets(&target_host).to_string();
         tokio::spawn(async move {
             while let Ok((mut inbound, _)) = listener.accept().await {
                 let h = Arc::clone(&handle);
-                let host = target_host.clone();
+                let host = bare_target.clone();
                 tokio::spawn(async move {
                     if let Ok(ch) = h
                         .channel_open_direct_tcpip(host, target_port as u32, "127.0.0.1", 0)
@@ -345,41 +357,8 @@ impl SshBackend {
             Some(text)
         }
     }
-}
 
-#[async_trait]
-impl SessionBackend for SshBackend {
-    async fn write(&self, data: Bytes) -> Result<(), SessionError> {
-        let tx = self.ctrl_tx.as_ref().ok_or(SessionError::Closed)?;
-        tx.send(SshControl::Write(data))
-            .await
-            .map_err(|_| SessionError::Closed)
-    }
-
-    async fn resize(&self, size: TerminalSize) -> Result<(), SessionError> {
-        let tx = self.ctrl_tx.as_ref().ok_or(SessionError::Closed)?;
-        tx.send(SshControl::Resize(size))
-            .await
-            .map_err(|_| SessionError::Closed)
-    }
-
-    async fn close(&self) -> Result<(), SessionError> {
-        if let Some(tx) = &self.ctrl_tx {
-            let _ = tx.send(SshControl::Close).await;
-        }
-        let _ = self
-            .handle
-            .disconnect(russh::Disconnect::ByApplication, "", "en")
-            .await;
-        Ok(())
-    }
-
-    async fn sftp(&self) -> Result<Arc<SftpClient>, SessionError> {
-        let mut guard = self.sftp_cache.lock().await;
-        if let Some(existing) = guard.as_ref() {
-            return Ok(Arc::clone(existing));
-        }
-
+    async fn open_sftp_client(&self) -> Result<Arc<SftpClient>, SessionError> {
         let channel = self
             .handle
             .channel_open_session()
@@ -422,15 +401,72 @@ impl SessionBackend for SshBackend {
             (HashMap::new(), HashMap::new())
         };
 
-        let client = Arc::new(SftpClient::new(
+        Ok(Arc::new(SftpClient::new(
             sftp_session,
             home_dir,
             remote_os,
             uid_map,
             gid_map,
-        ));
-        *guard = Some(Arc::clone(&client));
+        )))
+    }
+}
+
+#[async_trait]
+impl SessionBackend for SshBackend {
+    async fn write(&self, data: Bytes) -> Result<(), SessionError> {
+        let tx = self.ctrl_tx.as_ref().ok_or(SessionError::Closed)?;
+        tx.send(SshControl::Write(data))
+            .await
+            .map_err(|_| SessionError::Closed)
+    }
+
+    async fn resize(&self, size: TerminalSize) -> Result<(), SessionError> {
+        let tx = self.ctrl_tx.as_ref().ok_or(SessionError::Closed)?;
+        tx.send(SshControl::Resize(size))
+            .await
+            .map_err(|_| SessionError::Closed)
+    }
+
+    async fn close(&self) -> Result<(), SessionError> {
+        if let Some(tx) = &self.ctrl_tx {
+            let _ = tx.send(SshControl::Close).await;
+        }
+        let _ = self
+            .handle
+            .disconnect(russh::Disconnect::ByApplication, "", "en")
+            .await;
+        Ok(())
+    }
+
+    async fn sftp(&self) -> Result<Arc<SftpClient>, SessionError> {
+        let mut guard = self.file_client_cache.lock().await;
+        if let Some(RemoteFileClient::Sftp(existing)) = guard.as_ref() {
+            return Ok(Arc::clone(existing));
+        }
+        let client = self.open_sftp_client().await?;
+        *guard = Some(RemoteFileClient::Sftp(Arc::clone(&client)));
         Ok(client)
+    }
+
+    async fn remote_file_client(&self) -> Result<RemoteFileClient, SessionError> {
+        let mut guard = self.file_client_cache.lock().await;
+        if let Some(existing) = guard.as_ref() {
+            return Ok(existing.clone());
+        }
+        match self.open_sftp_client().await {
+            Ok(client) => {
+                let wrapped = RemoteFileClient::Sftp(client);
+                *guard = Some(wrapped.clone());
+                Ok(wrapped)
+            }
+            Err(sftp_err) => {
+                tracing::info!("SFTP unavailable ({sftp_err}); falling back to SCP");
+                let scp = ScpClient::connect(Arc::clone(&self.handle)).await?;
+                let wrapped = RemoteFileClient::Scp(Arc::new(scp));
+                *guard = Some(wrapped.clone());
+                Ok(wrapped)
+            }
+        }
     }
 
     async fn open_sftp_transfer_session(&self) -> Result<SftpSession, SessionError> {

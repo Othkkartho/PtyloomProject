@@ -21,6 +21,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_protocol_mode() -> String {
+    "sftp".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SftpSessionInfo {
     pub home_dir: String,
@@ -29,6 +33,8 @@ pub struct SftpSessionInfo {
     pub last_path: Option<String>,
     #[serde(default = "default_true")]
     pub supports_chmod: bool,
+    #[serde(default = "default_protocol_mode")]
+    pub protocol_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
