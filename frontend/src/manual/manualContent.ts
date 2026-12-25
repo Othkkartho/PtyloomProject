@@ -180,6 +180,32 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
       },
     ],
   },
+  {
+    id: 'v0110-features',
+    title: '6. Advanced Features (v0.11.0)',
+    badge: 'New',
+    summary:
+      'Multi-tab group sidebar, custom keybindings, IPv6, regex search, column selection, keyword highlights, progress alerts, quick commands, status bar, SCP auto-fallback, X/Y/ZMODEM, and delayed send.',
+    blocks: [
+      {
+        heading: 'Terminal, Appearance & Productivity',
+        body: [
+          'Sidebar Sessions View: Switch between Bookmarks and Sessions to view, focus, close, or drag tabs across multiple tab groups in one window.',
+          'Custom Keybindings: Customize any shortcut in Settings -> Keybindings. Duplicate bindings are prevented automatically.',
+          'Terminal Controls: Use .* (Regex), Aa (Case), and ab (Whole Word) in search; Alt+Drag (or context menu) for column selection; smart Ctrl+C/V copy & paste; keyword color highlights; web search engine lookup; color emoji and ligatures; line height and padding.',
+          'Appearance & Monitoring: Separate ASCII and non-ASCII fonts, custom cursor color, customizable toolbar standard buttons, Fullscreen (Alt+Enter), Quick Command Bar/Panel (Ctrl+Shift+Q), Status Bar (lock + live Up/Down traffic, toggled in View > Status Bar), and tab-top task progress bars with completion alerts.',
+        ],
+      },
+      {
+        heading: 'Networking & File Transfer',
+        body: [
+          'IPv6: Connects cleanly to bare or bracketed IPv6 addresses across SSH, SFTP, SCP, FTP/FTPS/FTPES (automatic EPSV), and Telnet.',
+          'SCP Auto-Fallback: If a server does not support the SFTP subsystem, file browser tabs automatically fall back to SCP mode.',
+          'X/Y/ZMODEM & Delayed Send: Send or receive files over active terminal sessions with XMODEM, YMODEM, or ZMODEM (with ZMODEM auto-detection), and throttle large pastes/broadcasts with Delayed Send to avoid dropped characters.',
+        ],
+      },
+    ],
+  },
 ];
 
 export const KO_MANUAL_SECTIONS: ManualSection[] = [
@@ -337,6 +363,32 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         tips: [
           'macOS에서는 기본 단축키의 Ctrl이 Command(Cmd) 키로 자동 매핑되며, 탭 순환(Ctrl+Tab)은 그대로 사용할 수 있습니다.',
           '세션이 연결된 상태에서 창 닫기(X)를 누르면 전체 세션을 닫고 종료할지 확인 팝업이 표시됩니다.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'v0110-features',
+    title: '6. 고급 기능 (v0.11.0)',
+    badge: 'New',
+    summary:
+      '사이드바 다중 탭 그룹 관리, 사용자 지정 키 매핑, IPv6, 정규식 검색, 컬럼 선택, 키워드 하이라이트, 진행률 알림, 빠른 명령, 상태 표시줄, SCP 자동 전환, X/Y/ZMODEM 및 지연 전송.',
+    blocks: [
+      {
+        heading: '터미널, 모양 및 생산성',
+        body: [
+          '사이드바 세션 관리: 북마크/세션 전환 탭에서 다중 탭 그룹과 열린 세션을 확인, 포커스, 닫기 및 드래그 이동할 수 있습니다.',
+          '사용자 지정 키 매핑: 설정 -> 단축키 탭에서 단축키를 자유롭게 변경할 수 있으며 중복 지정은 자동으로 차단됩니다.',
+          '터미널 기능: 정규식(.*)/대소문자(Aa)/단어 단위(ab) 검색, Alt+드래그 컬럼 선택, 스마트 Ctrl+C/V 복사·붙여넣기, 키워드 색상 하이라이트, 선택 텍스트 웹 검색 엔진, 컬러 이모지/합자, 줄 간격 및 여백 설정을 지원합니다.',
+          '모양 및 모니터링: ASCII/비ASCII 별도 글꼴, 커서 색 변경, 도구 모음 표준 단추 사용자 지정, 전체 화면 보기(Alt+Enter), 빠른 명령 바/창(Ctrl+Shift+Q), 상태 표시줄(보안 자물쇠·실시간 Up/Down 트래픽, [보기]>[상태 표시줄]), 탭 상단 작업 진행률 표시줄 및 완료 알림을 지원합니다.',
+        ],
+      },
+      {
+        heading: '네트워크 및 파일 전송',
+        body: [
+          'IPv6: SSH, SFTP, SCP, FTP/FTPS/FTPES(EPSV 자동 사용), Telnet에서 IPv6 주소를 지원합니다.',
+          'SCP 자동 전환: SFTP를 지원하지 않는 서버 연결 시 자동으로 SCP 모드로 전환됩니다.',
+          'X/Y/ZMODEM 및 지연 전송: XMODEM/YMODEM/ZMODEM 송수신(ZMODEM 자동 감지 포함) 및 대량 문자열 유실 방지 지연 전송을 지원합니다.',
         ],
       },
     ],
