@@ -229,29 +229,12 @@ pub fn default_toolbar_buttons() -> Vec<String> {
         "quick_connect".into(),
         "new_local".into(),
         "open_sftp".into(),
-        "quick_commands".into(),
         "layout_toggles".into(),
         "fullscreen".into(),
         "settings".into(),
         "manual".into(),
         "about".into(),
     ]
-}
-
-fn default_paste_delay_threshold_bytes() -> u32 {
-    256
-}
-
-fn default_paste_delay_chunk_size() -> u32 {
-    64
-}
-
-fn default_paste_delay_ms() -> u32 {
-    15
-}
-
-fn default_paste_delay_line_ms() -> u32 {
-    20
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -265,22 +248,6 @@ pub struct QuickCommand {
     pub group: String,
     #[serde(default)]
     pub description: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct HighlightRule {
-    pub id: String,
-    pub keyword: String,
-    #[serde(default)]
-    pub is_regex: bool,
-    #[serde(default)]
-    pub case_sensitive: bool,
-    #[serde(default)]
-    pub foreground: String,
-    #[serde(default)]
-    pub background: String,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -352,8 +319,6 @@ pub struct AppSettings {
     pub non_ascii_font_family: String,
     pub font_size: u16,
     pub ligatures: bool,
-    #[serde(default = "default_true")]
-    pub color_emoji: bool,
     pub cursor_style: String, // "block" | "underline" | "bar"
     #[serde(default)]
     pub cursor_color: String,
@@ -380,10 +345,6 @@ pub struct AppSettings {
     #[serde(default = "default_search_engine_url")]
     pub search_engine_url: String,
     #[serde(default = "default_true")]
-    pub highlights_enabled: bool,
-    #[serde(default)]
-    pub highlight_rules: Vec<HighlightRule>,
-    #[serde(default = "default_true")]
     pub task_progress_enabled: bool,
     #[serde(default = "default_true")]
     pub show_status_bar: bool,
@@ -393,16 +354,6 @@ pub struct AppSettings {
     pub quick_commands: Vec<QuickCommand>,
     #[serde(default = "default_toolbar_buttons")]
     pub toolbar_buttons: Vec<String>,
-    #[serde(default = "default_true")]
-    pub paste_delay_enabled: bool,
-    #[serde(default = "default_paste_delay_threshold_bytes")]
-    pub paste_delay_threshold_bytes: u32,
-    #[serde(default = "default_paste_delay_chunk_size")]
-    pub paste_delay_chunk_size: u32,
-    #[serde(default = "default_paste_delay_ms")]
-    pub paste_delay_ms: u32,
-    #[serde(default = "default_paste_delay_line_ms")]
-    pub paste_delay_line_ms: u32,
     #[serde(default)]
     pub keepalive_interval_secs: u32,
     #[serde(default)]
@@ -444,6 +395,7 @@ impl Default for AppSettings {
         shortcuts.insert("open_settings".into(), "Ctrl+,".into());
         shortcuts.insert("open_session_manager".into(), "Ctrl+O".into());
         shortcuts.insert("toggle_fullscreen".into(), "Alt+Enter".into());
+        shortcuts.insert("toggle_open_sessions".into(), "Ctrl+Shift+L".into());
         shortcuts.insert("toggle_quick_commands".into(), "Ctrl+Shift+Q".into());
 
         Self {
@@ -452,7 +404,6 @@ impl Default for AppSettings {
             non_ascii_font_family: String::new(),
             font_size: 14,
             ligatures: true,
-            color_emoji: true,
             cursor_style: "bar".into(),
             cursor_color: String::new(),
             cursor_blink: true,
@@ -467,18 +418,11 @@ impl Default for AppSettings {
             right_click_paste: true,
             ctrl_c_v_copy_paste: true,
             search_engine_url: default_search_engine_url(),
-            highlights_enabled: true,
-            highlight_rules: Vec::new(),
             task_progress_enabled: true,
             show_status_bar: true,
             show_quick_command_bar: false,
             quick_commands: Vec::new(),
             toolbar_buttons: default_toolbar_buttons(),
-            paste_delay_enabled: true,
-            paste_delay_threshold_bytes: default_paste_delay_threshold_bytes(),
-            paste_delay_chunk_size: default_paste_delay_chunk_size(),
-            paste_delay_ms: default_paste_delay_ms(),
-            paste_delay_line_ms: default_paste_delay_line_ms(),
             keepalive_interval_secs: 0,
             sftp_default_local_dir: String::new(),
             custom_themes: Vec::new(),
@@ -506,8 +450,9 @@ impl Default for LayoutState {
     fn default() -> Self {
         let mut view_zone = HashMap::new();
         view_zone.insert("bookmarks".into(), "left".into());
+        view_zone.insert("open_sessions".into(), "left".into());
+        view_zone.insert("quick_commands".into(), "left".into());
         view_zone.insert("broadcast".into(), "bottom".into());
-        view_zone.insert("quick_commands".into(), "right".into());
 
         Self {
             view_zone,
@@ -641,11 +586,13 @@ mod tests {
             settings.shortcuts.get("toggle_fullscreen").map(String::as_str),
             Some("Alt+Enter")
         );
-        assert!(settings.color_emoji);
+        assert_eq!(
+            settings.shortcuts.get("toggle_open_sessions").map(String::as_str),
+            Some("Ctrl+Shift+L")
+        );
         assert!(settings.ctrl_c_v_copy_paste);
         assert!(settings.show_status_bar);
         assert!(settings.task_progress_enabled);
-        assert!(settings.paste_delay_enabled);
         assert_eq!(settings.line_height, 1.0);
         assert_eq!(settings.terminal_padding, 6);
     }
@@ -658,15 +605,12 @@ mod tests {
         assert_eq!(parsed.font_size, 15);
         assert_eq!(parsed.language, "ko");
         assert!(parsed.show_status_bar);
-        assert!(parsed.color_emoji);
         assert!(parsed.ctrl_c_v_copy_paste);
         assert!(parsed.task_progress_enabled);
-        assert!(parsed.highlights_enabled);
         assert_eq!(parsed.line_height, 1.0);
         assert_eq!(parsed.terminal_padding, 6);
         assert_eq!(parsed.toolbar_buttons, default_toolbar_buttons());
         assert!(parsed.quick_commands.is_empty());
-        assert!(parsed.highlight_rules.is_empty());
         assert_eq!(
             parsed.search_engine_url,
             "https://www.google.com/search?q={query}"

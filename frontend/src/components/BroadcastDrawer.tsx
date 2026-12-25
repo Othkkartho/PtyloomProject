@@ -2,14 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { CornerDownLeft, OctagonX, Radio } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
-import { shouldUseDelayedSend } from '../utils/delayedSend';
+import { computeAdaptiveSendPlan } from '../utils/delayedSend';
 import type { BroadcastMode } from '../types';
 
 export const BroadcastDrawer: React.FC = () => {
   const { t } = useI18n();
   const {
     transport,
-    settings,
     tabs,
     activeTabId,
     activePaneId,
@@ -47,8 +46,9 @@ export const BroadcastDrawer: React.FC = () => {
 
   const handleSend = async () => {
     const payload = command.endsWith('\r') || command.endsWith('\n') ? command : `${command}\r`;
+    const plan = computeAdaptiveSendPlan(payload);
     let count = 0;
-    if (shouldUseDelayedSend(payload, settings)) {
+    if (plan.useDelayed) {
       const ids = getBroadcastTargetIds();
       if (ids.length > 0) {
         await Promise.all(
@@ -56,9 +56,9 @@ export const BroadcastDrawer: React.FC = () => {
             transport.writeSessionDelayed(
               sid,
               payload,
-              Math.max(1, settings.paste_delay_chunk_size ?? 64),
-              Math.max(0, settings.paste_delay_ms ?? 15),
-              Math.max(0, settings.paste_delay_line_ms ?? 20),
+              plan.chunkSize,
+              plan.chunkDelayMs,
+              plan.lineDelayMs,
               `bcast-${sid}-${Date.now()}`
             )
           )

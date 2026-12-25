@@ -185,15 +185,16 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
     title: '6. Advanced Features (v0.11.0)',
     badge: 'New',
     summary:
-      'Multi-tab group sidebar, custom keybindings, IPv6, regex search, column selection, keyword highlights, progress alerts, quick commands, status bar, SCP auto-fallback, X/Y/ZMODEM, and delayed send.',
+      'Separate Open Sessions sidebar, Quick Commands sidebar, custom keybindings, IPv6, regex search, column selection, progress alerts, status bar, SCP auto-fallback, X/Y/ZMODEM, and adaptive delayed send.',
     blocks: [
       {
         heading: 'Terminal, Appearance & Productivity',
         body: [
-          'Sidebar Sessions View: Switch between Bookmarks and Sessions to view, focus, close, or drag tabs across multiple tab groups in one window.',
+          'Open Sessions Sidebar (Ctrl+Shift+L): Dedicated sidebar panel separate from Session Bookmarks to view, focus, close, or drag tabs across multiple tab groups in one window.',
+          'Quick Commands Sidebar (Ctrl+Shift+Q): Manage command snippets by group in a dedicated sidebar (matching Session Bookmarks) with click-to-run, search, filter pills, and right-click context menu.',
           'Custom Keybindings: Customize any shortcut in Settings -> Keybindings. Duplicate bindings are prevented automatically.',
-          'Terminal Controls: Use .* (Regex), Aa (Case), and ab (Whole Word) in search; Alt+Drag (or context menu) for column selection; smart Ctrl+C/V copy & paste; keyword color highlights; web search engine lookup; color emoji and ligatures; line height and padding.',
-          'Appearance & Monitoring: Separate ASCII and non-ASCII fonts, custom cursor color, customizable toolbar standard buttons, Fullscreen (Alt+Enter), Quick Command Bar/Panel (Ctrl+Shift+Q), Status Bar (lock + live Up/Down traffic, toggled in View > Status Bar), and tab-top task progress bars with completion alerts.',
+          'Terminal Controls: Use .* (Regex), Aa (Case), and ab (Whole Word) in search; Alt+Drag (or context menu) for column selection; smart Ctrl+C/V copy & paste; web search engine lookup; always-on color emoji, right-click paste, and adaptive delayed send; ligatures; line height and padding.',
+          'Appearance & Monitoring: Separate ASCII and non-ASCII fonts, custom cursor color, customizable toolbar standard buttons, Fullscreen (Alt+Enter), Status Bar (lock + live Up/Down traffic, toggled in View > Status Bar), and tab-top task progress bars with completion alerts.',
         ],
       },
       {
@@ -372,15 +373,16 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
     title: '6. 고급 기능 (v0.11.0)',
     badge: 'New',
     summary:
-      '사이드바 다중 탭 그룹 관리, 사용자 지정 키 매핑, IPv6, 정규식 검색, 컬럼 선택, 키워드 하이라이트, 진행률 알림, 빠른 명령, 상태 표시줄, SCP 자동 전환, X/Y/ZMODEM 및 지연 전송.',
+      '분리된 열린 세션 사이드바, 빠른 명령 사이드바, 사용자 지정 키 매핑, IPv6, 정규식 검색, 컬럼 선택, 진행률 알림, 상태 표시줄, SCP 자동 전환, X/Y/ZMODEM 및 자동 지연 전송.',
     blocks: [
       {
         heading: '터미널, 모양 및 생산성',
         body: [
-          '사이드바 세션 관리: 북마크/세션 전환 탭에서 다중 탭 그룹과 열린 세션을 확인, 포커스, 닫기 및 드래그 이동할 수 있습니다.',
+          '열린 세션 사이드바 (Ctrl+Shift+L): 세션 북마크와 분리된 전용 사이드바에서 다중 탭 그룹과 열린 세션을 확인, 포커스, 닫기 및 드래그 이동할 수 있습니다.',
+          '빠른 명령 사이드바 (Ctrl+Shift+Q): 세션 북마크와 동일하게 검색, 그룹 필터, 접기/펼치기, 우클릭 메뉴로 자주 사용하는 명령어를 사이드바에서 관리할 수 있습니다.',
           '사용자 지정 키 매핑: 설정 -> 단축키 탭에서 단축키를 자유롭게 변경할 수 있으며 중복 지정은 자동으로 차단됩니다.',
-          '터미널 기능: 정규식(.*)/대소문자(Aa)/단어 단위(ab) 검색, Alt+드래그 컬럼 선택, 스마트 Ctrl+C/V 복사·붙여넣기, 키워드 색상 하이라이트, 선택 텍스트 웹 검색 엔진, 컬러 이모지/합자, 줄 간격 및 여백 설정을 지원합니다.',
-          '모양 및 모니터링: ASCII/비ASCII 별도 글꼴, 커서 색 변경, 도구 모음 표준 단추 사용자 지정, 전체 화면 보기(Alt+Enter), 빠른 명령 바/창(Ctrl+Shift+Q), 상태 표시줄(보안 자물쇠·실시간 Up/Down 트래픽, [보기]>[상태 표시줄]), 탭 상단 작업 진행률 표시줄 및 완료 알림을 지원합니다.',
+          '터미널 기능: 정규식(.*)/대소문자(Aa)/단어 단위(ab) 검색, Alt+드래그 컬럼 선택, 스마트 Ctrl+C/V 복사·붙여넣기, 선택 텍스트 웹 검색 엔진, 기본 활성화된 컬러 이모지·우클릭 붙여넣기·자동 지연 전송, 합자, 줄 간격 및 여백 설정을 지원합니다.',
+          '모양 및 모니터링: ASCII/비ASCII 별도 글꼴, 커서 색 변경, 도구 모음 표준 단추 사용자 지정, 전체 화면 보기(Alt+Enter), 상태 표시줄(보안 자물쇠·실시간 Up/Down 트래픽, [보기]>[상태 표시줄]), 탭 상단 작업 진행률 표시줄 및 완료 알림을 지원합니다.',
         ],
       },
       {

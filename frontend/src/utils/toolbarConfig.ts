@@ -8,7 +8,6 @@ export const TOOLBAR_BUTTON_CATALOG: ToolbarButtonMeta[] = [
   { id: 'quick_connect', labelKey: 'toolbarBtnQuickConnect' },
   { id: 'new_local', labelKey: 'toolbarBtnNewLocal' },
   { id: 'open_sftp', labelKey: 'toolbarBtnOpenSftp' },
-  { id: 'quick_commands', labelKey: 'toolbarBtnQuickCommands' },
   { id: 'layout_toggles', labelKey: 'toolbarBtnLayoutToggles' },
   { id: 'fullscreen', labelKey: 'toolbarBtnFullscreen' },
   { id: 'settings', labelKey: 'toolbarBtnSettings' },

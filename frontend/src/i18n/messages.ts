@@ -648,6 +648,7 @@ export const EN_MESSAGES = {
   shortcutOpenSftp: 'Open SFTP',
   shortcutSearchTerminal: 'Search Terminal',
   shortcutToggleBookmarks: 'Toggle Bookmarks',
+  shortcutToggleOpenSessions: 'Toggle Open Sessions',
   shortcutToggleBroadcast: 'Toggle Broadcast',
   shortcutToggleQuickCommands: 'Toggle Quick Commands',
   shortcutToggleLeftSidebar: 'Toggle Left Sidebar',
@@ -659,6 +660,7 @@ export const EN_MESSAGES = {
   shortcutFontSizeReset: 'Reset Font Size',
 
   // v0.11.0: Sidebar Sessions & Tab Groups
+  viewOpenSessions: 'Open Sessions',
   sidebarTabBookmarks: 'Bookmarks',
   sidebarTabSessions: 'Sessions',
   sessionGroupLabel: 'Group {index}',
@@ -756,7 +758,9 @@ export const EN_MESSAGES = {
   fieldShowQuickCommandBar: 'Show Quick Command Bar',
   fieldShowQuickCommandBarDesc: 'Show a clickable strip of saved command snippets above the status bar.',
   quickCmdBarTitle: 'Quick Cmd',
+  quickCmdSearchPlaceholder: 'Search command or label...',
   quickCmdAddBtn: 'Add',
+  sendingProgressLabel: 'Sending {percent}%',
   quickCmdManageBtn: 'Manage',
   quickCmdModalAddTitle: 'New Quick Command',
   quickCmdModalEditTitle: 'Edit Quick Command',
@@ -1444,6 +1448,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   shortcutOpenSftp: 'SFTP 열기',
   shortcutSearchTerminal: '터미널 검색',
   shortcutToggleBookmarks: '북마크 토글',
+  shortcutToggleOpenSessions: '열린 세션 토글',
   shortcutToggleBroadcast: 'Broadcast 토글',
   shortcutToggleQuickCommands: '빠른 명령 창 토글',
   shortcutToggleLeftSidebar: '좌측 사이드바 토글',
@@ -1455,6 +1460,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   shortcutFontSizeReset: '글자 크기 초기화',
 
   // v0.11.0: 사이드바 열린 세션 및 다중 탭 그룹
+  viewOpenSessions: '열린 세션',
   sidebarTabBookmarks: '북마크',
   sidebarTabSessions: '세션',
   sessionGroupLabel: '그룹 {index}',
@@ -1552,7 +1558,9 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   fieldShowQuickCommandBar: '빠른 명령 바 표시',
   fieldShowQuickCommandBarDesc: '상태 표시줄 위에 저장한 빠른 명령 바를 표시합니다.',
   quickCmdBarTitle: '빠른 명령',
+  quickCmdSearchPlaceholder: '명령어 또는 이름 검색...',
   quickCmdAddBtn: '추가',
+  sendingProgressLabel: '전송 중 {percent}%',
   quickCmdManageBtn: '관리',
   quickCmdModalAddTitle: '새 빠른 명령',
   quickCmdModalEditTitle: '빠른 명령 편집',

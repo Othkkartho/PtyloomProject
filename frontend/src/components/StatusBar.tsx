@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Lock, LockOpen, Terminal } from 'lucide-react';
+import { ArrowDown, ArrowUp, Lock, LockOpen, Terminal, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { isSftpTab, isTerminalTab, useAppStore } from '../store/useAppStore';
 import { firstPane } from '../utils/splitTree';
@@ -11,7 +11,7 @@ import {
 
 export const StatusBar: React.FC = () => {
   const { t } = useI18n();
-  const { transport, settings, tabs, activeTabId } = useAppStore();
+  const { transport, settings, tabs, activeTabId, delayedSendProgress } = useAppStore();
 
   const [traffic, setTraffic] = useState({
     txBytes: 0,
@@ -122,6 +122,36 @@ export const StatusBar: React.FC = () => {
       </div>
 
       <div className="status-bar-right">
+        {delayedSendProgress && delayedSendProgress.status === 'running' && (
+          <span className="status-bar-sending">
+            <span>
+              {t('sendingProgressLabel', {
+                percent:
+                  delayedSendProgress.total_bytes > 0
+                    ? Math.min(
+                        100,
+                        Math.round(
+                          (delayedSendProgress.sent_bytes /
+                            delayedSendProgress.total_bytes) *
+                            100
+                        )
+                      )
+                    : 0,
+              })}
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ padding: 1 }}
+              title={t('cancel')}
+              onClick={() =>
+                void transport.cancelDelayedWrite(delayedSendProgress.session_id)
+              }
+            >
+              <X size={11} />
+            </button>
+          </span>
+        )}
         {encodingLabel && <span className="status-bar-item">{encodingLabel}</span>}
         {dimsLabel && <span className="status-bar-item">{dimsLabel}</span>}
         <span className="status-bar-traffic" title="Up / Down network traffic">

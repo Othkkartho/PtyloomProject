@@ -12,7 +12,6 @@ import {
   SlidersHorizontal,
   TerminalSquare,
   Zap,
-  Command,
 } from 'lucide-react';
 import iconDark from '../assets/icon-dark.png';
 import iconLight from '../assets/icon-light.png';
@@ -107,7 +106,6 @@ export const TopBar: React.FC = () => {
     settings,
     transport,
     toggleZoneOpen,
-    toggleQuickCommandBar,
     toggleFullscreen,
     updateSettings,
     setSettingsOpen,
@@ -188,17 +186,6 @@ export const TopBar: React.FC = () => {
           >
             <FolderOpen size={14} />
             <span>SFTP</span>
-          </button>
-        );
-      case 'quick_commands':
-        return (
-          <button
-            key={id}
-            className={`icon-btn ${settings.show_quick_command_bar ? 'is-active-toggle' : ''}`}
-            onClick={() => void toggleQuickCommandBar()}
-            title={t('quickCmdBarTitle')}
-          >
-            <Command size={14} />
           </button>
         );
       case 'layout_toggles':

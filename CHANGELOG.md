@@ -11,8 +11,8 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 ## [0.11.0] - 2026-12-25
 
 ### Added
-- **Multi-Tab Group Management in Sidebar (`Sidebar`, `TabGroupView`, `workspaceTree.ts`, `useAppStore`)**:
-  - Added a **Bookmarks / Sessions** segmented switcher in the sidebar to view, focus, close, add tabs to, and drag-and-drop sessions across multiple tab groups in a single window.
+- **Separate Open Sessions Sidebar (`OpenSessionsPanel`, `TabGroupView`, `ActivityBar`, `DockPanels`, `workspaceTree.ts`)**:
+  - Added a dedicated **Open Sessions** sidebar panel (separate from **Session Bookmarks**, `Ctrl+Shift+L`) to view, focus, close, add tabs to, and drag-and-drop sessions across multiple tab groups in a single window.
   - Added tab context menu actions to move tabs to a new right/bottom group or another existing group, and to close other tabs.
 - **Customizable Keybindings (`keybindings.ts`, `SettingsModal`, `db.rs`, `App`, `lib.rs`)**:
   - Added a **Keybindings** settings tab with click-to-record capture, duplicate shortcut rejection (both frontend and SQLite backend), per-action reset/clear, and live Tauri native menu accelerator updates.
@@ -24,20 +24,20 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
   - Added **Smart `Ctrl+C` / `Ctrl+V`** copy/paste toggle (copies when selected, sends SIGINT otherwise; universal `Ctrl+Shift+C`/`V` preserved) plus configurable **Copy on Select** and **Right-Click Paste**.
   - Added **Line Height** (`1.0–2.5`) and **Terminal Padding** (`0–40 px`) controls.
   - Added **Web Search Engine** presets and custom `{query}` template for searching selected text from the terminal context menu.
-  - Added **Color Emoji** (`UnicodeEmojiProvider` v15 ZWJ/flag/skin-tone width & join handling) and **Font Ligatures** (`findLigatureRanges` character joiner + CSS ligatures).
-  - Added **Keyword Highlight Rules** with custom foreground/background colors, regex, and case sensitivity rendered as native xterm.js decorations.
+  - Added **Color Emoji** (`UnicodeEmojiProvider` v15 ZWJ/flag/skin-tone width & join handling, always enabled by default) and **Font Ligatures** (`findLigatureRanges` character joiner + CSS ligatures).
   - Added **Task Progress Auto-Detection** (`OSC 9;4`, `OSC 133`, and CLI progress bars) with a 3px tab-top progress bar, completion toast/OS notifications, default setting toggle, and per-tab right-click toggle.
 - **Appearance & Workspace UX (`TopBar`, `StatusBar`, `QuickCommandBar`, `QuickCommandPanel`, `QuickCommandModal`, `fontUtils.ts`, `toolbarConfig.ts`)**:
   - Added custom **Cursor Color** picker with theme-default reset.
   - Added separate **ASCII** and **Non-ASCII (Korean/CJK)** font selection using `unicode-range: U+0000-007F`.
-  - Added **Quick Commands** (escape sequence decoding, clickable **Quick Command Bar**, dockable **Quick Command Panel**, and add/edit modal).
+  - Added **Quick Commands** managed in a dedicated sidebar panel (mirroring **Session Bookmarks** with search, group filter pills, collapsible groups, and right-click context menu), plus an optional **Quick Command Bar** toggled from the View menu and add/edit modal.
   - Added **Customizable Toolbar Standard Buttons** (visibility & reorder in both TopBar popover and Settings).
   - Added **Fullscreen View** (`Alt+Enter`, toolbar button, and View menu).
-  - Added **Status Bar** (security lock indicator, session info, encoding, dimensions, and real-time Up/Down network traffic counters) toggled via **View > Status Bar** checkmark menu.
-- **File Transfer & Reliability (`scp.rs`, `modem/`, `manager.rs`, `ModemTransferModal`, `DelayedSendModal`, `SftpTabView`)**:
+  - Added **Status Bar** (security lock indicator, session info, encoding, dimensions, adaptive delayed-send progress, and real-time Up/Down network traffic counters) toggled via **View > Status Bar** checkmark menu.
+  - Simplified Settings modal by removing noisy inline descriptions and adding hover `(!)` tooltips only where guidance is needed.
+- **File Transfer & Reliability (`scp.rs`, `modem/`, `manager.rs`, `ModemTransferModal`, `SftpTabView`)**:
   - Added automatic **SFTP → SCP fallback** when a remote SSH server does not support the SFTP subsystem, with an informational banner and `SCP` protocol badge.
   - Added **XMODEM / YMODEM / ZMODEM** send and receive with CRC-16/CRC-32, ZDLE escaping, RAII output interception, progress reporting, cancellation, and ZMODEM auto-detection prompt.
-  - Added **Delayed Send** for large pastes and broadcasts with UTF-8 char-boundary chunking, chunk/line delays, progress reporting, cancellation, and a dedicated modal.
+  - Added automatic always-on **Adaptive Delayed Send** for large or multi-line pastes and broadcasts with UTF-8 char-boundary chunking, automatic pacing, and compact cancellable Status Bar progress.
 
 ## [0.10.3] - 2026-12-24
 

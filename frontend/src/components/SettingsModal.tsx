@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
+  CircleAlert,
   Download,
   FolderOpen,
   Keyboard,
@@ -254,13 +256,6 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
     keywords: ['ligature', '합자', 'font'],
   },
   {
-    id: 'color-emoji',
-    category: 'appearance',
-    titleKey: 'fieldColorEmoji',
-    descKey: 'fieldColorEmojiDesc',
-    keywords: ['emoji', 'color', '이모지', '컬러'],
-  },
-  {
     id: 'cursor-color',
     category: 'appearance',
     titleKey: 'fieldCursorColor',
@@ -317,25 +312,11 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
     keywords: ['search engine', 'google', 'web', '검색 엔진'],
   },
   {
-    id: 'highlights',
-    category: 'terminal',
-    titleKey: 'fieldHighlights',
-    descKey: 'fieldHighlightsDesc',
-    keywords: ['highlight', 'keyword', 'color', '하이라이트', '키워드'],
-  },
-  {
     id: 'task-progress',
     category: 'terminal',
     titleKey: 'fieldTaskProgressDefault',
     descKey: 'fieldTaskProgressDefaultDesc',
     keywords: ['progress', 'notification', '진행률', '알림'],
-  },
-  {
-    id: 'paste-delay',
-    category: 'terminal',
-    titleKey: 'fieldPasteDelayEnabled',
-    descKey: 'fieldPasteDelayEnabledDesc',
-    keywords: ['delay', 'paste', 'chunk', '지연 전송'],
   },
   {
     id: 'keybindings',
@@ -377,6 +358,54 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
   );
 }
 
+const SettingInfoTip: React.FC<{ text: string }> = ({ text }) => {
+  const [pos, setPos] = useState<{ left: number; top: number; above: boolean } | null>(null);
+  const triggerRef = useRef<HTMLSpanElement | null>(null);
+
+  const show = () => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const above = rect.top > 90;
+    setPos({
+      left: Math.max(12, Math.min(rect.left + rect.width / 2, window.innerWidth - 150)),
+      top: above ? rect.top - 8 : rect.bottom + 8,
+      above,
+    });
+  };
+
+  const hide = () => setPos(null);
+
+  return (
+    <>
+      <span
+        ref={triggerRef}
+        className="setting-info-tip-trigger"
+        tabIndex={0}
+        role="img"
+        aria-label={text}
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        onFocus={show}
+        onBlur={hide}
+      >
+        <CircleAlert size={13} />
+      </span>
+      {pos &&
+        createPortal(
+          <div
+            className={`setting-info-tooltip ${pos.above ? 'is-above' : 'is-below'}`}
+            style={{ left: pos.left, top: pos.top }}
+            role="tooltip"
+          >
+            {text}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+};
+
 export const SettingsModal: React.FC = () => {
   const { t } = useI18n();
   const {
@@ -393,7 +422,6 @@ export const SettingsModal: React.FC = () => {
     resetTerminalSettings,
     setMasterKeyMode,
     resetSavedSessions,
-    setHighlightModalOpen,
     setKeybindCapturing,
     isStoreManaged,
     availableUpdate,
@@ -1121,8 +1149,9 @@ export const SettingsModal: React.FC = () => {
                     }`}
                   >
                     <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">
-                        {t('fieldKeepaliveInterval')}
+                      <div className="obsidian-setting-name setting-name-with-tip">
+                        <span>{t('fieldKeepaliveInterval')}</span>
+                        <SettingInfoTip text={t('fieldKeepaliveIntervalDesc')} />
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
@@ -1321,9 +1350,6 @@ export const SettingsModal: React.FC = () => {
                       <div className="obsidian-setting-name">
                         {t('fieldNonAsciiFont')}
                       </div>
-                      <div className="obsidian-setting-desc">
-                        {t('fieldNonAsciiFontDesc')}
-                      </div>
                     </div>
                     <div className="obsidian-setting-control" style={{ width: 250 }}>
                       <SearchableComboBox
@@ -1359,7 +1385,6 @@ export const SettingsModal: React.FC = () => {
                   >
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">{t('fieldLigatures')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldLigaturesDesc')}</div>
                     </div>
                     <div className="obsidian-setting-control">
                       <button
@@ -1375,29 +1400,6 @@ export const SettingsModal: React.FC = () => {
                   </div>
 
                   <div
-                    id="setting-item-color-emoji"
-                    className={`obsidian-setting-row ${
-                      highlightedSettingId === 'color-emoji' ? 'highlighted' : ''
-                    }`}
-                  >
-                    <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">{t('fieldColorEmoji')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldColorEmojiDesc')}</div>
-                    </div>
-                    <div className="obsidian-setting-control">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={draft.color_emoji !== false}
-                        className={`obsidian-switch ${draft.color_emoji !== false ? 'on' : ''}`}
-                        onClick={() =>
-                          setDraft({ ...draft, color_emoji: draft.color_emoji === false })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div
                     id="setting-item-cursor-color"
                     className={`obsidian-setting-row ${
                       highlightedSettingId === 'cursor-color' ? 'highlighted' : ''
@@ -1405,7 +1407,6 @@ export const SettingsModal: React.FC = () => {
                   >
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">{t('fieldCursorColor')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldCursorColorDesc')}</div>
                     </div>
                     <div className="obsidian-setting-control" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <input
@@ -1444,7 +1445,6 @@ export const SettingsModal: React.FC = () => {
                   >
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">{t('fieldShowStatusBar')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldShowStatusBarDesc')}</div>
                     </div>
                     <div className="obsidian-setting-control">
                       <button
@@ -1467,7 +1467,6 @@ export const SettingsModal: React.FC = () => {
                   >
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">{t('fieldShowQuickCommandBar')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldShowQuickCommandBarDesc')}</div>
                     </div>
                     <div className="obsidian-setting-control">
                       <button
@@ -1494,7 +1493,6 @@ export const SettingsModal: React.FC = () => {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <div className="obsidian-setting-info">
                         <div className="obsidian-setting-name">{t('fieldToolbarButtons')}</div>
-                        <div className="obsidian-setting-desc">{t('fieldToolbarButtonsDesc')}</div>
                       </div>
                       <button
                         type="button"
@@ -2013,7 +2011,6 @@ export const SettingsModal: React.FC = () => {
                   >
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">{t('fieldLineHeight')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldLineHeightDesc')}</div>
                     </div>
                     <div className="obsidian-setting-control">
                       <input
@@ -2040,7 +2037,6 @@ export const SettingsModal: React.FC = () => {
                   >
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">{t('fieldTerminalPadding')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldTerminalPaddingDesc')}</div>
                     </div>
                     <div className="obsidian-setting-control">
                       <input
@@ -2066,8 +2062,10 @@ export const SettingsModal: React.FC = () => {
                     }`}
                   >
                     <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">{t('fieldCtrlCV')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldCtrlCVDesc')}</div>
+                      <div className="obsidian-setting-name setting-name-with-tip">
+                        <span>{t('fieldCtrlCV')}</span>
+                        <SettingInfoTip text={t('fieldCtrlCVDesc')} />
+                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <button
@@ -2085,48 +2083,6 @@ export const SettingsModal: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="obsidian-setting-row">
-                    <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">{t('fieldCopyOnSelect')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldCopyOnSelectDesc')}</div>
-                    </div>
-                    <div className="obsidian-setting-control">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={draft.copy_on_select !== false}
-                        className={`obsidian-switch ${draft.copy_on_select !== false ? 'on' : ''}`}
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            copy_on_select: draft.copy_on_select === false,
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div className="obsidian-setting-row">
-                    <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">{t('fieldRightClickPaste')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldRightClickPasteDesc')}</div>
-                    </div>
-                    <div className="obsidian-setting-control">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={draft.right_click_paste !== false}
-                        className={`obsidian-switch ${draft.right_click_paste !== false ? 'on' : ''}`}
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            right_click_paste: draft.right_click_paste === false,
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-
                   <div
                     id="setting-item-search-engine"
                     className={`obsidian-setting-row vertical ${
@@ -2135,8 +2091,10 @@ export const SettingsModal: React.FC = () => {
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                       <div className="obsidian-setting-info">
-                        <div className="obsidian-setting-name">{t('fieldSearchEngine')}</div>
-                        <div className="obsidian-setting-desc">{t('fieldSearchEngineDesc')}</div>
+                        <div className="obsidian-setting-name setting-name-with-tip">
+                          <span>{t('fieldSearchEngine')}</span>
+                          <SettingInfoTip text={t('fieldSearchEngineDesc')} />
+                        </div>
                       </div>
                       <select
                         value={
@@ -2170,48 +2128,16 @@ export const SettingsModal: React.FC = () => {
                   </div>
 
                   <div
-                    id="setting-item-highlights"
-                    className={`obsidian-setting-row ${
-                      highlightedSettingId === 'highlights' ? 'highlighted' : ''
-                    }`}
-                  >
-                    <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">{t('fieldHighlights')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldHighlightsDesc')}</div>
-                    </div>
-                    <div className="obsidian-setting-control" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() => setHighlightModalOpen(true)}
-                      >
-                        {t('highlightEditTitle')} ({(settings.highlight_rules ?? []).length})
-                      </button>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={draft.highlights_enabled !== false}
-                        className={`obsidian-switch ${draft.highlights_enabled !== false ? 'on' : ''}`}
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            highlights_enabled: draft.highlights_enabled === false,
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div
                     id="setting-item-task-progress"
                     className={`obsidian-setting-row ${
                       highlightedSettingId === 'task-progress' ? 'highlighted' : ''
                     }`}
                   >
                     <div className="obsidian-setting-info">
-                      <div className="obsidian-setting-name">{t('fieldTaskProgressDefault')}</div>
-                      <div className="obsidian-setting-desc">{t('fieldTaskProgressDefaultDesc')}</div>
+                      <div className="obsidian-setting-name setting-name-with-tip">
+                        <span>{t('fieldTaskProgressDefault')}</span>
+                        <SettingInfoTip text={t('fieldTaskProgressDefaultDesc')} />
+                      </div>
                     </div>
                     <div className="obsidian-setting-control">
                       <button
@@ -2228,94 +2154,6 @@ export const SettingsModal: React.FC = () => {
                       />
                     </div>
                   </div>
-
-                  <div
-                    id="setting-item-paste-delay"
-                    className={`obsidian-setting-row vertical ${
-                      highlightedSettingId === 'paste-delay' ? 'highlighted' : ''
-                    }`}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div className="obsidian-setting-info">
-                        <div className="obsidian-setting-name">{t('fieldPasteDelayEnabled')}</div>
-                        <div className="obsidian-setting-desc">{t('fieldPasteDelayEnabledDesc')}</div>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={draft.paste_delay_enabled !== false}
-                        className={`obsidian-switch ${draft.paste_delay_enabled !== false ? 'on' : ''}`}
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            paste_delay_enabled: draft.paste_delay_enabled === false,
-                          })
-                        }
-                      />
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
-                      <label className="form-field" style={{ fontSize: 11 }}>
-                        <span>{t('fieldPasteDelayThreshold')}</span>
-                        <input
-                          type="number"
-                          min={16}
-                          max={65536}
-                          value={draft.paste_delay_threshold_bytes ?? 256}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              paste_delay_threshold_bytes: Math.max(16, Number(e.target.value) || 256),
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="form-field" style={{ fontSize: 11 }}>
-                        <span>{t('fieldPasteDelayChunkSize')}</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={4096}
-                          value={draft.paste_delay_chunk_size ?? 64}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              paste_delay_chunk_size: Math.max(1, Number(e.target.value) || 64),
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="form-field" style={{ fontSize: 11 }}>
-                        <span>{t('fieldPasteDelayMs')}</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={5000}
-                          value={draft.paste_delay_ms ?? 15}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              paste_delay_ms: Math.max(0, Number(e.target.value) || 0),
-                            })
-                          }
-                        />
-                      </label>
-                      <label className="form-field" style={{ fontSize: 11 }}>
-                        <span>{t('fieldPasteDelayLineMs')}</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={5000}
-                          value={draft.paste_delay_line_ms ?? 20}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              paste_delay_line_ms: Math.max(0, Number(e.target.value) || 0),
-                            })
-                          }
-                        />
-                      </label>
-                    </div>
-                  </div>
                 </div>
               </>
             )}
@@ -2324,7 +2162,10 @@ export const SettingsModal: React.FC = () => {
               <div id="setting-item-keybindings" className="obsidian-settings-group">
                 <div className="obsidian-setting-row vertical">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-                    <div className="obsidian-setting-desc">{t('keybindingsDesc')}</div>
+                    <div className="obsidian-setting-name setting-name-with-tip">
+                      <span>{t('tabKeybindings')}</span>
+                      <SettingInfoTip text={t('keybindingsDesc')} />
+                    </div>
                     <button
                       type="button"
                       className="btn-secondary"

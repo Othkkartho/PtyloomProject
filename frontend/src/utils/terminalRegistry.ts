@@ -22,16 +22,11 @@ import {
   createCursorBlinkFilter,
   type CursorBlinkFilter,
 } from './cursorBlinkFilter';
-import { shouldUseDelayedSend } from './delayedSend';
+import { computeAdaptiveSendPlan } from './delayedSend';
 import {
   buildAsciiFontFaceCss,
   buildEffectiveTerminalFontFamily,
 } from './fontUtils';
-import {
-  compileHighlightRules,
-  findKeywordMatchesInLine,
-  type CompiledHighlightRule,
-} from './keywordHighlighter';
 import { findLigatureRanges } from './ligatureJoiner';
 import { isAppShortcutEvent, isMacPlatform } from './platform';
 import { TaskProgressDetector } from './taskProgressDetector';
@@ -54,7 +49,6 @@ import {
 } from './unicodeEmojiProvider';
 
 const LOW_WATERMARK_ACK = 64 * 1024;
-const MAX_HIGHLIGHT_DECORATIONS = 500;
 const FONT_FACE_STYLE_ID = 'ptyloom-font-faces';
 
 export interface SearchTerminalOptions {
@@ -89,9 +83,6 @@ interface RegistryEntry {
   keepBlink: boolean;
   progressDetector: TaskProgressDetector;
   ligatureJoinerId: number | null;
-  compiledHighlights: CompiledHighlightRule[];
-  highlightDecorations: Array<{ dispose(): void }>;
-  highlightTimer: number | undefined;
   columnMode: boolean;
   columnAnchor: ColumnCellPoint | null;
   columnRect: ColumnSelectionRect | null;
@@ -102,7 +93,7 @@ interface RegistryEntry {
   disposeOsc7Sub: () => void;
   disposeOsc9Sub: () => void;
   disposeOsc133Sub: () => void;
-  disposeHighlightSubs: () => void;
+  disposeScrollSub: () => void;
   disposeSearchSub: () => void;
   disposeMouseListeners: () => void;
 }
@@ -218,95 +209,7 @@ function getSelectedTextForEntry(entry: RegistryEntry): string {
   return entry.term.getSelection();
 }
 
-function disposeHighlightDecorations(entry: RegistryEntry): void {
-  for (const dec of entry.highlightDecorations) {
-    try {
-      dec.dispose();
-    } catch {
-      // Ignore already disposed markers/decorations
-    }
-  }
-  entry.highlightDecorations = [];
-}
-
-function refreshKeywordHighlights(entry: RegistryEntry): void {
-  if (entry.disposed) return;
-  disposeHighlightDecorations(entry);
-  if (
-    !entry.settings.highlights_enabled ||
-    entry.compiledHighlights.length === 0
-  ) {
-    return;
-  }
-
-  const term = entry.term;
-  const buf = term.buffer.active;
-  const startRow = buf.viewportY;
-  const endRow = Math.min(buf.length, startRow + term.rows);
-  let count = 0;
-
-  for (let row = startRow; row < endRow && count < MAX_HIGHLIGHT_DECORATIONS; row++) {
-    const line = buf.getLine(row);
-    if (!line) continue;
-    const text = line.translateToString(true);
-    if (!text) continue;
-    const matches = findKeywordMatchesInLine(text, entry.compiledHighlights, 32);
-    if (matches.length === 0) continue;
-
-    const lineOffset = row - (buf.baseY + buf.cursorY);
-    for (const m of matches) {
-      if (count >= MAX_HIGHLIGHT_DECORATIONS) break;
-      const marker = term.registerMarker(lineOffset);
-      if (!marker) continue;
-      const dec = term.registerDecoration({
-        marker,
-        x: m.startCol,
-        width: m.width,
-        backgroundColor: m.background,
-        foregroundColor: m.foreground,
-        layer: 'top',
-      });
-      if (!dec) {
-        marker.dispose();
-        continue;
-      }
-      const renderDisp = dec.onRender((el) => {
-        el.style.pointerEvents = 'none';
-        if (m.foreground) {
-          el.style.color = m.foreground;
-          el.style.fontWeight = '600';
-        }
-        if (m.background) {
-          el.style.backgroundColor = m.background;
-          el.style.borderRadius = '2px';
-        } else if (m.foreground) {
-          // Subtle tinted backdrop improves readability over arbitrary terminal ANSI colors
-          el.style.backgroundColor = `${m.foreground}26`;
-          el.style.borderRadius = '2px';
-        }
-      });
-      entry.highlightDecorations.push({
-        dispose: () => {
-          renderDisp.dispose();
-          dec.dispose();
-          marker.dispose();
-        },
-      });
-      count += 1;
-    }
-  }
-}
-
-function scheduleKeywordHighlights(entry: RegistryEntry): void {
-  if (entry.disposed) return;
-  window.clearTimeout(entry.highlightTimer);
-  entry.highlightTimer = window.setTimeout(() => {
-    refreshKeywordHighlights(entry);
-  }, 60);
-}
-
 function applyContainerAppearance(
-  entry: RegistryEntry,
   container: HTMLDivElement,
   settings: AppSettings
 ): void {
@@ -402,19 +305,19 @@ function buildEffectiveTheme(settings: AppSettings) {
   };
 }
 
-function sendPasteInternal(entry: RegistryEntry, text: string, forceDelayed = false): void {
+function sendPasteInternal(entry: RegistryEntry, text: string): void {
   if (!text || entry.disposed || entry.connectionState !== 'connected' || entry.sessionId === null) {
     return;
   }
-  const activeSettings = entry.callbacks.getSettings?.() ?? entry.settings;
-  if (forceDelayed || shouldUseDelayedSend(text, activeSettings)) {
+  const plan = computeAdaptiveSendPlan(text);
+  if (plan.useDelayed) {
     const transferId = `delay-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     void entry.transport.writeSessionDelayed(
       entry.sessionId,
       text,
-      Math.max(1, activeSettings.paste_delay_chunk_size ?? 64),
-      Math.max(0, activeSettings.paste_delay_ms ?? 15),
-      Math.max(0, activeSettings.paste_delay_line_ms ?? 20),
+      plan.chunkSize,
+      plan.chunkDelayMs,
+      plan.lineDelayMs,
       transferId
     );
     return;
@@ -554,13 +457,12 @@ export function ensureAndAttachTerminal(
     existing.callbacks = callbacks;
     existing.settings = settings;
     existing.containerEl = container;
-    applyContainerAppearance(existing, container, settings);
+    applyContainerAppearance(container, settings);
     if (existing.hostEl.parentElement !== container) {
       container.innerHTML = '';
       container.appendChild(existing.hostEl);
     }
     fitAndResizeTerminal(paneId);
-    scheduleKeywordHighlights(existing);
     return;
   }
 
@@ -579,7 +481,7 @@ export function ensureAndAttachTerminal(
   const effectiveFont = buildEffectiveTerminalFontFamily(
     settings.font_family,
     settings.non_ascii_font_family,
-    settings.color_emoji !== false
+    true
   );
 
   const term = new Terminal({
@@ -594,9 +496,10 @@ export function ensureAndAttachTerminal(
     allowProposedApi: true,
   });
 
+  // Color emoji & Unicode 15 ZWJ widths are always enabled
   try {
     term.unicode.register(UnicodeEmojiProvider);
-    term.unicode.activeVersion = settings.color_emoji !== false ? UNICODE_EMOJI_VERSION : '6';
+    term.unicode.activeVersion = UNICODE_EMOJI_VERSION;
   } catch {
     // Fallback to default unicode version
   }
@@ -653,11 +556,6 @@ export function ensureAndAttachTerminal(
     keepBlink: settings.cursor_blink,
     progressDetector,
     ligatureJoinerId: null,
-    compiledHighlights: compileHighlightRules(
-      settings.highlights_enabled !== false ? settings.highlight_rules : []
-    ),
-    highlightDecorations: [],
-    highlightTimer: undefined,
     columnMode: false,
     columnAnchor: null,
     columnRect: null,
@@ -668,12 +566,12 @@ export function ensureAndAttachTerminal(
     disposeOsc7Sub: () => {},
     disposeOsc9Sub: () => {},
     disposeOsc133Sub: () => {},
-    disposeHighlightSubs: () => {},
+    disposeScrollSub: () => {},
     disposeSearchSub: () => {},
     disposeMouseListeners: () => {},
   };
 
-  applyContainerAppearance(entry, container, settings);
+  applyContainerAppearance(container, settings);
   updateLigatureJoiner(entry, Boolean(settings.ligatures));
 
   term.attachCustomKeyEventHandler((e) => {
@@ -772,10 +670,9 @@ export function ensureAndAttachTerminal(
 
   const onMouseUp = () => {
     if (entry.disposed) return;
-    const activeSettings = entry.callbacks.getSettings?.() ?? entry.settings;
     if (entry.columnDragging) {
       entry.columnDragging = false;
-      if (entry.columnRect && activeSettings.copy_on_select !== false) {
+      if (entry.columnRect) {
         const colText = getSelectedTextForEntry(entry);
         if (colText) {
           void copyTextToClipboard(entry.transport, colText);
@@ -783,7 +680,6 @@ export function ensureAndAttachTerminal(
       }
       return;
     }
-    if (activeSettings.copy_on_select === false) return;
     window.setTimeout(() => {
       if (entry.disposed) return;
       const selected = entry.term.getSelection();
@@ -796,12 +692,9 @@ export function ensureAndAttachTerminal(
   const onContextMenu = (e: MouseEvent) => {
     if (entry.disposed) return;
     e.preventDefault();
-    const activeSettings = entry.callbacks.getSettings?.() ?? entry.settings;
     const selectedText = getSelectedTextForEntry(entry);
-    if (
-      (selectedText.length > 0 || !activeSettings.right_click_paste || e.shiftKey) &&
-      entry.callbacks.onContextMenu
-    ) {
+    // Open context menu when text is selected or Shift+Right-Click; otherwise right-click pastes by default
+    if ((selectedText.length > 0 || e.shiftKey) && entry.callbacks.onContextMenu) {
       entry.callbacks.onContextMenu(e.clientX, e.clientY, selectedText);
       return;
     }
@@ -887,19 +780,10 @@ export function ensureAndAttachTerminal(
   });
   entry.disposeOsc133Sub = () => osc133Sub.dispose();
 
-  const wpSub = term.onWriteParsed(() => scheduleKeywordHighlights(entry));
   const scSub = term.onScroll(() => {
-    scheduleKeywordHighlights(entry);
     if (entry.columnRect) updateColumnOverlay(entry);
   });
-  const rsSub = term.onResize(() => scheduleKeywordHighlights(entry));
-  const bfSub = term.buffer.onBufferChange(() => scheduleKeywordHighlights(entry));
-  entry.disposeHighlightSubs = () => {
-    wpSub.dispose();
-    scSub.dispose();
-    rsSub.dispose();
-    bfSub.dispose();
-  };
+  entry.disposeScrollSub = () => scSub.dispose();
 
   const searchSub = searchAddon.onDidChangeResults((ev) => {
     if (!entry.disposed) {
@@ -964,17 +848,12 @@ export function clearTerminalBuffer(paneId: string): void {
   const entry = registry.get(paneId);
   if (!entry || entry.disposed) return;
   entry.term.clear();
-  scheduleKeywordHighlights(entry);
 }
 
-export function pasteTextToTerminal(
-  paneId: string,
-  text: string,
-  forceDelayed = false
-): void {
+export function pasteTextToTerminal(paneId: string, text: string): void {
   const entry = registry.get(paneId);
   if (!entry || entry.disposed) return;
-  sendPasteInternal(entry, text, forceDelayed);
+  sendPasteInternal(entry, text);
 }
 
 export function sendRawToTerminal(paneId: string, text: string): void {
@@ -1057,12 +936,9 @@ export function applySettingsToAllTerminals(settings: AppSettings): void {
   const effectiveFont = buildEffectiveTerminalFontFamily(
     settings.font_family,
     settings.non_ascii_font_family,
-    settings.color_emoji !== false
+    true
   );
   const lineHeight = Math.min(2.5, Math.max(1.0, Number(settings.line_height ?? 1.0)));
-  const compiledHighlights = compileHighlightRules(
-    settings.highlights_enabled !== false ? settings.highlight_rules : []
-  );
 
   registry.forEach((entry, paneId) => {
     if (entry.disposed) return;
@@ -1076,14 +952,12 @@ export function applySettingsToAllTerminals(settings: AppSettings): void {
     entry.term.options.scrollback = settings.scrollback;
     entry.keepBlink = settings.cursor_blink;
     try {
-      entry.term.unicode.activeVersion =
-        settings.color_emoji !== false ? UNICODE_EMOJI_VERSION : '6';
+      entry.term.unicode.activeVersion = UNICODE_EMOJI_VERSION;
     } catch {
       // Ignore
     }
     updateLigatureJoiner(entry, Boolean(settings.ligatures));
-    applyContainerAppearance(entry, entry.containerEl, settings);
-    entry.compiledHighlights = compiledHighlights;
+    applyContainerAppearance(entry.containerEl, settings);
     if (entry.webglAddon) {
       try {
         entry.webglAddon.clearTextureAtlas();
@@ -1095,7 +969,6 @@ export function applySettingsToAllTerminals(settings: AppSettings): void {
       entry.term.write('\x1b[0 q');
     }
     fitAndResizeTerminal(paneId);
-    refreshKeywordHighlights(entry);
   });
 }
 
@@ -1103,16 +976,14 @@ export function disposeTerminal(paneId: string): void {
   const entry = registry.get(paneId);
   if (!entry) return;
   entry.disposed = true;
-  window.clearTimeout(entry.highlightTimer);
   entry.pendingSyncTimers.forEach((cancel) => cancel());
   entry.pendingSyncTimers = [];
-  disposeHighlightDecorations(entry);
   entry.disposeDataSub();
   entry.disposeTitleSub();
   entry.disposeOsc7Sub();
   entry.disposeOsc9Sub();
   entry.disposeOsc133Sub();
-  entry.disposeHighlightSubs();
+  entry.disposeScrollSub();
   entry.disposeSearchSub();
   entry.disposeMouseListeners();
   if (entry.ligatureJoinerId !== null) {

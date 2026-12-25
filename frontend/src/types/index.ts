@@ -215,16 +215,6 @@ export interface QuickCommand {
   description: string;
 }
 
-export interface HighlightRule {
-  id: string;
-  keyword: string;
-  is_regex: boolean;
-  case_sensitive: boolean;
-  foreground: string;
-  background: string;
-  enabled: boolean;
-}
-
 export interface SessionTrafficStats {
   tx_bytes: number;
   rx_bytes: number;
@@ -279,7 +269,6 @@ export interface AppSettings {
   non_ascii_font_family?: string;
   font_size: number;
   ligatures: boolean;
-  color_emoji?: boolean;
   cursor_style: 'block' | 'underline' | 'bar';
   cursor_color?: string;
   cursor_blink: boolean;
@@ -294,18 +283,11 @@ export interface AppSettings {
   right_click_paste: boolean;
   ctrl_c_v_copy_paste?: boolean;
   search_engine_url?: string;
-  highlights_enabled?: boolean;
-  highlight_rules?: HighlightRule[];
   task_progress_enabled?: boolean;
   show_status_bar?: boolean;
   show_quick_command_bar?: boolean;
   quick_commands?: QuickCommand[];
   toolbar_buttons?: string[];
-  paste_delay_enabled?: boolean;
-  paste_delay_threshold_bytes?: number;
-  paste_delay_chunk_size?: number;
-  paste_delay_ms?: number;
-  paste_delay_line_ms?: number;
   keepalive_interval_secs: number;
   sftp_default_local_dir: string;
   custom_themes: CustomThemeTemplate[];
@@ -497,7 +479,11 @@ export type SplitDirection = 'horizontal' | 'vertical';
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
 export type BroadcastMode = 'all' | 'visible' | 'selected';
 export type DockZone = 'left' | 'right' | 'bottom';
-export type DockViewId = 'bookmarks' | 'broadcast' | 'quick_commands';
+export type DockViewId =
+  | 'bookmarks'
+  | 'open_sessions'
+  | 'broadcast'
+  | 'quick_commands';
 
 export type DragPayload =
   | { kind: 'pane'; tabId: string; paneId: string }
@@ -583,6 +569,8 @@ export type HostMenuEvent =
   | 'toggle-right-sidebar'
   | 'toggle-bottom-panel'
   | 'toggle-view-bookmarks'
+  | 'toggle-view-open-sessions'
+  | 'toggle-view-quick-commands'
   | 'toggle-view-broadcast'
   | 'toggle-status-bar'
   | 'toggle-quick-command-bar'

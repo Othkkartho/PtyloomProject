@@ -9,11 +9,9 @@ import {
   FileDown,
   Globe,
   GripVertical,
-  Highlighter,
   KeyRound,
   Search,
   Send,
-  Timer,
   Trash2,
   X,
 } from 'lucide-react';
@@ -91,8 +89,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     setPaneEncoding,
     openSaveBookmarkFromPane,
     openReconnectSshPrompt,
-    setHighlightModalOpen,
-    openDelayedSendModal,
     openModemModal,
     requestClosePane,
     toggleSearchPane,
@@ -715,26 +711,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             <span>{t('ctxPaste')}</span>
           </button>
 
-          {pane.sessionId !== null && (
-            <button
-              type="button"
-              className="context-menu-item"
-              onClick={() => {
-                const sid = pane.sessionId!;
-                setCtxMenu(null);
-                void transport
-                  .readClipboardText()
-                  .then((text) => openDelayedSendModal(pane.id, sid, text ?? ''))
-                  .catch(() => openDelayedSendModal(pane.id, sid, ''));
-              }}
-            >
-              <Timer size={13} />
-              <span>{t('ctxPasteDelayed')}</span>
-            </button>
-          )}
-
-          <div className="context-menu-sep" />
-
           <button
             type="button"
             className="context-menu-item"
@@ -748,18 +724,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             <span className="context-menu-check">{columnModeOn ? <Check size={13} /> : null}</span>
             <Columns size={13} />
             <span>{t('ctxColumnSelectMode')}</span>
-          </button>
-
-          <button
-            type="button"
-            className="context-menu-item"
-            onClick={() => {
-              setCtxMenu(null);
-              setHighlightModalOpen(true);
-            }}
-          >
-            <Highlighter size={13} />
-            <span>{t('ctxKeywordHighlights')}</span>
           </button>
 
           {pane.sessionId !== null && (

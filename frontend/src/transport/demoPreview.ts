@@ -385,7 +385,12 @@ export class DemoPreviewTransport implements AppTransport {
   async getWorkspaceState(): Promise<WorkspaceState> {
     return {
       layout: {
-        view_zone: { bookmarks: 'left', broadcast: 'bottom', quick_commands: 'right' },
+        view_zone: {
+          bookmarks: 'left',
+          open_sessions: 'left',
+          quick_commands: 'left',
+          broadcast: 'bottom',
+        },
         left_open: true,
         left_active_view: 'bookmarks',
         left_width: 265,

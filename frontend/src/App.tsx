@@ -6,9 +6,7 @@ import { ActivityBar } from './components/ActivityBar';
 import { BookmarkTransferModal } from './components/BookmarkTransferModal';
 import { ConfirmCloseModal } from './components/ConfirmCloseModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
-import { DelayedSendModal } from './components/DelayedSendModal';
 import { BottomPanel, SidePanel } from './components/DockPanels';
-import { HighlightRulesModal } from './components/HighlightRulesModal';
 import { MasterPasswordLockScreen } from './components/MasterPasswordLockScreen';
 import { ModemTransferModal } from './components/ModemTransferModal';
 import { QuickCommandBar } from './components/QuickCommandBar';
@@ -147,6 +145,12 @@ export const App: React.FC = () => {
             break;
           case 'toggle-view-bookmarks':
             toggleView('bookmarks');
+            break;
+          case 'toggle-view-open-sessions':
+            toggleView('open_sessions');
+            break;
+          case 'toggle-view-quick-commands':
+            toggleView('quick_commands');
             break;
           case 'toggle-view-broadcast':
             toggleView('broadcast');
@@ -370,6 +374,12 @@ export const App: React.FC = () => {
         e.preventDefault();
         e.stopPropagation();
         toggleView('bookmarks');
+        return;
+      }
+      if (matchesShortcut(e, sc.toggle_open_sessions ?? 'Ctrl+Shift+L', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleView('open_sessions');
         return;
       }
       if (matchesShortcut(e, sc.toggle_broadcast ?? 'Ctrl+Shift+M', isMac)) {
@@ -600,8 +610,6 @@ export const App: React.FC = () => {
       <BookmarkTransferModal />
       <QuickCommandModal />
       <ModemTransferModal />
-      <DelayedSendModal />
-      <HighlightRulesModal />
       <TaskNotificationToasts />
       <UpdateNotification />
       {fontZoomBadge !== null && (

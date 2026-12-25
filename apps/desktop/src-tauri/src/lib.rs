@@ -125,6 +125,32 @@ pub fn build_app_menu<R: tauri::Runtime>(
     }
     let view_bookmarks = view_bookmarks_b.build(app)?;
 
+    let mut view_open_sessions_b = MenuItemBuilder::with_id(
+        "toggle_view_open_sessions",
+        if is_ko {
+            "열린 세션"
+        } else {
+            "Open Sessions"
+        },
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "toggle_open_sessions", "Ctrl+Shift+L") {
+        view_open_sessions_b = view_open_sessions_b.accelerator(acc);
+    }
+    let view_open_sessions = view_open_sessions_b.build(app)?;
+
+    let mut view_quick_commands_b = MenuItemBuilder::with_id(
+        "toggle_view_quick_commands",
+        if is_ko {
+            "빠른 명령"
+        } else {
+            "Quick Commands"
+        },
+    );
+    if let Some(acc) = to_tauri_accelerator(settings, "toggle_quick_commands", "Ctrl+Shift+Q") {
+        view_quick_commands_b = view_quick_commands_b.accelerator(acc);
+    }
+    let view_quick_commands = view_quick_commands_b.build(app)?;
+
     let mut view_broadcast_b = MenuItemBuilder::with_id(
         "toggle_view_broadcast",
         if is_ko {
@@ -252,6 +278,8 @@ pub fn build_app_menu<R: tauri::Runtime>(
         .item(&view_fullscreen)
         .separator()
         .item(&view_bookmarks)
+        .item(&view_open_sessions)
+        .item(&view_quick_commands)
         .item(&view_broadcast)
         .item(&open_active_sftp_item)
         .separator()
@@ -460,6 +488,12 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             }
             "toggle_view_bookmarks" => {
                 let _ = app.emit("toggle-view-bookmarks", ());
+            }
+            "toggle_view_open_sessions" => {
+                let _ = app.emit("toggle-view-open-sessions", ());
+            }
+            "toggle_view_quick_commands" => {
+                let _ = app.emit("toggle-view-quick-commands", ());
             }
             "toggle_view_broadcast" => {
                 let _ = app.emit("toggle-view-broadcast", ());

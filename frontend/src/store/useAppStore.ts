@@ -71,7 +71,6 @@ import type {
   Folder,
   FtpConnectionConfig,
   FtpTlsMode,
-  HighlightRule,
   ImportMode,
   LayoutState,
   MasterKeyMode,
@@ -114,7 +113,12 @@ export function isTerminalTab(tab: TabItem): tab is TerminalTabItem {
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-const ALL_DOCK_VIEWS: DockViewId[] = ['bookmarks', 'broadcast', 'quick_commands'];
+const ALL_DOCK_VIEWS: DockViewId[] = [
+  'bookmarks',
+  'open_sessions',
+  'quick_commands',
+  'broadcast',
+];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'tokyo-night',
@@ -122,7 +126,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   non_ascii_font_family: '',
   font_size: 14,
   ligatures: true,
-  color_emoji: true,
   cursor_style: 'bar',
   cursor_color: '',
   cursor_blink: true,
@@ -137,18 +140,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   right_click_paste: true,
   ctrl_c_v_copy_paste: true,
   search_engine_url: DEFAULT_SEARCH_ENGINE_URL,
-  highlights_enabled: true,
-  highlight_rules: [],
   task_progress_enabled: true,
   show_status_bar: true,
   show_quick_command_bar: false,
   quick_commands: [],
   toolbar_buttons: [...DEFAULT_TOOLBAR_BUTTONS],
-  paste_delay_enabled: true,
-  paste_delay_threshold_bytes: 256,
-  paste_delay_chunk_size: 64,
-  paste_delay_ms: 15,
-  paste_delay_line_ms: 20,
   keepalive_interval_secs: 0,
   sftp_default_local_dir: '',
   custom_themes: [],
@@ -274,7 +270,6 @@ function normalizeSettings(
         ? loaded.non_ascii_font_family.trim()
         : '',
     ligatures: loaded.ligatures ?? true,
-    color_emoji: loaded.color_emoji ?? true,
     cursor_color:
       typeof loaded.cursor_color === 'string' ? loaded.cursor_color.trim() : '',
     line_height: Math.min(2.5, Math.max(1.0, Number(loaded.line_height ?? 1.0) || 1.0)),
@@ -283,17 +278,13 @@ function normalizeSettings(
       Math.max(0, Math.round(Number(loaded.terminal_padding ?? 6)))
     ),
     confirm_on_close: loaded.confirm_on_close ?? true,
-    copy_on_select: loaded.copy_on_select ?? true,
-    right_click_paste: loaded.right_click_paste ?? true,
+    copy_on_select: true,
+    right_click_paste: true,
     ctrl_c_v_copy_paste: loaded.ctrl_c_v_copy_paste ?? true,
     search_engine_url:
       typeof loaded.search_engine_url === 'string' && loaded.search_engine_url.trim()
         ? loaded.search_engine_url.trim()
         : DEFAULT_SEARCH_ENGINE_URL,
-    highlights_enabled: loaded.highlights_enabled ?? true,
-    highlight_rules: Array.isArray(loaded.highlight_rules)
-      ? loaded.highlight_rules
-      : [],
     task_progress_enabled: loaded.task_progress_enabled ?? true,
     show_status_bar: loaded.show_status_bar ?? true,
     show_quick_command_bar: loaded.show_quick_command_bar ?? false,
@@ -301,19 +292,8 @@ function normalizeSettings(
       ? loaded.quick_commands
       : [],
     toolbar_buttons: Array.isArray(loaded.toolbar_buttons)
-      ? loaded.toolbar_buttons
+      ? loaded.toolbar_buttons.filter((id) => id !== 'quick_commands')
       : [...DEFAULT_TOOLBAR_BUTTONS],
-    paste_delay_enabled: loaded.paste_delay_enabled ?? true,
-    paste_delay_threshold_bytes: Math.max(
-      1,
-      Number(loaded.paste_delay_threshold_bytes ?? 256) || 256
-    ),
-    paste_delay_chunk_size: Math.max(
-      1,
-      Number(loaded.paste_delay_chunk_size ?? 64) || 64
-    ),
-    paste_delay_ms: Math.max(0, Number(loaded.paste_delay_ms ?? 15)),
-    paste_delay_line_ms: Math.max(0, Number(loaded.paste_delay_line_ms ?? 20)),
     keepalive_interval_secs: Math.max(
       0,
       Number(loaded.keepalive_interval_secs ?? 0) || 0
@@ -400,8 +380,9 @@ function normalizeLayoutState(raw?: Partial<LayoutState>): {
 
   const viewZone: Record<DockViewId, DockZone> = {
     bookmarks: validZone(raw?.view_zone?.bookmarks, 'left'),
+    open_sessions: validZone(raw?.view_zone?.open_sessions, 'left'),
+    quick_commands: validZone(raw?.view_zone?.quick_commands, 'left'),
     broadcast: validZone(raw?.view_zone?.broadcast, 'bottom'),
-    quick_commands: validZone(raw?.view_zone?.quick_commands, 'right'),
   };
 
   const resolveActive = (
@@ -642,8 +623,6 @@ interface AppState {
   keybindCapturing: boolean;
   quickCommandModalOpen: boolean;
   editingQuickCommand: QuickCommand | null;
-  highlightModalOpen: boolean;
-  delayedSendModalTarget: { paneId: string; sessionId: SessionId; initialText: string } | null;
   delayedSendProgress: DelayedSendProgressEvent | null;
   modemModalState: {
     sessionId: SessionId;
@@ -733,10 +712,6 @@ interface AppState {
   saveQuickCommand: (cmd: QuickCommand) => Promise<void>;
   deleteQuickCommand: (id: string) => Promise<void>;
   runQuickCommand: (cmd: QuickCommand, targetMode?: 'focused' | 'broadcast') => Promise<number>;
-  setHighlightModalOpen: (open: boolean) => void;
-  saveHighlightRules: (rules: HighlightRule[]) => Promise<void>;
-  openDelayedSendModal: (paneId: string, sessionId: SessionId, initialText?: string) => void;
-  closeDelayedSendModal: () => void;
   setDelayedSendProgress: (ev: DelayedSendProgressEvent | null) => void;
   openModemModal: (state: {
     sessionId: SessionId;
@@ -1319,8 +1294,9 @@ export const useAppStore = create<AppState>((rawSet, get) => {
 
     viewZone: {
       bookmarks: 'left',
+      open_sessions: 'left',
+      quick_commands: 'left',
       broadcast: 'bottom',
-      quick_commands: 'right',
     },
     leftOpen: true,
     leftActiveView: 'bookmarks',
@@ -1351,8 +1327,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     keybindCapturing: false,
     quickCommandModalOpen: false,
     editingQuickCommand: null,
-    highlightModalOpen: false,
-    delayedSendModalTarget: null,
     delayedSendProgress: null,
     modemModalState: null,
     modemProgress: null,
@@ -2251,19 +2225,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       focusTerminal(pane.id);
       return 1;
     },
-
-    setHighlightModalOpen: (open) => set({ highlightModalOpen: open }),
-
-    saveHighlightRules: async (rules) => {
-      const current = get().settings;
-      await get().updateSettings({ ...current, highlight_rules: rules });
-    },
-
-    openDelayedSendModal: (paneId, sessionId, initialText = '') =>
-      set({ delayedSendModalTarget: { paneId, sessionId, initialText } }),
-
-    closeDelayedSendModal: () =>
-      set({ delayedSendModalTarget: null, delayedSendProgress: null }),
 
     setDelayedSendProgress: (ev) => set({ delayedSendProgress: ev }),
 
