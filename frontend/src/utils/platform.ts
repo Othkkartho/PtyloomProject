@@ -1,3 +1,5 @@
+import { matchesShortcut } from './keybindings.ts';
+
 export function isMacPlatform(platformStr?: string): boolean {
   const raw =
     platformStr ??
@@ -30,10 +32,31 @@ export function isAppShortcutEvent(
     shiftKey: boolean;
     altKey: boolean;
   },
-  isMac = isMacPlatform()
+  isMacOrShortcuts?: boolean | Record<string, string>,
+  maybeIsMac?: boolean
 ): boolean {
+  const shortcuts =
+    typeof isMacOrShortcuts === 'object' && isMacOrShortcuts !== null
+      ? isMacOrShortcuts
+      : undefined;
+  const isMac =
+    typeof isMacOrShortcuts === 'boolean'
+      ? isMacOrShortcuts
+      : maybeIsMac ?? isMacPlatform();
+
+  if (shortcuts) {
+    for (const binding of Object.values(shortcuts)) {
+      if (matchesShortcut(e, binding, isMac)) {
+        return true;
+      }
+    }
+  }
+
   if (e.key === 'F1') return true;
   if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') return true;
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'Enter') {
+    return true;
+  }
   if (!isPrimaryModifier(e, isMac)) return false;
 
   const upper = e.key.toUpperCase();
@@ -68,7 +91,8 @@ export function isAppShortcutEvent(
       upper === 'B' ||
       upper === 'M' ||
       upper === 'S' ||
-      upper === 'F'
+      upper === 'F' ||
+      upper === 'Q'
     ) {
       return true;
     }

@@ -7,6 +7,7 @@ import type {
   BookmarkImportResult,
   BookmarkTree,
   ChmodRecursiveMode,
+  DelayedSendProgressEvent,
   DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
@@ -19,10 +20,14 @@ import type {
   LocalUploadFile,
   MasterKeyMode,
   MasterPasswordStatus,
+  ModemAutoDetectEvent,
+  ModemProtocol,
+  ModemTransferProgressEvent,
   PasteBookmarkItemsRequest,
   PasteBookmarkItemsResult,
   SessionConfig,
   SessionId,
+  SessionTrafficStats,
   SftpEntry,
   SftpSessionInfo,
   SftpWindowMeta,
@@ -170,6 +175,68 @@ export class TauriTransport implements AppTransport {
 
   async saveSettings(settings: AppSettings): Promise<void> {
     await invoke('save_settings', { settings });
+  }
+
+  async toggleFullscreen(): Promise<boolean> {
+    return invoke<boolean>('toggle_fullscreen');
+  }
+
+  async isFullscreen(): Promise<boolean> {
+    return invoke<boolean>('is_fullscreen');
+  }
+
+  async getSessionTraffic(sessionId: SessionId): Promise<SessionTrafficStats> {
+    return invoke<SessionTrafficStats>('get_session_traffic', { sessionId });
+  }
+
+  async writeSessionDelayed(
+    sessionId: SessionId,
+    text: string,
+    chunkSize: number,
+    chunkDelayMs: number,
+    lineDelayMs: number,
+    transferId: string
+  ): Promise<void> {
+    await invoke('write_session_delayed', {
+      sessionId,
+      text,
+      chunkSize,
+      chunkDelayMs,
+      lineDelayMs,
+      transferId,
+    });
+  }
+
+  async cancelDelayedWrite(sessionId: SessionId): Promise<void> {
+    await invoke('cancel_delayed_write', { sessionId });
+  }
+
+  async modemSendFiles(
+    sessionId: SessionId,
+    protocol: ModemProtocol,
+    localPaths: string[]
+  ): Promise<number> {
+    return invoke<number>('modem_send_files', {
+      sessionId,
+      protocol,
+      localPaths,
+    });
+  }
+
+  async modemReceiveFiles(
+    sessionId: SessionId,
+    protocol: ModemProtocol,
+    targetPath: string
+  ): Promise<number> {
+    return invoke<number>('modem_receive_files', {
+      sessionId,
+      protocol,
+      targetPath,
+    });
+  }
+
+  async modemCancel(sessionId: SessionId): Promise<void> {
+    await invoke('modem_cancel', { sessionId });
   }
 
   async getSftpLastLocalDir(sessionKey: string): Promise<string | null> {
@@ -546,6 +613,9 @@ export class TauriTransport implements AppTransport {
       'toggle-bottom-panel',
       'toggle-view-bookmarks',
       'toggle-view-broadcast',
+      'toggle-status-bar',
+      'toggle-quick-command-bar',
+      'toggle-fullscreen',
       'open-active-sftp',
       'font-size-increase',
       'font-size-decrease',
@@ -599,6 +669,30 @@ export class TauriTransport implements AppTransport {
     handler: (bookmarkIds: string[]) => void
   ): Promise<() => void> {
     return listen<string[]>('connect-bookmarks-requested', (ev) =>
+      handler(ev.payload)
+    );
+  }
+
+  async onModemTransferProgress(
+    handler: (event: ModemTransferProgressEvent) => void
+  ): Promise<() => void> {
+    return listen<ModemTransferProgressEvent>('modem-transfer-progress', (ev) =>
+      handler(ev.payload)
+    );
+  }
+
+  async onModemAutoDetect(
+    handler: (event: ModemAutoDetectEvent) => void
+  ): Promise<() => void> {
+    return listen<ModemAutoDetectEvent>('modem-auto-detect', (ev) =>
+      handler(ev.payload)
+    );
+  }
+
+  async onDelayedSendProgress(
+    handler: (event: DelayedSendProgressEvent) => void
+  ): Promise<() => void> {
+    return listen<DelayedSendProgressEvent>('delayed-send-progress', (ev) =>
       handler(ev.payload)
     );
   }

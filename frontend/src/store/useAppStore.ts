@@ -31,6 +31,7 @@ import {
 import {
   addTabToGroup,
   canDropOnGroup,
+  closeGroupFromWorkspace,
   collectAllTabs,
   collectGroups,
   countTotalTabs,
@@ -44,11 +45,16 @@ import {
   reorderTabInGroup,
   splitGroupWithNewTab,
   splitGroupWithTab,
+  splitTabIntoNewGroup,
   updateWorkspaceSplitRatio,
   type WorkspaceDropZone,
   type WorkspaceGroupNode,
   type WorkspaceSplitTree,
 } from '../utils/workspaceTree';
+import { DEFAULT_TOOLBAR_BUTTONS } from '../utils/toolbarConfig';
+import { DEFAULT_SEARCH_ENGINE_URL } from '../utils/searchEngine';
+import { decodeQuickCommandPayload } from '../utils/quickCommands';
+import { DEFAULT_SHORTCUTS_MAP } from '../utils/keybindings';
 export { canSplitPaneAt, collectPanes };
 import type {
   AppSettings,
@@ -57,6 +63,7 @@ import type {
   BookmarkImportResult,
   BookmarkTree,
   BroadcastMode,
+  DelayedSendProgressEvent,
   DockViewId,
   DockZone,
   DragPayload,
@@ -64,13 +71,17 @@ import type {
   Folder,
   FtpConnectionConfig,
   FtpTlsMode,
+  HighlightRule,
   ImportMode,
   LayoutState,
   MasterKeyMode,
+  ModemProtocol,
+  ModemTransferProgressEvent,
   PaneNode,
   PendingCloseState,
   PendingDeleteState,
   ProtocolType,
+  QuickCommand,
   QuickSshModalState,
   QuickSshPromptState,
   SaveFromPaneDraft,
@@ -85,6 +96,8 @@ import type {
   SplitNode,
   SystemFontInfo,
   TabItem,
+  TaskNotificationItem,
+  TaskProgressState,
   TerminalTabItem,
   TreeReorderRequest,
   UpdateCheckResult,
@@ -101,15 +114,20 @@ export function isTerminalTab(tab: TabItem): tab is TerminalTabItem {
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-const ALL_DOCK_VIEWS: DockViewId[] = ['bookmarks', 'broadcast'];
+const ALL_DOCK_VIEWS: DockViewId[] = ['bookmarks', 'broadcast', 'quick_commands'];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'tokyo-night',
   font_family: '"Cascadia Code", monospace',
+  non_ascii_font_family: '',
   font_size: 14,
   ligatures: true,
+  color_emoji: true,
   cursor_style: 'bar',
+  cursor_color: '',
   cursor_blink: true,
+  line_height: 1.0,
+  terminal_padding: 6,
   scrollback: 10000,
   confirm_on_close: true,
   master_password_enabled: false,
@@ -117,29 +135,24 @@ export const DEFAULT_SETTINGS: AppSettings = {
   language: 'en',
   copy_on_select: true,
   right_click_paste: true,
+  ctrl_c_v_copy_paste: true,
+  search_engine_url: DEFAULT_SEARCH_ENGINE_URL,
+  highlights_enabled: true,
+  highlight_rules: [],
+  task_progress_enabled: true,
+  show_status_bar: true,
+  show_quick_command_bar: false,
+  quick_commands: [],
+  toolbar_buttons: [...DEFAULT_TOOLBAR_BUTTONS],
+  paste_delay_enabled: true,
+  paste_delay_threshold_bytes: 256,
+  paste_delay_chunk_size: 64,
+  paste_delay_ms: 15,
+  paste_delay_line_ms: 20,
   keepalive_interval_secs: 0,
   sftp_default_local_dir: '',
   custom_themes: [],
-  shortcuts: {
-    manual: 'F1',
-    close_session: 'Ctrl+W',
-    new_tab: 'Ctrl+Shift+T',
-    next_tab: 'Ctrl+Tab',
-    prev_tab: 'Ctrl+Shift+Tab',
-    quick_connect: 'Ctrl+Shift+E',
-    save_bookmark: 'Ctrl+Shift+D',
-    toggle_bookmarks: 'Ctrl+Shift+B',
-    toggle_broadcast: 'Ctrl+Shift+M',
-    open_sftp: 'Ctrl+Shift+S',
-    toggle_left_sidebar: 'Ctrl+B',
-    toggle_bottom_panel: 'Ctrl+J',
-    toggle_right_sidebar: 'Ctrl+Alt+B',
-    search_terminal: 'Ctrl+Shift+F',
-    font_size_increase: 'Ctrl+=',
-    font_size_decrease: 'Ctrl+-',
-    font_size_reset: 'Ctrl+0',
-    open_settings: 'Ctrl+,',
-  },
+  shortcuts: { ...DEFAULT_SHORTCUTS_MAP },
 };
 
 export function createLocalPtyConfig(): SessionConfig {
@@ -256,9 +269,51 @@ function normalizeSettings(
     ...DEFAULT_SETTINGS,
     ...loaded,
     language: loaded.language === 'ko' ? 'ko' : 'en',
+    non_ascii_font_family:
+      typeof loaded.non_ascii_font_family === 'string'
+        ? loaded.non_ascii_font_family.trim()
+        : '',
+    ligatures: loaded.ligatures ?? true,
+    color_emoji: loaded.color_emoji ?? true,
+    cursor_color:
+      typeof loaded.cursor_color === 'string' ? loaded.cursor_color.trim() : '',
+    line_height: Math.min(2.5, Math.max(1.0, Number(loaded.line_height ?? 1.0) || 1.0)),
+    terminal_padding: Math.min(
+      40,
+      Math.max(0, Math.round(Number(loaded.terminal_padding ?? 6)))
+    ),
     confirm_on_close: loaded.confirm_on_close ?? true,
-    copy_on_select: true,
-    right_click_paste: true,
+    copy_on_select: loaded.copy_on_select ?? true,
+    right_click_paste: loaded.right_click_paste ?? true,
+    ctrl_c_v_copy_paste: loaded.ctrl_c_v_copy_paste ?? true,
+    search_engine_url:
+      typeof loaded.search_engine_url === 'string' && loaded.search_engine_url.trim()
+        ? loaded.search_engine_url.trim()
+        : DEFAULT_SEARCH_ENGINE_URL,
+    highlights_enabled: loaded.highlights_enabled ?? true,
+    highlight_rules: Array.isArray(loaded.highlight_rules)
+      ? loaded.highlight_rules
+      : [],
+    task_progress_enabled: loaded.task_progress_enabled ?? true,
+    show_status_bar: loaded.show_status_bar ?? true,
+    show_quick_command_bar: loaded.show_quick_command_bar ?? false,
+    quick_commands: Array.isArray(loaded.quick_commands)
+      ? loaded.quick_commands
+      : [],
+    toolbar_buttons: Array.isArray(loaded.toolbar_buttons)
+      ? loaded.toolbar_buttons
+      : [...DEFAULT_TOOLBAR_BUTTONS],
+    paste_delay_enabled: loaded.paste_delay_enabled ?? true,
+    paste_delay_threshold_bytes: Math.max(
+      1,
+      Number(loaded.paste_delay_threshold_bytes ?? 256) || 256
+    ),
+    paste_delay_chunk_size: Math.max(
+      1,
+      Number(loaded.paste_delay_chunk_size ?? 64) || 64
+    ),
+    paste_delay_ms: Math.max(0, Number(loaded.paste_delay_ms ?? 15)),
+    paste_delay_line_ms: Math.max(0, Number(loaded.paste_delay_line_ms ?? 20)),
     keepalive_interval_secs: Math.max(
       0,
       Number(loaded.keepalive_interval_secs ?? 0) || 0
@@ -346,6 +401,7 @@ function normalizeLayoutState(raw?: Partial<LayoutState>): {
   const viewZone: Record<DockViewId, DockZone> = {
     bookmarks: validZone(raw?.view_zone?.bookmarks, 'left'),
     broadcast: validZone(raw?.view_zone?.broadcast, 'bottom'),
+    quick_commands: validZone(raw?.view_zone?.quick_commands, 'right'),
   };
 
   const resolveActive = (
@@ -581,6 +637,23 @@ interface AppState {
   bookmarkTransferModal: 'export' | 'import' | null;
   searchPaneId: string | null;
 
+  // v0.11.0 UI & transfer states
+  isFullscreen: boolean;
+  keybindCapturing: boolean;
+  quickCommandModalOpen: boolean;
+  editingQuickCommand: QuickCommand | null;
+  highlightModalOpen: boolean;
+  delayedSendModalTarget: { paneId: string; sessionId: SessionId; initialText: string } | null;
+  delayedSendProgress: DelayedSendProgressEvent | null;
+  modemModalState: {
+    sessionId: SessionId;
+    protocol: ModemProtocol;
+    direction: 'send' | 'receive';
+    autoDetected?: boolean;
+  } | null;
+  modemProgress: ModemTransferProgressEvent | null;
+  taskNotifications: TaskNotificationItem[];
+
   // Drag state
   draggingItem: DragPayload | null;
 
@@ -646,6 +719,37 @@ interface AppState {
   ) => void;
   setPaneDetectedHostname: (paneId: string, hostname: string) => void;
   setPaneDetectedCwd: (paneId: string, cwd: string) => void;
+  setPaneDims: (paneId: string, cols: number, rows: number) => void;
+  setPaneProgress: (paneId: string, state: TaskProgressState | null) => void;
+  toggleTabProgressMonitor: (tabId: string) => void;
+  addTaskNotification: (item: Omit<TaskNotificationItem, 'id' | 'timestamp'>) => void;
+  dismissTaskNotification: (id: string) => void;
+  setKeybindCapturing: (capturing: boolean) => void;
+  toggleFullscreen: () => Promise<void>;
+  toggleStatusBar: () => Promise<void>;
+  toggleQuickCommandBar: () => Promise<void>;
+  openQuickCommandModal: (cmd?: QuickCommand | null) => void;
+  closeQuickCommandModal: () => void;
+  saveQuickCommand: (cmd: QuickCommand) => Promise<void>;
+  deleteQuickCommand: (id: string) => Promise<void>;
+  runQuickCommand: (cmd: QuickCommand, targetMode?: 'focused' | 'broadcast') => Promise<number>;
+  setHighlightModalOpen: (open: boolean) => void;
+  saveHighlightRules: (rules: HighlightRule[]) => Promise<void>;
+  openDelayedSendModal: (paneId: string, sessionId: SessionId, initialText?: string) => void;
+  closeDelayedSendModal: () => void;
+  setDelayedSendProgress: (ev: DelayedSendProgressEvent | null) => void;
+  openModemModal: (state: {
+    sessionId: SessionId;
+    protocol: ModemProtocol;
+    direction: 'send' | 'receive';
+    autoDetected?: boolean;
+  }) => void;
+  closeModemModal: () => void;
+  setModemProgress: (ev: ModemTransferProgressEvent | null) => void;
+  moveTabToNewGroup: (tabId: string, zone: 'right' | 'bottom') => void;
+  moveTabToExistingGroup: (tabId: string, targetGroupId: string) => void;
+  closeGroup: (groupId: string) => void;
+  focusSessionTab: (groupId: string, tabId: string) => void;
   setPaneEncoding: (paneId: string, encoding: string) => Promise<void>;
   linkPaneToBookmark: (paneId: string, bookmarkId: string) => void;
   resetSavedSessions: () => Promise<void>;
@@ -1216,6 +1320,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     viewZone: {
       bookmarks: 'left',
       broadcast: 'bottom',
+      quick_commands: 'right',
     },
     leftOpen: true,
     leftActiveView: 'bookmarks',
@@ -1242,6 +1347,16 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     pendingDelete: null,
     bookmarkTransferModal: null,
     searchPaneId: null,
+    isFullscreen: false,
+    keybindCapturing: false,
+    quickCommandModalOpen: false,
+    editingQuickCommand: null,
+    highlightModalOpen: false,
+    delayedSendModalTarget: null,
+    delayedSendProgress: null,
+    modemModalState: null,
+    modemProgress: null,
+    taskNotifications: [],
     draggingItem: null,
 
     isStoreManaged: false,
@@ -1995,6 +2110,237 @@ export const useAppStore = create<AppState>((rawSet, get) => {
             : t
         ),
       }));
+    },
+
+    setPaneDims: (paneId, cols, rows) => {
+      set((s) => {
+        const update = (t: TabItem) =>
+          isTerminalTab(t)
+            ? {
+                ...t,
+                root: mapPane(t.root, paneId, (p) =>
+                  p.cols === cols && p.rows === rows ? p : { ...p, cols, rows }
+                ),
+              }
+            : t;
+        return {
+          tabs: s.tabs.map(update),
+          workspaceTree: s.workspaceTree ? mapAllTabs(s.workspaceTree, update) : null,
+        };
+      });
+    },
+
+    setPaneProgress: (paneId, progressState) => {
+      set((s) => {
+        const update = (t: TabItem) =>
+          isTerminalTab(t)
+            ? {
+                ...t,
+                root: mapPane(t.root, paneId, (p) => ({ ...p, progressState })),
+              }
+            : t;
+        return {
+          tabs: s.tabs.map(update),
+          workspaceTree: s.workspaceTree ? mapAllTabs(s.workspaceTree, update) : null,
+        };
+      });
+    },
+
+    toggleTabProgressMonitor: (tabId) => {
+      set((s) => {
+        const defaultEnabled = s.settings.task_progress_enabled !== false;
+        const update = (t: TabItem) => {
+          if (t.id !== tabId || !isTerminalTab(t)) return t;
+          const pane = firstPane(t.root);
+          const current = pane.progressMonitorEnabled ?? defaultEnabled;
+          const next = !current;
+          return {
+            ...t,
+            root: mapPane(t.root, pane.id, (p) => ({
+              ...p,
+              progressMonitorEnabled: next,
+              progressState: next ? p.progressState : null,
+            })),
+          };
+        };
+        return {
+          tabs: s.tabs.map(update),
+          workspaceTree: s.workspaceTree ? mapAllTabs(s.workspaceTree, update) : null,
+        };
+      });
+    },
+
+    addTaskNotification: (item) => {
+      const id = `notif-${uid()}`;
+      set((s) => ({
+        taskNotifications: [
+          ...s.taskNotifications.slice(-4),
+          { ...item, id, timestamp: Date.now() },
+        ],
+      }));
+    },
+
+    dismissTaskNotification: (id) => {
+      set((s) => ({
+        taskNotifications: s.taskNotifications.filter((n) => n.id !== id),
+      }));
+    },
+
+    setKeybindCapturing: (capturing) => set({ keybindCapturing: capturing }),
+
+    toggleFullscreen: async () => {
+      try {
+        const next = await get().transport.toggleFullscreen();
+        set({ isFullscreen: next });
+      } catch (err) {
+        console.warn('Fullscreen toggle failed:', err);
+      }
+    },
+
+    toggleStatusBar: async () => {
+      const current = get().settings;
+      await get().updateSettings({
+        ...current,
+        show_status_bar: !current.show_status_bar,
+      });
+    },
+
+    toggleQuickCommandBar: async () => {
+      const current = get().settings;
+      await get().updateSettings({
+        ...current,
+        show_quick_command_bar: !current.show_quick_command_bar,
+      });
+    },
+
+    openQuickCommandModal: (cmd = null) =>
+      set({ quickCommandModalOpen: true, editingQuickCommand: cmd }),
+
+    closeQuickCommandModal: () =>
+      set({ quickCommandModalOpen: false, editingQuickCommand: null }),
+
+    saveQuickCommand: async (cmd) => {
+      const current = get().settings;
+      const list = current.quick_commands ?? [];
+      const exists = list.some((c) => c.id === cmd.id);
+      const next = exists
+        ? list.map((c) => (c.id === cmd.id ? cmd : c))
+        : [...list, cmd];
+      await get().updateSettings({ ...current, quick_commands: next });
+      set({ quickCommandModalOpen: false, editingQuickCommand: null });
+    },
+
+    deleteQuickCommand: async (id) => {
+      const current = get().settings;
+      const next = (current.quick_commands ?? []).filter((c) => c.id !== id);
+      await get().updateSettings({ ...current, quick_commands: next });
+    },
+
+    runQuickCommand: async (cmd, targetMode = 'focused') => {
+      const payload = decodeQuickCommandPayload(cmd.command, cmd.send_enter);
+      const encoded = new TextEncoder().encode(payload);
+      if (targetMode === 'broadcast') {
+        const ids = get().getBroadcastTargetIds();
+        if (ids.length === 0) return 0;
+        await get().transport.broadcast(ids, encoded);
+        return ids.length;
+      }
+      const pane = get().getActivePane();
+      if (!pane || pane.sessionId === null) return 0;
+      await get().transport.write(pane.sessionId, encoded);
+      focusTerminal(pane.id);
+      return 1;
+    },
+
+    setHighlightModalOpen: (open) => set({ highlightModalOpen: open }),
+
+    saveHighlightRules: async (rules) => {
+      const current = get().settings;
+      await get().updateSettings({ ...current, highlight_rules: rules });
+    },
+
+    openDelayedSendModal: (paneId, sessionId, initialText = '') =>
+      set({ delayedSendModalTarget: { paneId, sessionId, initialText } }),
+
+    closeDelayedSendModal: () =>
+      set({ delayedSendModalTarget: null, delayedSendProgress: null }),
+
+    setDelayedSendProgress: (ev) => set({ delayedSendProgress: ev }),
+
+    openModemModal: (state) => set({ modemModalState: state }),
+
+    closeModemModal: () => set({ modemModalState: null, modemProgress: null }),
+
+    setModemProgress: (ev) => set({ modemProgress: ev }),
+
+    moveTabToNewGroup: (tabId, zone) => {
+      set((s) => {
+        if (!s.workspaceTree || countTotalTabs(s.workspaceTree) <= 1) return s;
+        const nextTree = splitTabIntoNewGroup(
+          s.workspaceTree,
+          tabId,
+          zone,
+          () => `split-${uid()}`,
+          () => `group-${uid()}`
+        );
+        const group = findGroupContainingTab(nextTree, tabId);
+        return {
+          workspaceTree: nextTree,
+          activeGroupId: group?.id ?? s.activeGroupId,
+          activeTabId: tabId,
+        };
+      });
+    },
+
+    moveTabToExistingGroup: (tabId, targetGroupId) => {
+      set((s) => {
+        if (!s.workspaceTree) return s;
+        const nextTree = moveTabToGroup(s.workspaceTree, tabId, targetGroupId);
+        return {
+          workspaceTree: nextTree,
+          activeGroupId: targetGroupId,
+          activeTabId: tabId,
+        };
+      });
+    },
+
+    closeGroup: (groupId) => {
+      const { workspaceTree } = get();
+      if (!workspaceTree) return;
+      const group = findGroup(workspaceTree, groupId);
+      if (!group) return;
+      for (const tab of group.tabs) {
+        if (isTerminalTab(tab)) {
+          for (const pane of collectPanes(tab.root)) {
+            disposeTerminal(pane.id);
+          }
+        } else if (tab.sessionId !== null) {
+          void get().transport.close(tab.sessionId).catch(() => {});
+        }
+      }
+      const nextTree = closeGroupFromWorkspace(workspaceTree, groupId);
+      const nextTabs = collectAllTabs(nextTree);
+      const nextGroup = nextTree ? firstGroup(nextTree) : null;
+      const nextActiveTabId = nextGroup?.activeTabId ?? nextTabs[0]?.id ?? null;
+      const nextActiveTab = nextTabs.find((t) => t.id === nextActiveTabId);
+      set({
+        workspaceTree: nextTree,
+        tabs: nextTabs,
+        activeGroupId: nextGroup?.id ?? null,
+        activeTabId: nextActiveTabId,
+        activePaneId:
+          nextActiveTab && isTerminalTab(nextActiveTab)
+            ? firstPane(nextActiveTab.root).id
+            : null,
+      });
+    },
+
+    focusSessionTab: (groupId, tabId) => {
+      get().setActiveSessionTab(groupId, tabId);
+      const tab = get().tabs.find((t) => t.id === tabId);
+      if (tab && isTerminalTab(tab)) {
+        focusTerminal(firstPane(tab.root).id);
+      }
     },
 
     setPaneEncoding: async (paneId, encoding) => {

@@ -5,6 +5,7 @@ import type {
   BookmarkImportResult,
   BookmarkTree,
   ChmodRecursiveMode,
+  DelayedSendProgressEvent,
   DualSftpWindowMeta,
   FileFilterSpec,
   Folder,
@@ -17,10 +18,14 @@ import type {
   LocalUploadFile,
   MasterKeyMode,
   MasterPasswordStatus,
+  ModemAutoDetectEvent,
+  ModemProtocol,
+  ModemTransferProgressEvent,
   PasteBookmarkItemsRequest,
   PasteBookmarkItemsResult,
   SessionConfig,
   SessionId,
+  SessionTrafficStats,
   SftpEntry,
   SftpSessionInfo,
   SftpWindowMeta,
@@ -72,6 +77,29 @@ export interface AppTransport {
   buildConfigFromBookmark(bookmarkId: string, size: TerminalSize): Promise<SessionConfig>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<void>;
+  toggleFullscreen(): Promise<boolean>;
+  isFullscreen(): Promise<boolean>;
+  getSessionTraffic(sessionId: SessionId): Promise<SessionTrafficStats>;
+  writeSessionDelayed(
+    sessionId: SessionId,
+    text: string,
+    chunkSize: number,
+    chunkDelayMs: number,
+    lineDelayMs: number,
+    transferId: string
+  ): Promise<void>;
+  cancelDelayedWrite(sessionId: SessionId): Promise<void>;
+  modemSendFiles(
+    sessionId: SessionId,
+    protocol: ModemProtocol,
+    localPaths: string[]
+  ): Promise<number>;
+  modemReceiveFiles(
+    sessionId: SessionId,
+    protocol: ModemProtocol,
+    targetPath: string
+  ): Promise<number>;
+  modemCancel(sessionId: SessionId): Promise<void>;
   getSftpLastLocalDir(sessionKey: string): Promise<string | null>;
   setSftpLastLocalDir(sessionKey: string, path: string | null): Promise<void>;
   getWorkspaceState(): Promise<WorkspaceState>;
@@ -195,5 +223,14 @@ export interface AppTransport {
   onBookmarksUpdated?(handler: () => void): Promise<() => void>;
   onConnectBookmarksRequested?(
     handler: (bookmarkIds: string[]) => void
+  ): Promise<() => void>;
+  onModemTransferProgress?(
+    handler: (event: ModemTransferProgressEvent) => void
+  ): Promise<() => void>;
+  onModemAutoDetect?(
+    handler: (event: ModemAutoDetectEvent) => void
+  ): Promise<() => void>;
+  onDelayedSendProgress?(
+    handler: (event: DelayedSendProgressEvent) => void
   ): Promise<() => void>;
 }

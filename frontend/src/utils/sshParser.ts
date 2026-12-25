@@ -11,6 +11,29 @@ export interface ParsedQuickConnectTarget extends ParsedSshTarget {
   explicitProtocol: boolean;
 }
 
+export function stripIpv6Brackets(host: string): string {
+  const trimmed = host.trim();
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export function isIpv6Literal(host: string): boolean {
+  const bare = stripIpv6Brackets(host);
+  if (!bare) return false;
+  let colonCount = 0;
+  for (let i = 0; i < bare.length; i++) {
+    if (bare[i] === ':') colonCount++;
+  }
+  return colonCount >= 2;
+}
+
+export function formatHostPort(host: string, port: number): string {
+  const bare = stripIpv6Brackets(host);
+  return isIpv6Literal(bare) ? `[${bare}]:${port}` : `${bare}:${port}`;
+}
+
 /**
  * Returns default TCP port and username for each quick-connect protocol.
  */
@@ -105,8 +128,12 @@ export function parseQuickConnectTarget(
       }
     }
   } else {
-    const colonIdx = hostPort.lastIndexOf(':');
-    if (colonIdx !== -1) {
+    const colonCount = (hostPort.match(/:/g) ?? []).length;
+    if (colonCount >= 2) {
+      // Bare IPv6 address literal (e.g. ::1, 2001:db8::1, fe80::1%eth0)
+      host = hostPort;
+    } else if (colonCount === 1) {
+      const colonIdx = hostPort.lastIndexOf(':');
       const maybePort = Number(hostPort.slice(colonIdx + 1));
       if (maybePort > 0 && maybePort <= 65535) {
         host = hostPort.slice(0, colonIdx);

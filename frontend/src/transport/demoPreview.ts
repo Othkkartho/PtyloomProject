@@ -336,6 +336,33 @@ export class DemoPreviewTransport implements AppTransport {
     const nextDefault = (settings.sftp_default_local_dir ?? '').trim();
     this.settings = { ...settings, sftp_default_local_dir: nextDefault };
   }
+  async toggleFullscreen(): Promise<boolean> {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
+      return false;
+    }
+    await document.documentElement.requestFullscreen?.().catch(() => {});
+    return Boolean(document.fullscreenElement);
+  }
+  async isFullscreen(): Promise<boolean> {
+    return Boolean(document.fullscreenElement);
+  }
+  private demoTrafficTx = 1280;
+  private demoTrafficRx = 8420;
+  async getSessionTraffic(): Promise<{ tx_bytes: number; rx_bytes: number }> {
+    this.demoTrafficTx += Math.floor(Math.random() * 140) + 12;
+    this.demoTrafficRx += Math.floor(Math.random() * 980) + 64;
+    return { tx_bytes: this.demoTrafficTx, rx_bytes: this.demoTrafficRx };
+  }
+  async writeSessionDelayed(): Promise<void> {}
+  async cancelDelayedWrite(): Promise<void> {}
+  async modemSendFiles(): Promise<number> {
+    return 0;
+  }
+  async modemReceiveFiles(): Promise<number> {
+    return 0;
+  }
+  async modemCancel(): Promise<void> {}
   async getSftpLastLocalDir(sessionKey: string): Promise<string | null> {
     const key = sessionKey.trim();
     if (!key) return null;
@@ -358,7 +385,7 @@ export class DemoPreviewTransport implements AppTransport {
   async getWorkspaceState(): Promise<WorkspaceState> {
     return {
       layout: {
-        view_zone: { bookmarks: 'left', broadcast: 'bottom' },
+        view_zone: { bookmarks: 'left', broadcast: 'bottom', quick_commands: 'right' },
         left_open: true,
         left_active_view: 'bookmarks',
         left_width: 265,
@@ -625,7 +652,7 @@ export class DemoPreviewTransport implements AppTransport {
     return '';
   }
   async getAppVersion(): Promise<string> {
-    return '0.10.3';
+    return '0.11.0';
   }
   async openExternalUrl(url: string): Promise<void> {
     window.open(url, '_blank', 'noopener,noreferrer');

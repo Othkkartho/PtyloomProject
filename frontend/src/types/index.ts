@@ -206,13 +206,85 @@ export interface CustomThemeTemplate {
   cyan: string;
 }
 
+export interface QuickCommand {
+  id: string;
+  label: string;
+  command: string;
+  send_enter: boolean;
+  group: string;
+  description: string;
+}
+
+export interface HighlightRule {
+  id: string;
+  keyword: string;
+  is_regex: boolean;
+  case_sensitive: boolean;
+  foreground: string;
+  background: string;
+  enabled: boolean;
+}
+
+export interface SessionTrafficStats {
+  tx_bytes: number;
+  rx_bytes: number;
+}
+
+export type ModemProtocol = 'xmodem' | 'ymodem' | 'zmodem';
+export type ModemDirection = 'send' | 'receive';
+
+export interface ModemTransferProgressEvent {
+  session_id: SessionId;
+  protocol: ModemProtocol | string;
+  direction: ModemDirection | string;
+  file_name: string;
+  transferred: number;
+  total: number;
+  status: string;
+  error?: string | null;
+}
+
+export interface ModemAutoDetectEvent {
+  session_id: SessionId;
+  protocol: string;
+  direction: ModemDirection | string;
+}
+
+export interface DelayedSendProgressEvent {
+  session_id: SessionId;
+  transfer_id: string;
+  sent_bytes: number;
+  total_bytes: number;
+  status: string;
+}
+
+export interface TaskProgressState {
+  state: 'normal' | 'indeterminate' | 'error' | 'paused' | 'completed';
+  percent: number;
+  label?: string;
+}
+
+export interface TaskNotificationItem {
+  id: string;
+  tabId: string;
+  paneId: string;
+  title: string;
+  message: string;
+  timestamp: number;
+}
+
 export interface AppSettings {
   theme: string;
   font_family: string;
+  non_ascii_font_family?: string;
   font_size: number;
   ligatures: boolean;
+  color_emoji?: boolean;
   cursor_style: 'block' | 'underline' | 'bar';
+  cursor_color?: string;
   cursor_blink: boolean;
+  line_height?: number;
+  terminal_padding?: number;
   scrollback: number;
   confirm_on_close?: boolean;
   master_password_enabled?: boolean;
@@ -220,6 +292,20 @@ export interface AppSettings {
   language: AppLanguage;
   copy_on_select: boolean;
   right_click_paste: boolean;
+  ctrl_c_v_copy_paste?: boolean;
+  search_engine_url?: string;
+  highlights_enabled?: boolean;
+  highlight_rules?: HighlightRule[];
+  task_progress_enabled?: boolean;
+  show_status_bar?: boolean;
+  show_quick_command_bar?: boolean;
+  quick_commands?: QuickCommand[];
+  toolbar_buttons?: string[];
+  paste_delay_enabled?: boolean;
+  paste_delay_threshold_bytes?: number;
+  paste_delay_chunk_size?: number;
+  paste_delay_ms?: number;
+  paste_delay_line_ms?: number;
   keepalive_interval_secs: number;
   sftp_default_local_dir: string;
   custom_themes: CustomThemeTemplate[];
@@ -319,6 +405,7 @@ export interface SftpSessionInfo {
   remote_os: RemoteOsKind;
   last_path?: string | null;
   supports_chmod?: boolean;
+  protocol_mode?: 'sftp' | 'scp' | 'ftp' | string;
 }
 
 export interface LocalUploadFile {
@@ -410,7 +497,7 @@ export type SplitDirection = 'horizontal' | 'vertical';
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
 export type BroadcastMode = 'all' | 'visible' | 'selected';
 export type DockZone = 'left' | 'right' | 'bottom';
-export type DockViewId = 'bookmarks' | 'broadcast';
+export type DockViewId = 'bookmarks' | 'broadcast' | 'quick_commands';
 
 export type DragPayload =
   | { kind: 'pane'; tabId: string; paneId: string }
@@ -497,6 +584,9 @@ export type HostMenuEvent =
   | 'toggle-bottom-panel'
   | 'toggle-view-bookmarks'
   | 'toggle-view-broadcast'
+  | 'toggle-status-bar'
+  | 'toggle-quick-command-bar'
+  | 'toggle-fullscreen'
   | 'open-active-sftp'
   | 'font-size-increase'
   | 'font-size-decrease'
@@ -518,6 +608,10 @@ export interface PaneNode {
   errorMessage?: string;
   detectedHostname?: string;
   detectedCwd?: string;
+  cols?: number;
+  rows?: number;
+  progressState?: TaskProgressState | null;
+  progressMonitorEnabled?: boolean;
 }
 
 import type { SplitTreeContainer, SplitTreeNode } from '../utils/splitTree';

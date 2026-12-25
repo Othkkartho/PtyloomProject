@@ -2,10 +2,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import '@xterm/xterm/css/xterm.css';
 import {
   BookmarkPlus,
+  Check,
+  Columns,
+  Copy,
+  ClipboardPaste,
   FileDown,
+  Globe,
   GripVertical,
+  Highlighter,
   KeyRound,
   Search,
+  Send,
+  Timer,
+  Trash2,
   X,
 } from 'lucide-react';
 import { DEFAULT_ENCODING, ENCODING_OPTIONS } from '../constants/encodings';
@@ -17,14 +26,22 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import { formatShortcutLabel } from '../utils/platform';
+import { buildSearchEngineUrl } from '../utils/searchEngine';
 import { findPane } from '../utils/splitTree';
 import {
+  clearTerminalBuffer,
+  clearTerminalSearch,
   detachTerminal,
   ensureAndAttachTerminal,
   exportTerminalLog,
   fitAndResizeTerminal,
   focusTerminal,
+  getTerminalColumnMode,
+  getTerminalSelectedText,
+  pasteTextToTerminal,
   searchTerminal,
+  setTerminalColumnMode,
+  type SearchResultsInfo,
 } from '../utils/terminalRegistry';
 import type { DropZone, PaneNode } from '../types';
 
@@ -56,19 +73,27 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const { t } = useI18n();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const completedTimerRef = useRef<number | undefined>(undefined);
 
   const {
     transport,
     activePaneId,
     searchPaneId,
     draggingItem,
+    settings,
     setActivePane,
     setPaneSession,
     setPaneDetectedHostname,
     setPaneDetectedCwd,
+    setPaneDims,
+    setPaneProgress,
+    addTaskNotification,
     setPaneEncoding,
     openSaveBookmarkFromPane,
     openReconnectSshPrompt,
+    setHighlightModalOpen,
+    openDelayedSendModal,
+    openModemModal,
     requestClosePane,
     toggleSearchPane,
     setDraggingItem,
@@ -76,6 +101,21 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   } = useAppStore();
 
   const [searchText, setSearchText] = useState('');
+  const [searchRegex, setSearchRegex] = useState(false);
+  const [searchCase, setSearchCase] = useState(false);
+  const [searchWholeWord, setSearchWholeWord] = useState(false);
+  const [searchInvalidRegex, setSearchInvalidRegex] = useState(false);
+  const [searchResults, setSearchResults] = useState<SearchResultsInfo>({
+    resultIndex: -1,
+    resultCount: 0,
+  });
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    selectedText: string;
+  } | null>(null);
+  const [columnModeOn, setColumnModeOn] = useState(false);
+
   const [dropHint, setDropHint] = useState<{
     zone: DropZone;
     allowed: boolean;
@@ -90,6 +130,28 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       draggingItem.kind === 'tab' ||
       draggingItem.kind === 'session-tab' ||
       draggingItem.kind === 'bookmark');
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCtxMenu(null);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [ctxMenu]);
+
+  useEffect(() => {
+    if (!isSearchOpen) {
+      clearTerminalSearch(pane.id);
+      setSearchResults({ resultIndex: -1, resultCount: 0 });
+      setSearchInvalidRegex(false);
+    }
+  }, [isSearchOpen, pane.id]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -115,8 +177,60 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           }
           return pane.config;
         },
+        getSettings: () => useAppStore.getState().settings,
+        getProgressMonitorEnabled: () => {
+          const st = useAppStore.getState();
+          const def = st.settings.task_progress_enabled !== false;
+          for (const tItem of st.tabs) {
+            if (!isTerminalTab(tItem)) continue;
+            const found = findPane(tItem.root, pane.id);
+            if (found) return found.progressMonitorEnabled ?? def;
+          }
+          return def;
+        },
         onTitleChange: (hostname) => setPaneDetectedHostname(pane.id, hostname),
         onCwdChange: (cwd) => setPaneDetectedCwd(pane.id, cwd),
+        onResizeDims: (cols, rows) => setPaneDims(pane.id, cols, rows),
+        onProgressChange: (state) => {
+          window.clearTimeout(completedTimerRef.current);
+          setPaneProgress(pane.id, state);
+          if (state?.state === 'completed') {
+            completedTimerRef.current = window.setTimeout(() => {
+              setPaneProgress(pane.id, null);
+            }, 2200);
+          }
+        },
+        onTaskCompleted: (summary) => {
+          const st = useAppStore.getState();
+          const title = pane.title;
+          addTaskNotification({
+            tabId,
+            paneId: pane.id,
+            title: t('taskCompletedTitle'),
+            message: t('taskCompletedBody', { title, summary }),
+          });
+          if (
+            typeof document !== 'undefined' &&
+            document.hidden &&
+            typeof Notification !== 'undefined'
+          ) {
+            if (Notification.permission === 'granted') {
+              new Notification(t('taskCompletedTitle'), {
+                body: t('taskCompletedBody', { title, summary }),
+              });
+            }
+          }
+          void st;
+        },
+        onSearchResultsChange: (info) => setSearchResults(info),
+        onContextMenu: (clientX, clientY, selectedText) => {
+          setColumnModeOn(getTerminalColumnMode(pane.id));
+          setCtxMenu({
+            x: Math.min(clientX, window.innerWidth - 250),
+            y: Math.min(clientY, window.innerHeight - 280),
+            selectedText,
+          });
+        },
       }
     );
 
@@ -131,18 +245,38 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
     return () => {
       window.clearTimeout(resizeTimer);
+      window.clearTimeout(completedTimerRef.current);
       observer.disconnect();
       detachTerminal(pane.id);
     };
   }, [
     pane.id,
+    pane.title,
     pane.needsReconnectPrompt,
     pane.reconnectAttempt,
+    tabId,
     transport,
+    t,
     setPaneSession,
     setPaneDetectedHostname,
     setPaneDetectedCwd,
+    setPaneDims,
+    setPaneProgress,
+    addTaskNotification,
   ]);
+
+  const runSearch = (
+    query: string,
+    direction: 'next' | 'prev',
+    override?: { regex?: boolean; caseSensitive?: boolean; wholeWord?: boolean }
+  ) => {
+    const res = searchTerminal(pane.id, query, direction, {
+      regex: override?.regex ?? searchRegex,
+      caseSensitive: override?.caseSensitive ?? searchCase,
+      wholeWord: override?.wholeWord ?? searchWholeWord,
+    });
+    setSearchInvalidRegex(!res.valid);
+  };
 
   const handleExportLog = async () => {
     const content = exportTerminalLog(pane.id);
@@ -261,6 +395,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       ? `${pane.config.username}@${pane.config.host}:${pane.config.port}`
       : pane.title;
 
+  const snippet = ctxMenu?.selectedText.trim().slice(0, 28) ?? '';
+  const searchSnippetLabel =
+    (ctxMenu?.selectedText.trim().length ?? 0) > 28 ? `${snippet}...` : snippet;
+
   return (
     <div
       ref={wrapperRef}
@@ -283,110 +421,110 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       onDrop={hideHeader ? undefined : handleDrop}
     >
       {!hideHeader && (
-      <div
-        className="pane-header"
-        draggable
-        title={t('paneDragTooltip')}
-        onDragStart={(e) => {
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', pane.id);
-          setDraggingItem({ kind: 'pane', tabId, paneId: pane.id });
-        }}
-        onDragEnd={() => {
-          setDraggingItem(null);
-          setDropHint(null);
-        }}
-      >
-        <div className="pane-title-group">
-          <GripVertical
-            size={12}
-            style={{ color: 'var(--text-muted)', cursor: 'grab', flexShrink: 0 }}
-          />
-          <span className="proto-tag">{getProtocolBadge(pane.protocol)}</span>
-          <span className="row-label">{pane.title}</span>
-          {pane.detectedHostname && pane.protocol === 'ssh' && (
-            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-              ({pane.detectedHostname})
-            </span>
-          )}
-          {pane.status === 'connecting' && (
-            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-              {t('connecting')}
-            </span>
-          )}
-          {pane.status === 'error' && (
-            <span style={{ color: 'var(--danger)', fontSize: 11 }}>
-              {t('error')}
-            </span>
-          )}
-          {pane.status === 'closed' && (
-            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-              {t('closed')}
-            </span>
-          )}
-        </div>
+        <div
+          className="pane-header"
+          draggable
+          title={t('paneDragTooltip')}
+          onDragStart={(e) => {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', pane.id);
+            setDraggingItem({ kind: 'pane', tabId, paneId: pane.id });
+          }}
+          onDragEnd={() => {
+            setDraggingItem(null);
+            setDropHint(null);
+          }}
+        >
+          <div className="pane-title-group">
+            <GripVertical
+              size={12}
+              style={{ color: 'var(--text-muted)', cursor: 'grab', flexShrink: 0 }}
+            />
+            <span className="proto-tag">{getProtocolBadge(pane.protocol)}</span>
+            <span className="row-label">{pane.title}</span>
+            {pane.detectedHostname && pane.protocol === 'ssh' && (
+              <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                ({pane.detectedHostname})
+              </span>
+            )}
+            {pane.status === 'connecting' && (
+              <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                {t('connecting')}
+              </span>
+            )}
+            {pane.status === 'error' && (
+              <span style={{ color: 'var(--danger)', fontSize: 11 }}>
+                {t('error')}
+              </span>
+            )}
+            {pane.status === 'closed' && (
+              <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                {t('closed')}
+              </span>
+            )}
+          </div>
 
-        <div className="pane-actions">
-          <select
-            className="pane-encoding-select"
-            value={pane.config.encoding ?? DEFAULT_ENCODING}
-            title={t('paneEncodingTooltip')}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => void setPaneEncoding(pane.id, e.target.value)}
-          >
-            {ENCODING_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.value.toUpperCase()}
-              </option>
-            ))}
-          </select>
-          <button
-            className="icon-btn"
-            style={{ padding: 3 }}
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleExportLog();
-            }}
-            title={t('exportLogTooltip')}
-          >
-            <FileDown size={12} />
-          </button>
-          <button
-            className="icon-btn"
-            style={{ padding: 3 }}
-            onClick={(e) => {
-              e.stopPropagation();
-              openSaveBookmarkFromPane(pane);
-            }}
-            title={formatShortcutLabel(t('saveBookmarkTooltip'))}
-          >
-            <BookmarkPlus size={12} />
-          </button>
-          <button
-            className="icon-btn"
-            style={{ padding: 3 }}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleSearchPane(pane.id);
-            }}
-            title={formatShortcutLabel(t('searchTooltip'))}
-          >
-            <Search size={12} />
-          </button>
-          <button
-            className="icon-btn"
-            style={{ padding: 3 }}
-            onClick={(e) => {
-              e.stopPropagation();
-              requestClosePane(tabId, pane.id);
-            }}
-            title={formatShortcutLabel(t('closePaneTooltip'))}
-          >
-            <X size={12} />
-          </button>
+          <div className="pane-actions">
+            <select
+              className="pane-encoding-select"
+              value={pane.config.encoding ?? DEFAULT_ENCODING}
+              title={t('paneEncodingTooltip')}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => void setPaneEncoding(pane.id, e.target.value)}
+            >
+              {ENCODING_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.value.toUpperCase()}
+                </option>
+              ))}
+            </select>
+            <button
+              className="icon-btn"
+              style={{ padding: 3 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleExportLog();
+              }}
+              title={t('exportLogTooltip')}
+            >
+              <FileDown size={12} />
+            </button>
+            <button
+              className="icon-btn"
+              style={{ padding: 3 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                openSaveBookmarkFromPane(pane);
+              }}
+              title={formatShortcutLabel(t('saveBookmarkTooltip'))}
+            >
+              <BookmarkPlus size={12} />
+            </button>
+            <button
+              className="icon-btn"
+              style={{ padding: 3 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleSearchPane(pane.id);
+              }}
+              title={formatShortcutLabel(t('searchTooltip'))}
+            >
+              <Search size={12} />
+            </button>
+            <button
+              className="icon-btn"
+              style={{ padding: 3 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                requestClosePane(tabId, pane.id);
+              }}
+              title={formatShortcutLabel(t('closePaneTooltip'))}
+            >
+              <X size={12} />
+            </button>
+          </div>
         </div>
-      </div>
       )}
 
       {isSearchOpen && (
@@ -395,34 +533,75 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             type="text"
             placeholder={t('searchPlaceholder')}
             value={searchText}
+            className={searchInvalidRegex ? 'input-error' : undefined}
             autoFocus
             onChange={(e) => {
-              setSearchText(e.target.value);
-              searchTerminal(pane.id, e.target.value, 'next');
+              const val = e.target.value;
+              setSearchText(val);
+              runSearch(val, 'next');
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchText) {
-                searchTerminal(
-                  pane.id,
-                  searchText,
-                  e.shiftKey ? 'prev' : 'next'
-                );
+                runSearch(searchText, e.shiftKey ? 'prev' : 'next');
               } else if (e.key === 'Escape') {
                 toggleSearchPane(null);
               }
             }}
           />
           <button
+            type="button"
+            className={`search-flag-btn ${searchRegex ? 'active' : ''}`}
+            title={t('searchRegexTooltip')}
+            onClick={() => {
+              const next = !searchRegex;
+              setSearchRegex(next);
+              runSearch(searchText, 'next', { regex: next });
+            }}
+          >
+            .*
+          </button>
+          <button
+            type="button"
+            className={`search-flag-btn ${searchCase ? 'active' : ''}`}
+            title={t('searchCaseTooltip')}
+            onClick={() => {
+              const next = !searchCase;
+              setSearchCase(next);
+              runSearch(searchText, 'next', { caseSensitive: next });
+            }}
+          >
+            Aa
+          </button>
+          <button
+            type="button"
+            className={`search-flag-btn ${searchWholeWord ? 'active' : ''}`}
+            title={t('searchWholeWordTooltip')}
+            onClick={() => {
+              const next = !searchWholeWord;
+              setSearchWholeWord(next);
+              runSearch(searchText, 'next', { wholeWord: next });
+            }}
+          >
+            ab
+          </button>
+          {searchInvalidRegex ? (
+            <span className="search-count-badge error">{t('searchInvalidRegex')}</span>
+          ) : searchText && searchResults.resultCount > 0 ? (
+            <span className="search-count-badge">
+              {searchResults.resultIndex + 1} / {searchResults.resultCount}
+            </span>
+          ) : null}
+          <button
             className="btn-secondary"
             style={{ padding: '4px 8px' }}
-            onClick={() => searchTerminal(pane.id, searchText, 'prev')}
+            onClick={() => runSearch(searchText, 'prev')}
           >
             {t('searchPrev')}
           </button>
           <button
             className="btn-secondary"
             style={{ padding: '4px 8px' }}
-            onClick={() => searchTerminal(pane.id, searchText, 'next')}
+            onClick={() => runSearch(searchText, 'next')}
           >
             {t('searchNext')}
           </button>
@@ -472,6 +651,148 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           </div>
         )}
       </div>
+
+      {ctxMenu && (
+        <div
+          className="context-menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {ctxMenu.selectedText.trim().length > 0 && (
+            <>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  const text = ctxMenu.selectedText || getTerminalSelectedText(pane.id);
+                  void transport.writeClipboardText(text);
+                  setCtxMenu(null);
+                  focusTerminal(pane.id);
+                }}
+              >
+                <Copy size={13} />
+                <span>{t('ctxCopy')}</span>
+              </button>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  const url = buildSearchEngineUrl(
+                    settings.search_engine_url,
+                    ctxMenu.selectedText
+                  );
+                  if (url) {
+                    if (transport.openExternalUrl) {
+                      void transport.openExternalUrl(url);
+                    } else {
+                      window.open(url, '_blank', 'noopener,noreferrer');
+                    }
+                  }
+                  setCtxMenu(null);
+                }}
+              >
+                <Globe size={13} />
+                <span>{t('ctxSearchWeb', { query: searchSnippetLabel })}</span>
+              </button>
+              <div className="context-menu-sep" />
+            </>
+          )}
+
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              setCtxMenu(null);
+              void transport
+                .readClipboardText()
+                .then((text) => {
+                  if (text) pasteTextToTerminal(pane.id, text);
+                })
+                .catch(() => {});
+            }}
+          >
+            <ClipboardPaste size={13} />
+            <span>{t('ctxPaste')}</span>
+          </button>
+
+          {pane.sessionId !== null && (
+            <button
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                const sid = pane.sessionId!;
+                setCtxMenu(null);
+                void transport
+                  .readClipboardText()
+                  .then((text) => openDelayedSendModal(pane.id, sid, text ?? ''))
+                  .catch(() => openDelayedSendModal(pane.id, sid, ''));
+              }}
+            >
+              <Timer size={13} />
+              <span>{t('ctxPasteDelayed')}</span>
+            </button>
+          )}
+
+          <div className="context-menu-sep" />
+
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              const next = !columnModeOn;
+              setTerminalColumnMode(pane.id, next);
+              setColumnModeOn(next);
+              setCtxMenu(null);
+            }}
+          >
+            <span className="context-menu-check">{columnModeOn ? <Check size={13} /> : null}</span>
+            <Columns size={13} />
+            <span>{t('ctxColumnSelectMode')}</span>
+          </button>
+
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              setCtxMenu(null);
+              setHighlightModalOpen(true);
+            }}
+          >
+            <Highlighter size={13} />
+            <span>{t('ctxKeywordHighlights')}</span>
+          </button>
+
+          {pane.sessionId !== null && (
+            <button
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                const sid = pane.sessionId!;
+                setCtxMenu(null);
+                openModemModal({ sessionId: sid, protocol: 'zmodem', direction: 'send' });
+              }}
+            >
+              <Send size={13} />
+              <span>{t('ctxModemTransfer')}</span>
+            </button>
+          )}
+
+          <div className="context-menu-sep" />
+
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              clearTerminalBuffer(pane.id);
+              setCtxMenu(null);
+              focusTerminal(pane.id);
+            }}
+          >
+            <Trash2 size={13} />
+            <span>{t('ctxClearTerminal')}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

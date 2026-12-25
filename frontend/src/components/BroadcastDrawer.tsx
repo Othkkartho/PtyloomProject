@@ -2,11 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { CornerDownLeft, OctagonX, Radio } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
+import { shouldUseDelayedSend } from '../utils/delayedSend';
 import type { BroadcastMode } from '../types';
 
 export const BroadcastDrawer: React.FC = () => {
   const { t } = useI18n();
   const {
+    transport,
+    settings,
     tabs,
     activeTabId,
     activePaneId,
@@ -43,7 +46,28 @@ export const BroadcastDrawer: React.FC = () => {
   );
 
   const handleSend = async () => {
-    const count = await sendBroadcastInput(command, true);
+    const payload = command.endsWith('\r') || command.endsWith('\n') ? command : `${command}\r`;
+    let count = 0;
+    if (shouldUseDelayedSend(payload, settings)) {
+      const ids = getBroadcastTargetIds();
+      if (ids.length > 0) {
+        await Promise.all(
+          ids.map((sid) =>
+            transport.writeSessionDelayed(
+              sid,
+              payload,
+              Math.max(1, settings.paste_delay_chunk_size ?? 64),
+              Math.max(0, settings.paste_delay_ms ?? 15),
+              Math.max(0, settings.paste_delay_line_ms ?? 20),
+              `bcast-${sid}-${Date.now()}`
+            )
+          )
+        );
+        count = ids.length;
+      }
+    } else {
+      count = await sendBroadcastInput(command, true);
+    }
     if (count === 0) {
       setStatusNotice(t('broadcastNoTarget'));
       return;
