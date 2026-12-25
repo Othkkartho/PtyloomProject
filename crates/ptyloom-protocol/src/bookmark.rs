@@ -225,16 +225,29 @@ fn default_search_engine_url() -> String {
 
 pub fn default_toolbar_buttons() -> Vec<String> {
     vec![
+        "new_local".into(),
         "session_manager".into(),
         "quick_connect".into(),
-        "new_local".into(),
+        "disconnect".into(),
+        "reconnect".into(),
         "open_sftp".into(),
+        "search".into(),
+        "encoding".into(),
+        "appearance".into(),
         "layout_toggles".into(),
         "fullscreen".into(),
         "settings".into(),
-        "manual".into(),
-        "about".into(),
     ]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuickCommandFolder {
+    pub id: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub sort_order: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -248,6 +261,10 @@ pub struct QuickCommand {
     pub group: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub folder_id: Option<String>,
+    #[serde(default)]
+    pub sort_order: i32,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -352,6 +369,8 @@ pub struct AppSettings {
     pub show_quick_command_bar: bool,
     #[serde(default)]
     pub quick_commands: Vec<QuickCommand>,
+    #[serde(default)]
+    pub quick_command_folders: Vec<QuickCommandFolder>,
     #[serde(default = "default_toolbar_buttons")]
     pub toolbar_buttons: Vec<String>,
     #[serde(default)]
@@ -395,7 +414,6 @@ impl Default for AppSettings {
         shortcuts.insert("open_settings".into(), "Ctrl+,".into());
         shortcuts.insert("open_session_manager".into(), "Ctrl+O".into());
         shortcuts.insert("toggle_fullscreen".into(), "Alt+Enter".into());
-        shortcuts.insert("toggle_open_sessions".into(), "Ctrl+Shift+L".into());
         shortcuts.insert("toggle_quick_commands".into(), "Ctrl+Shift+Q".into());
 
         Self {
@@ -422,6 +440,7 @@ impl Default for AppSettings {
             show_status_bar: true,
             show_quick_command_bar: false,
             quick_commands: Vec::new(),
+            quick_command_folders: Vec::new(),
             toolbar_buttons: default_toolbar_buttons(),
             keepalive_interval_secs: 0,
             sftp_default_local_dir: String::new(),
@@ -444,13 +463,14 @@ pub struct LayoutState {
     pub bottom_active_view: Option<String>,
     pub bottom_height: u32,
     pub broadcast_mode: String,
+    #[serde(default)]
+    pub layout_version: u32,
 }
 
 impl Default for LayoutState {
     fn default() -> Self {
         let mut view_zone = HashMap::new();
         view_zone.insert("bookmarks".into(), "left".into());
-        view_zone.insert("open_sessions".into(), "left".into());
         view_zone.insert("quick_commands".into(), "left".into());
         view_zone.insert("broadcast".into(), "bottom".into());
 
@@ -466,6 +486,7 @@ impl Default for LayoutState {
             bottom_active_view: Some("broadcast".into()),
             bottom_height: 195,
             broadcast_mode: "visible".into(),
+            layout_version: 2,
         }
     }
 }
@@ -586,10 +607,17 @@ mod tests {
             settings.shortcuts.get("toggle_fullscreen").map(String::as_str),
             Some("Alt+Enter")
         );
+        assert!(settings.shortcuts.get("toggle_open_sessions").is_none());
+        assert!(settings.quick_command_folders.is_empty());
+        assert_eq!(LayoutState::default().layout_version, 2);
         assert_eq!(
-            settings.shortcuts.get("toggle_open_sessions").map(String::as_str),
-            Some("Ctrl+Shift+L")
+            LayoutState::default()
+                .view_zone
+                .get("quick_commands")
+                .map(String::as_str),
+            Some("left")
         );
+        assert!(LayoutState::default().view_zone.get("open_sessions").is_none());
         assert!(settings.ctrl_c_v_copy_paste);
         assert!(settings.show_status_bar);
         assert!(settings.task_progress_enabled);
@@ -611,9 +639,29 @@ mod tests {
         assert_eq!(parsed.terminal_padding, 6);
         assert_eq!(parsed.toolbar_buttons, default_toolbar_buttons());
         assert!(parsed.quick_commands.is_empty());
+        assert!(parsed.quick_command_folders.is_empty());
         assert_eq!(
             parsed.search_engine_url,
             "https://www.google.com/search?q={query}"
         );
+    }
+
+    #[test]
+    fn quick_command_folder_roundtrip_and_legacy_command_defaults() {
+        let legacy_cmd = r#"{"id":"qc1","label":"ls","command":"ls -la","group":"Linux"}"#;
+        let cmd: QuickCommand = serde_json::from_str(legacy_cmd).unwrap();
+        assert!(cmd.folder_id.is_none());
+        assert_eq!(cmd.sort_order, 0);
+        assert!(cmd.send_enter);
+
+        let folder = QuickCommandFolder {
+            id: "qcf-1".into(),
+            parent_id: None,
+            name: "Servers".into(),
+            sort_order: 1,
+        };
+        let encoded = serde_json::to_string(&folder).unwrap();
+        let decoded: QuickCommandFolder = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, folder);
     }
 }

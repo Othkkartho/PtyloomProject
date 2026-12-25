@@ -185,15 +185,16 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
     title: '6. Advanced Features (v0.11.0)',
     badge: 'New',
     summary:
-      'Separate Open Sessions sidebar, Quick Commands sidebar, custom keybindings, IPv6, regex search, column selection, progress alerts, status bar, SCP auto-fallback, X/Y/ZMODEM, and adaptive delayed send.',
+      'Xshell-style menu bar & toolbar, Settings as a draggable tab, Quick Commands folders, redesigned search bar, custom keybindings, IPv6, column selection, progress alerts, status bar, SCP auto-fallback, X/Y/ZMODEM, and adaptive delayed send.',
     blocks: [
       {
         heading: 'Terminal, Appearance & Productivity',
         body: [
-          'Open Sessions Sidebar (Ctrl+Shift+L): Dedicated sidebar panel separate from Session Bookmarks to view, focus, close, or drag tabs across multiple tab groups in one window.',
-          'Quick Commands Sidebar (Ctrl+Shift+Q): Manage command snippets by group in a dedicated sidebar (matching Session Bookmarks) with click-to-run, search, filter pills, and right-click context menu.',
+          'Quick Commands Folder Tree (Ctrl+Shift+Q): Defaulted to the left sidebar alongside Session Bookmarks. Create nested folders, rename inline, drag-and-drop commands or folders, and execute snippets with one click.',
+          'Xshell-Style Menu Bar & Standard Toolbar: Compact File/Edit/View/Tools/Help menus with a grouped toolbar for New Terminal, Sessions, Disconnect/Reconnect, SFTP, Search, Encoding, and Font/Theme (Aa).',
+          'Settings Workspace Tab: Settings opens as a draggable tab you can reorder or split beside live terminals.',
           'Custom Keybindings: Customize any shortcut in Settings -> Keybindings. Duplicate bindings are prevented automatically.',
-          'Terminal Controls: Use .* (Regex), Aa (Case), and ab (Whole Word) in search; Alt+Drag (or context menu) for column selection; smart Ctrl+C/V copy & paste; web search engine lookup; always-on color emoji, right-click paste, and adaptive delayed send; ligatures; line height and padding.',
+          'Terminal Controls: Stretched search bar with up/down arrows and far-right Aa (Case) & .* (Regex) toggles; Alt+Drag (or context menu) for column selection; smart Ctrl+C/V copy & paste; web search engine lookup; always-on color emoji, right-click paste, and adaptive delayed send; ligatures; line height and padding.',
           'Appearance & Monitoring: Separate ASCII and non-ASCII fonts, custom cursor color, customizable toolbar standard buttons, Fullscreen (Alt+Enter), Status Bar (lock + live Up/Down traffic, toggled in View > Status Bar), and tab-top task progress bars with completion alerts.',
         ],
       },
@@ -373,15 +374,16 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
     title: '6. 고급 기능 (v0.11.0)',
     badge: 'New',
     summary:
-      '분리된 열린 세션 사이드바, 빠른 명령 사이드바, 사용자 지정 키 매핑, IPv6, 정규식 검색, 컬럼 선택, 진행률 알림, 상태 표시줄, SCP 자동 전환, X/Y/ZMODEM 및 자동 지연 전송.',
+      'Xshell 스타일 메뉴/표준 도구 모음, 드래그 가능한 설정 탭, 빠른 명령 폴더 트리, 검색 바 개편, 사용자 지정 키 매핑, IPv6, 컬럼 선택, 진행률 알림, 상태 표시줄, SCP 자동 전환, X/Y/ZMODEM 및 자동 지연 전송.',
     blocks: [
       {
         heading: '터미널, 모양 및 생산성',
         body: [
-          '열린 세션 사이드바 (Ctrl+Shift+L): 세션 북마크와 분리된 전용 사이드바에서 다중 탭 그룹과 열린 세션을 확인, 포커스, 닫기 및 드래그 이동할 수 있습니다.',
-          '빠른 명령 사이드바 (Ctrl+Shift+Q): 세션 북마크와 동일하게 검색, 그룹 필터, 접기/펼치기, 우클릭 메뉴로 자주 사용하는 명령어를 사이드바에서 관리할 수 있습니다.',
+          '빠른 명령 폴더 트리 (Ctrl+Shift+Q): 기본적으로 좌측 사이드바에 세션 북마크와 함께 배치되며, 중첩 폴더 생성·이름 변경·드래그 이동 및 원클릭 실행을 지원합니다.',
+          'Xshell 스타일 메뉴 바 & 표준 도구 모음: 파일/편집/보기/도구/도움말 메뉴와 새 터미널, 세션, 연결 끊기/다시 연결, SFTP, 검색, 인코딩, 글꼴/테마(Aa) 아이콘 도구를 제공합니다.',
+          '설정 탭 지원: 설정이 모달 대신 워크스페이스 탭으로 열려 원하는 위치로 드래그 이동하거나 터미널과 나란히 분할해 사용할 수 있습니다.',
           '사용자 지정 키 매핑: 설정 -> 단축키 탭에서 단축키를 자유롭게 변경할 수 있으며 중복 지정은 자동으로 차단됩니다.',
-          '터미널 기능: 정규식(.*)/대소문자(Aa)/단어 단위(ab) 검색, Alt+드래그 컬럼 선택, 스마트 Ctrl+C/V 복사·붙여넣기, 선택 텍스트 웹 검색 엔진, 기본 활성화된 컬러 이모지·우클릭 붙여넣기·자동 지연 전송, 합자, 줄 간격 및 여백 설정을 지원합니다.',
+          '터미널 기능: 넓어진 검색 바(위/아래 화살표 이동 및 우측 끝 Aa/.* 토글), Alt+드래그 컬럼 선택, 스마트 Ctrl+C/V 복사·붙여넣기, 선택 텍스트 웹 검색 엔진, 기본 활성화된 컬러 이모지·우클릭 붙여넣기·자동 지연 전송, 합자, 줄 간격 및 여백 설정을 지원합니다.',
           '모양 및 모니터링: ASCII/비ASCII 별도 글꼴, 커서 색 변경, 도구 모음 표준 단추 사용자 지정, 전체 화면 보기(Alt+Enter), 상태 표시줄(보안 자물쇠·실시간 Up/Down 트래픽, [보기]>[상태 표시줄]), 탭 상단 작업 진행률 표시줄 및 완료 알림을 지원합니다.',
         ],
       },

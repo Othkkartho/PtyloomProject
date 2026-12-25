@@ -406,12 +406,11 @@ const SettingInfoTip: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-export const SettingsModal: React.FC = () => {
+export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
   const { t } = useI18n();
   const {
     transport,
-    settingsOpen,
-    setSettingsOpen,
+    requestCloseTab,
     settings,
     masterPasswordEnabled,
     masterKeyMode,
@@ -431,6 +430,7 @@ export const SettingsModal: React.FC = () => {
 
   const [capturingActionId, setCapturingActionId] = useState<string | null>(null);
   const [keybindError, setKeybindError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [searchQuery, setSearchQuery] = useState('');
@@ -440,7 +440,7 @@ export const SettingsModal: React.FC = () => {
   const [draft, setDraft] = useState<AppSettings>(settings);
 
   const highlightTimerRef = useRef<number | undefined>(undefined);
-  const wasOpenRef = useRef(false);
+  const savedTimerRef = useRef<number | undefined>(undefined);
   const settingsContentRef = useRef<HTMLDivElement | null>(null);
   const sftpDefaultLabelRef = useRef<HTMLSpanElement | null>(null);
   const [sftpDefaultLabelWidth, setSftpDefaultLabelWidth] = useState(0);
@@ -478,44 +478,16 @@ export const SettingsModal: React.FC = () => {
   const [updateError, setUpdateError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!settingsOpen) {
-      wasOpenRef.current = false;
-      return;
-    }
-    if (wasOpenRef.current) return;
-    wasOpenRef.current = true;
-
     const snapshot = useAppStore.getState();
     setDraft(snapshot.settings);
-    setActiveTab('general');
-    setSearchQuery('');
-    setHighlightedSettingId(null);
-    setCustomModalOpen(false);
-    setEditingCustomTheme(null);
-    setResetDefaultsConfirmOpen(false);
-    setResetDefaultsDone(false);
-    setResetModalOpen(false);
-    setResetConfirmText('');
-    setResetDoneMessage(null);
-    setMpMode('idle');
-    setMpCurrent('');
-    setMpNew('');
-    setMpConfirm('');
-    setMpError(null);
-    setMpStatusMessage(null);
     setUpdateResult(snapshot.availableUpdate);
-    setUpdateError(null);
-    setUpdateChecking(false);
-    setUpdateInstalling(false);
-    setCapturingActionId(null);
-    setKeybindError(null);
     setKeybindCapturing(false);
     void loadSystemFonts();
     void transport
       .getAppVersion()
       .then(setAppVersion)
       .catch(() => setAppVersion('0.11.0'));
-  }, [settingsOpen, loadSystemFonts, transport, setKeybindCapturing]);
+  }, [loadSystemFonts, transport, setKeybindCapturing]);
 
   useEffect(() => {
     setKeybindCapturing(capturingActionId !== null);
@@ -529,7 +501,7 @@ export const SettingsModal: React.FC = () => {
   }, [activeTab]);
 
   useEffect(() => {
-    if (!settingsOpen || !capturingActionId) return;
+    if (!capturingActionId) return;
     const onCaptureKey = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -562,10 +534,9 @@ export const SettingsModal: React.FC = () => {
     };
     window.addEventListener('keydown', onCaptureKey, true);
     return () => window.removeEventListener('keydown', onCaptureKey, true);
-  }, [settingsOpen, capturingActionId, draft.shortcuts, t]);
+  }, [capturingActionId, draft.shortcuts, t]);
 
   useEffect(() => {
-    if (!settingsOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (customModalOpen || capturingActionId) return;
@@ -576,20 +547,17 @@ export const SettingsModal: React.FC = () => {
           setResetConfirmText('');
         } else if (searchQuery.trim()) {
           setSearchQuery('');
-        } else {
-          setSettingsOpen(false);
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    settingsOpen,
     customModalOpen,
+    capturingActionId,
     resetDefaultsConfirmOpen,
     resetModalOpen,
     searchQuery,
-    setSettingsOpen,
   ]);
 
   useEffect(() => {
@@ -599,11 +567,14 @@ export const SettingsModal: React.FC = () => {
   }, [isStoreManaged, activeTab]);
 
   useEffect(() => {
-    return () => window.clearTimeout(highlightTimerRef.current);
+    return () => {
+      window.clearTimeout(highlightTimerRef.current);
+      window.clearTimeout(savedTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
-    if (!settingsOpen || activeTab !== 'general') return;
+    if (activeTab !== 'general') return;
     const el = sftpDefaultLabelRef.current;
     if (!el) return;
     const updateWidth = () => {
@@ -614,7 +585,7 @@ export const SettingsModal: React.FC = () => {
     const observer = new ResizeObserver(updateWidth);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [settingsOpen, activeTab, draft.sftp_default_local_dir]);
+  }, [activeTab, draft.sftp_default_local_dir]);
 
   const sftpDefaultDir = (draft.sftp_default_local_dir ?? '').trim();
 
@@ -722,8 +693,6 @@ export const SettingsModal: React.FC = () => {
         items: byCategory.get(cat.id)!,
       }));
   }, [searchQuery, t, visibleCategories, visibleSearchItems]);
-
-  if (!settingsOpen) return null;
 
   const jumpToSetting = (tab: SettingsTab, settingId: string) => {
     setActiveTab(tab);
@@ -961,25 +930,22 @@ export const SettingsModal: React.FC = () => {
       line_height: clampedLineHeight,
       terminal_padding: clampedPadding,
     });
-    setSettingsOpen(false);
+    setSavedNotice(true);
+    window.clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = window.setTimeout(() => setSavedNotice(false), 2000);
   };
 
   const hasSearch = searchQuery.trim().length > 0;
 
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('settingsTitle')}
-        style={{ width: 'min(880px, 95vw)', height: 'min(640px, 88vh)' }}
-      >
-        <div className="modal-header">
+    <div className="settings-tab-view" aria-label={t('settingsTitle')}>
+      <div className="settings-tab-card">
+        <div className="modal-header settings-tab-header">
           <span>{t('settingsTitle')}</span>
           <button
+            type="button"
             className="icon-btn"
-            onClick={() => setSettingsOpen(false)}
+            onClick={() => requestCloseTab(tabId)}
             aria-label={t('close')}
           >
             <X size={16} />
@@ -2650,21 +2616,28 @@ export const SettingsModal: React.FC = () => {
           </div>
         </div>
 
-        <div className="modal-footer">
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => setSettingsOpen(false)}
-          >
-            {t('close')}
-          </button>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => void saveAndClose()}
-          >
-            {t('saveAndApply')}
-          </button>
+        <div className="modal-footer settings-tab-footer">
+          {savedNotice && (
+            <span className="settings-saved-badge" role="status">
+              {t('settingsSavedMsg')}
+            </span>
+          )}
+          <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => requestCloseTab(tabId)}
+            >
+              {t('close')}
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void saveAndClose()}
+            >
+              {t('saveAndApply')}
+            </button>
+          </div>
         </div>
       </div>
 

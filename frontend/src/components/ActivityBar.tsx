@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FolderTree, Layers, Radio, Zap } from 'lucide-react';
+import { FolderTree, Radio, Zap } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { getViewsInZone, useAppStore } from '../store/useAppStore';
 import type { DockViewId, DockZone } from '../types';
@@ -13,11 +13,6 @@ const VIEW_META: Record<
     labelKey: 'viewBookmarks',
     shortcut: 'Ctrl+Shift+B',
     icon: ({ size = 18 }) => <FolderTree size={size} />,
-  },
-  open_sessions: {
-    labelKey: 'viewOpenSessions',
-    shortcut: 'Ctrl+Shift+L',
-    icon: ({ size = 18 }) => <Layers size={size} />,
   },
   broadcast: {
     labelKey: 'viewBroadcast',

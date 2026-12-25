@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { PanelRightOpen, Plus, Radio, Terminal, Zap } from 'lucide-react';
+import { PanelLeftOpen, Plus, Radio, Terminal, Zap } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
+import { formatQuickFolderOptions } from '../utils/quickCommandTree';
 
 export const QuickCommandBar: React.FC = () => {
   const { t } = useI18n();
@@ -12,24 +13,21 @@ export const QuickCommandBar: React.FC = () => {
     toggleView,
   } = useAppStore();
 
-  const [selectedGroup, setSelectedGroup] = useState<string>('__all__');
+  const [selectedFolder, setSelectedFolder] = useState<string>('__all__');
   const [targetMode, setTargetMode] = useState<'focused' | 'broadcast'>('focused');
 
   const commands = settings.quick_commands ?? [];
-  const groups = useMemo(() => {
-    const set = new Set<string>();
-    for (const c of commands) {
-      if (c.group?.trim()) set.add(c.group.trim());
-    }
-    return Array.from(set).sort();
-  }, [commands]);
+  const folders = settings.quick_command_folders ?? [];
+  const folderOptions = useMemo(() => formatQuickFolderOptions(folders), [folders]);
 
   if (!settings.show_quick_command_bar) return null;
 
   const visible =
-    selectedGroup === '__all__'
+    selectedFolder === '__all__'
       ? commands
-      : commands.filter((c) => (c.group || 'General') === selectedGroup);
+      : selectedFolder === '__root__'
+        ? commands.filter((c) => !c.folder_id)
+        : commands.filter((c) => c.folder_id === selectedFolder);
 
   return (
     <div className="quick-cmd-bar" aria-label={t('quickCmdBarTitle')}>
@@ -37,13 +35,14 @@ export const QuickCommandBar: React.FC = () => {
         <Zap size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
         <select
           className="quick-cmd-group-select"
-          value={selectedGroup}
-          onChange={(e) => setSelectedGroup(e.target.value)}
+          value={selectedFolder}
+          onChange={(e) => setSelectedFolder(e.target.value)}
         >
           <option value="__all__">{t('quickCmdAllGroups')}</option>
-          {groups.map((g) => (
-            <option key={g} value={g}>
-              {g}
+          <option value="__root__">{t('quickCmdRootFolderOption')}</option>
+          {folderOptions.map((opt) => (
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
             </option>
           ))}
         </select>
@@ -92,7 +91,7 @@ export const QuickCommandBar: React.FC = () => {
           className="icon-btn"
           style={{ padding: 4 }}
           title={t('quickCmdAddBtn')}
-          onClick={() => openQuickCommandModal(null)}
+          onClick={() => openQuickCommandModal(null, selectedFolder.startsWith('__') ? null : selectedFolder)}
         >
           <Plus size={14} />
         </button>
@@ -103,7 +102,7 @@ export const QuickCommandBar: React.FC = () => {
           title={t('quickCmdManageBtn')}
           onClick={() => toggleView('quick_commands')}
         >
-          <PanelRightOpen size={14} />
+          <PanelLeftOpen size={14} />
         </button>
       </div>
     </div>

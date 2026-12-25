@@ -850,6 +850,38 @@ export function clearTerminalBuffer(paneId: string): void {
   entry.term.clear();
 }
 
+export function disconnectTerminalSession(paneId: string): void {
+  const entry = registry.get(paneId);
+  if (!entry || entry.disposed) return;
+  entry.connectSeq += 1;
+  entry.connectionState = 'disconnected';
+  entry.progressDetector.clear();
+  const prevSid = entry.sessionId;
+  entry.sessionId = null;
+  if (prevSid !== null) {
+    void entry.transport.close(prevSid).catch(() => {});
+  }
+  entry.term.writeln(
+    `\r\n\x1b[90m[Ptyloom] ${DISCONNECTED_TERMINAL_MESSAGE}\x1b[0m`
+  );
+  entry.callbacks.onSessionClosed(null);
+}
+
+export function reconnectTerminalSession(paneId: string): void {
+  const entry = registry.get(paneId);
+  if (!entry || entry.disposed) return;
+  const prevSid = entry.sessionId;
+  entry.sessionId = null;
+  if (prevSid !== null) {
+    void entry.transport.close(prevSid).catch(() => {});
+  }
+  entry.term.writeln(
+    `\r\n\x1b[90m[Ptyloom] ${RECONNECTING_TERMINAL_MESSAGE}\x1b[0m`
+  );
+  entry.callbacks.onReconnecting?.();
+  startSessionConnection(paneId, entry);
+}
+
 export function pasteTextToTerminal(paneId: string, text: string): void {
   const entry = registry.get(paneId);
   if (!entry || entry.disposed) return;

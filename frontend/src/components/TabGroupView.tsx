@@ -6,12 +6,14 @@ import {
   FolderOpen,
   Plus,
   Search,
+  Settings,
   X,
 } from 'lucide-react';
 import { DEFAULT_ENCODING, ENCODING_OPTIONS } from '../constants/encodings';
 import { useI18n } from '../i18n';
 import {
   getProtocolBadge,
+  isSettingsTab,
   isSftpTab,
   isTerminalTab,
   useAppStore,
@@ -21,12 +23,11 @@ import { firstPane } from '../utils/splitTree';
 import { exportTerminalLog, focusTerminal } from '../utils/terminalRegistry';
 import {
   canDropOnGroup,
-  collectGroups,
-  countTotalTabs,
   type WorkspaceDropZone,
   type WorkspaceGroupNode,
 } from '../utils/workspaceTree';
 import type { TabItem } from '../types';
+import { SettingsView } from './SettingsModal';
 import { SftpTabView } from './SftpTabView';
 import { TerminalPane } from './TerminalPane';
 
@@ -45,6 +46,9 @@ function detectDropZone(
 }
 
 function getTabStatus(tab: TabItem): 'connected' | 'connecting' | 'disconnected' {
+  if (isSettingsTab(tab)) {
+    return 'connected';
+  }
   if (isSftpTab(tab)) {
     if (tab.status === 'connected') return 'connected';
     if (tab.status === 'connecting') return 'connecting';
@@ -78,8 +82,6 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
     openSftpForActiveSession,
     toggleSearchPane,
     toggleTabProgressMonitor,
-    moveTabToNewGroup,
-    moveTabToExistingGroup,
   } = useAppStore();
 
   const [tabReorderHint, setTabReorderHint] = useState<{
@@ -107,9 +109,6 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
       window.removeEventListener('keydown', onKey);
     };
   }, [tabMenu]);
-
-  const allGroups = collectGroups(workspaceTree);
-  const totalTabCount = countTotalTabs(workspaceTree);
 
   const activeTab =
     group.tabs.find((item) => item.id === group.activeTabId) ?? group.tabs[0];
@@ -228,9 +227,11 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
             const isDragged =
               draggingItem?.kind === 'session-tab' &&
               draggingItem.tabId === tab.id;
-            const proto = isSftpTab(tab)
-              ? (tab.transferProtocol ?? 'sftp').toUpperCase()
-              : getProtocolBadge(firstPane(tab.root).protocol);
+            const proto = isSettingsTab(tab)
+              ? 'SET'
+              : isSftpTab(tab)
+                ? (tab.transferProtocol ?? 'sftp').toUpperCase()
+                : getProtocolBadge(firstPane(tab.root).protocol);
             const detectedHostname =
               isTerminalTab(tab) && firstPane(tab.root).protocol === 'ssh'
                 ? firstPane(tab.root).detectedHostname
@@ -345,14 +346,20 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
                     title={progressState.label ?? `${progressState.percent}%`}
                   />
                 )}
-                <span
-                  className={`tab-status-dot ${status}`}
-                  aria-label={status}
-                  title={status}
-                />
-                <span className="proto-tag">{proto}</span>
+                {isSettingsTab(tab) ? (
+                  <Settings size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                ) : (
+                  <>
+                    <span
+                      className={`tab-status-dot ${status}`}
+                      aria-label={status}
+                      title={status}
+                    />
+                    <span className="proto-tag">{proto}</span>
+                  </>
+                )}
                 <span className="tab-title">
-                  {tab.title}
+                  {isSettingsTab(tab) ? t('settingsTitle') : tab.title}
                   {detectedHostname ? ` (${detectedHostname})` : ''}
                 </span>
                 <button
@@ -519,7 +526,9 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
           void dropOnGroup(group.id, zone, payload);
         }}
       >
-        {activeTab && isSftpTab(activeTab) ? (
+        {activeTab && isSettingsTab(activeTab) ? (
+          <SettingsView key={activeTab.id} tabId={activeTab.id} />
+        ) : activeTab && isSftpTab(activeTab) ? (
           <SftpTabView key={activeTab.id} tab={activeTab} />
         ) : activeTab && isTerminalTab(activeTab) && activePane ? (
           <TerminalPane
@@ -563,52 +572,6 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
               </button>
               <div className="context-menu-sep" />
             </>
-          )}
-
-          {totalTabCount > 1 && group.tabs.length > 1 && (
-            <>
-              <button
-                type="button"
-                className="context-menu-item"
-                onClick={() => {
-                  moveTabToNewGroup(tabMenu.tab.id, 'right');
-                  setTabMenu(null);
-                }}
-              >
-                <span>{t('moveTabToNewRightGroup')}</span>
-              </button>
-              <button
-                type="button"
-                className="context-menu-item"
-                onClick={() => {
-                  moveTabToNewGroup(tabMenu.tab.id, 'bottom');
-                  setTabMenu(null);
-                }}
-              >
-                <span>{t('moveTabToNewBottomGroup')}</span>
-              </button>
-            </>
-          )}
-
-          {allGroups
-            .map((g, idx) => ({ g, idx }))
-            .filter(({ g }) => g.id !== group.id)
-            .map(({ g, idx }) => (
-              <button
-                key={g.id}
-                type="button"
-                className="context-menu-item"
-                onClick={() => {
-                  moveTabToExistingGroup(tabMenu.tab.id, g.id);
-                  setTabMenu(null);
-                }}
-              >
-                <span>{t('moveTabToGroup', { index: idx + 1 })}</span>
-              </button>
-            ))}
-
-          {(totalTabCount > 1 || allGroups.length > 1) && (
-            <div className="context-menu-sep" />
           )}
 
           <button

@@ -13,6 +13,7 @@ use tauri::menu::PredefinedMenuItem;
 use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager};
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn to_tauri_accelerator(settings: &AppSettings, action: &str, fallback: &str) -> Option<String> {
     let raw = settings
         .shortcuts
@@ -39,6 +40,7 @@ fn to_tauri_accelerator(settings: &AppSettings, action: &str, fallback: &str) ->
     Some(mapped)
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn build_app_menu<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     lang: &str,
@@ -124,19 +126,6 @@ pub fn build_app_menu<R: tauri::Runtime>(
         view_bookmarks_b = view_bookmarks_b.accelerator(acc);
     }
     let view_bookmarks = view_bookmarks_b.build(app)?;
-
-    let mut view_open_sessions_b = MenuItemBuilder::with_id(
-        "toggle_view_open_sessions",
-        if is_ko {
-            "열린 세션"
-        } else {
-            "Open Sessions"
-        },
-    );
-    if let Some(acc) = to_tauri_accelerator(settings, "toggle_open_sessions", "Ctrl+Shift+L") {
-        view_open_sessions_b = view_open_sessions_b.accelerator(acc);
-    }
-    let view_open_sessions = view_open_sessions_b.build(app)?;
 
     let mut view_quick_commands_b = MenuItemBuilder::with_id(
         "toggle_view_quick_commands",
@@ -278,7 +267,6 @@ pub fn build_app_menu<R: tauri::Runtime>(
         .item(&view_fullscreen)
         .separator()
         .item(&view_bookmarks)
-        .item(&view_open_sessions)
         .item(&view_quick_commands)
         .item(&view_broadcast)
         .item(&open_active_sftp_item)
@@ -414,8 +402,13 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
                 dual_sftp_windows: dashmap::DashMap::new(),
             });
 
-            let menu = build_app_menu(app.handle(), &initial_lang, &initial_settings)?;
-            app.set_menu(menu)?;
+            #[cfg(target_os = "macos")]
+            {
+                let menu = build_app_menu(app.handle(), &initial_lang, &initial_settings)?;
+                app.set_menu(menu)?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (&initial_lang, &initial_settings);
 
             Ok(())
         })
@@ -488,9 +481,6 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             }
             "toggle_view_bookmarks" => {
                 let _ = app.emit("toggle-view-bookmarks", ());
-            }
-            "toggle_view_open_sessions" => {
-                let _ = app.emit("toggle-view-open-sessions", ());
             }
             "toggle_view_quick_commands" => {
                 let _ = app.emit("toggle-view-quick-commands", ());

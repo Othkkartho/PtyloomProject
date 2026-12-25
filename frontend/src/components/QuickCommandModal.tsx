@@ -1,39 +1,45 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
+import { formatQuickFolderOptions } from '../utils/quickCommandTree';
 
 export const QuickCommandModal: React.FC = () => {
   const { t } = useI18n();
   const {
+    settings,
     quickCommandModalOpen,
     editingQuickCommand,
+    quickCommandDefaultFolderId,
     closeQuickCommandModal,
     saveQuickCommand,
   } = useAppStore();
 
   const [label, setLabel] = useState('');
   const [command, setCommand] = useState('');
-  const [group, setGroup] = useState('General');
+  const [folderId, setFolderId] = useState('');
   const [description, setDescription] = useState('');
   const [sendEnter, setSendEnter] = useState(true);
+
+  const folders = settings.quick_command_folders ?? [];
+  const folderOptions = useMemo(() => formatQuickFolderOptions(folders), [folders]);
 
   useEffect(() => {
     if (!quickCommandModalOpen) return;
     if (editingQuickCommand) {
       setLabel(editingQuickCommand.label);
       setCommand(editingQuickCommand.command);
-      setGroup(editingQuickCommand.group || 'General');
+      setFolderId(editingQuickCommand.folder_id ?? '');
       setDescription(editingQuickCommand.description || '');
       setSendEnter(editingQuickCommand.send_enter);
     } else {
       setLabel('');
       setCommand('');
-      setGroup('General');
+      setFolderId(quickCommandDefaultFolderId ?? '');
       setDescription('');
       setSendEnter(true);
     }
-  }, [quickCommandModalOpen, editingQuickCommand]);
+  }, [quickCommandModalOpen, editingQuickCommand, quickCommandDefaultFolderId]);
 
   useEffect(() => {
     if (!quickCommandModalOpen) return;
@@ -49,11 +55,14 @@ export const QuickCommandModal: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!label.trim() || !command) return;
+    const selectedFolder = folderId ? folders.find((f) => f.id === folderId) : null;
     await saveQuickCommand({
       id: editingQuickCommand?.id ?? `qc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       label: label.trim(),
       command,
-      group: group.trim() || 'General',
+      group: selectedFolder ? selectedFolder.name : 'General',
+      folder_id: selectedFolder ? selectedFolder.id : null,
+      sort_order: editingQuickCommand?.sort_order ?? (settings.quick_commands?.length ?? 0),
       description: description.trim(),
       send_enter: sendEnter,
     });
@@ -61,7 +70,11 @@ export const QuickCommandModal: React.FC = () => {
 
   return (
     <div className="modal-backdrop">
-      <form className="modal-card" style={{ width: 'min(480px, 94vw)' }} onSubmit={(e) => void handleSubmit(e)}>
+      <form
+        className="modal-card"
+        style={{ width: 'min(480px, 94vw)' }}
+        onSubmit={(e) => void handleSubmit(e)}
+      >
         <div className="modal-header">
           <span>
             {editingQuickCommand
@@ -103,12 +116,18 @@ export const QuickCommandModal: React.FC = () => {
           </label>
           <div style={{ display: 'flex', gap: 10 }}>
             <label className="form-field" style={{ flex: 1 }}>
-              <span>{t('quickCmdGroupField')}</span>
-              <input
-                type="text"
-                value={group}
-                onChange={(e) => setGroup(e.target.value)}
-              />
+              <span>{t('quickCmdFolderField')}</span>
+              <select
+                value={folderId}
+                onChange={(e) => setFolderId(e.target.value)}
+              >
+                <option value="">{t('quickCmdRootFolderOption')}</option>
+                {folderOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="form-field" style={{ flex: 1 }}>
               <span>{t('quickCmdDescField')}</span>

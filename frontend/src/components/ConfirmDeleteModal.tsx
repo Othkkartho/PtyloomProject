@@ -44,7 +44,8 @@ export const ConfirmDeleteModal: React.FC = () => {
               {t('confirmDeleteBookmarkMsg', { name: pendingDelete.name })}
             </p>
           )}
-          {pendingDelete.kind === 'folder' && (
+          {(pendingDelete.kind === 'folder' ||
+            pendingDelete.kind === 'quick-cmd-folder') && (
             <>
               <p style={{ margin: 0, lineHeight: 1.55 }}>
                 {t('confirmDeleteFolderMsg', { name: pendingDelete.name })}

@@ -4,10 +4,15 @@ export interface ToolbarButtonMeta {
 }
 
 export const TOOLBAR_BUTTON_CATALOG: ToolbarButtonMeta[] = [
+  { id: 'new_local', labelKey: 'toolbarBtnNewLocal' },
   { id: 'session_manager', labelKey: 'toolbarBtnSessionManager' },
   { id: 'quick_connect', labelKey: 'toolbarBtnQuickConnect' },
-  { id: 'new_local', labelKey: 'toolbarBtnNewLocal' },
+  { id: 'disconnect', labelKey: 'toolbarBtnDisconnect' },
+  { id: 'reconnect', labelKey: 'toolbarBtnReconnect' },
   { id: 'open_sftp', labelKey: 'toolbarBtnOpenSftp' },
+  { id: 'search', labelKey: 'toolbarBtnSearch' },
+  { id: 'encoding', labelKey: 'toolbarBtnEncoding' },
+  { id: 'appearance', labelKey: 'toolbarBtnAppearance' },
   { id: 'layout_toggles', labelKey: 'toolbarBtnLayoutToggles' },
   { id: 'fullscreen', labelKey: 'toolbarBtnFullscreen' },
   { id: 'settings', labelKey: 'toolbarBtnSettings' },
@@ -15,9 +20,34 @@ export const TOOLBAR_BUTTON_CATALOG: ToolbarButtonMeta[] = [
   { id: 'about', labelKey: 'toolbarBtnAbout' },
 ];
 
-export const DEFAULT_TOOLBAR_BUTTONS: string[] = TOOLBAR_BUTTON_CATALOG.map((b) => b.id);
+export const LEGACY_V0110_DEFAULT_TOOLBAR_BUTTONS: string[] = [
+  'session_manager',
+  'quick_connect',
+  'new_local',
+  'open_sftp',
+  'layout_toggles',
+  'fullscreen',
+  'settings',
+  'manual',
+  'about',
+];
 
-const VALID_IDS = new Set(DEFAULT_TOOLBAR_BUTTONS);
+export const DEFAULT_TOOLBAR_BUTTONS: string[] = [
+  'new_local',
+  'session_manager',
+  'quick_connect',
+  'disconnect',
+  'reconnect',
+  'open_sftp',
+  'search',
+  'encoding',
+  'appearance',
+  'layout_toggles',
+  'fullscreen',
+  'settings',
+];
+
+const VALID_IDS = new Set(TOOLBAR_BUTTON_CATALOG.map((b) => b.id));
 
 export function resolveVisibleToolbarButtons(configured: string[] | undefined): string[] {
   if (!configured) return [...DEFAULT_TOOLBAR_BUTTONS];
@@ -30,6 +60,13 @@ export function resolveVisibleToolbarButtons(configured: string[] | undefined): 
     }
   }
   return result;
+}
+
+export function isLegacyDefaultToolbar(configured: string[] | undefined): boolean {
+  if (!configured || configured.length !== LEGACY_V0110_DEFAULT_TOOLBAR_BUTTONS.length) {
+    return false;
+  }
+  return configured.every((id, idx) => id === LEGACY_V0110_DEFAULT_TOOLBAR_BUTTONS[idx]);
 }
 
 export function toggleToolbarButton(

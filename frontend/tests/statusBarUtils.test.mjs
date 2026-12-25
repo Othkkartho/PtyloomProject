@@ -44,6 +44,14 @@ test('resolveSessionSecurityStatus classifies encrypted, insecure, local, and di
     root: { type: 'pane', id: 'p5', protocol: 'ssh', status: 'closed' },
   });
   assert.equal(closed.level, 'disconnected');
+
+  const settingsTab = resolveSessionSecurityStatus({
+    kind: 'settings',
+    id: 'tab-settings',
+    title: 'Settings',
+  });
+  assert.equal(settingsTab.level, 'local');
+  assert.equal(settingsTab.detail, 'Settings');
 });
 
 test('traffic formatters render readable units', () => {

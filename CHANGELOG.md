@@ -11,15 +11,16 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 ## [0.11.0] - 2026-12-25
 
 ### Added
-- **Separate Open Sessions Sidebar (`OpenSessionsPanel`, `TabGroupView`, `ActivityBar`, `DockPanels`, `workspaceTree.ts`)**:
-  - Added a dedicated **Open Sessions** sidebar panel (separate from **Session Bookmarks**, `Ctrl+Shift+L`) to view, focus, close, add tabs to, and drag-and-drop sessions across multiple tab groups in a single window.
-  - Added tab context menu actions to move tabs to a new right/bottom group or another existing group, and to close other tabs.
+- **Quick Commands Sidebar with Nested Folders (`QuickCommandPanel`, `QuickCommandModal`, `QuickCommandBar`, `quickCommandTree.ts`)**:
+  - Removed the separate Open Sessions tab-manager sidebar and focused the left sidebar on **Session Bookmarks** and **Quick Commands** (`Ctrl+Shift+Q`).
+  - Added nested folder creation, inline renaming, drag-and-drop moving, cycle prevention, confirmation modal deletion, and automatic migration from legacy flat group names for Quick Commands.
+  - Defaulted **Quick Commands** to the left sidebar (`layout_version: 2`).
 - **Customizable Keybindings (`keybindings.ts`, `SettingsModal`, `db.rs`, `App`, `lib.rs`)**:
   - Added a **Keybindings** settings tab with click-to-record capture, duplicate shortcut rejection (both frontend and SQLite backend), per-action reset/clear, and live Tauri native menu accelerator updates.
 - **IPv6 Support (`net.rs`, `ssh.rs`, `ftp.rs`, `telnet.rs`, `manager.rs`, `sshParser.ts`)**:
   - Added IPv6 literal detection, bracket stripping, `[host]:port` formatting (including zone IDs), bare IPv6 quick-connect parsing, and automatic `EPSV` passive mode for IPv6 FTP connections.
 - **Terminal Enhancements (`terminalRegistry.ts`, `TerminalPane`, `SettingsModal`, `HighlightRulesModal`, `TaskNotificationToasts`)**:
-  - Added **Regex (`.*`)**, **Match Case (`Aa`)**, and **Whole Word (`ab`)** toggles with match counters and validation in terminal search.
+  - Added **Regex (`.*`)** and **Match Case (`Aa`)** toggles placed on the far right, stretched search input with inline match counter/validation, and up/down arrow navigation buttons with a minimum-width layout guard.
   - Added **Column Selection Mode** (`Alt+Drag` or context menu toggle) with rectangular overlay and CJK wide-char extraction.
   - Added **Smart `Ctrl+C` / `Ctrl+V`** copy/paste toggle (copies when selected, sends SIGINT otherwise; universal `Ctrl+Shift+C`/`V` preserved) plus configurable **Copy on Select** and **Right-Click Paste**.
   - Added **Line Height** (`1.0–2.5`) and **Terminal Padding** (`0–40 px`) controls.
@@ -29,11 +30,13 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 - **Appearance & Workspace UX (`TopBar`, `StatusBar`, `QuickCommandBar`, `QuickCommandPanel`, `QuickCommandModal`, `fontUtils.ts`, `toolbarConfig.ts`)**:
   - Added custom **Cursor Color** picker with theme-default reset.
   - Added separate **ASCII** and **Non-ASCII (Korean/CJK)** font selection using `unicode-range: U+0000-007F`.
-  - Added **Quick Commands** managed in a dedicated sidebar panel (mirroring **Session Bookmarks** with search, group filter pills, collapsible groups, and right-click context menu), plus an optional **Quick Command Bar** toggled from the View menu and add/edit modal.
+  - Added an **Xshell-style Two-Tier Menu Bar (`File(F)`, `Edit(E)`, `View(V)`, `Tools(T)`, `Help(H)`)** and grouped compact **Standard Toolbar** (`New Terminal`, `Sessions ▾`, `Quick Connect`, `Disconnect` / `Reconnect`, `SFTP ▾`, `Search`, `Encoding ▾`, `Aa ▾`, layout toggles, fullscreen, and settings). Native OS menu bar is kept on macOS and hidden on Windows/Linux to avoid duplication.
+  - Opened **Settings** as a draggable, splittable workspace **Tab** (`SettingsView`) instead of a blocking modal overlay.
+  - Added optional **Quick Command Bar** toggled from the View menu and add/edit modal.
   - Added **Customizable Toolbar Standard Buttons** (visibility & reorder in both TopBar popover and Settings).
   - Added **Fullscreen View** (`Alt+Enter`, toolbar button, and View menu).
   - Added **Status Bar** (security lock indicator, session info, encoding, dimensions, adaptive delayed-send progress, and real-time Up/Down network traffic counters) toggled via **View > Status Bar** checkmark menu.
-  - Simplified Settings modal by removing noisy inline descriptions and adding hover `(!)` tooltips only where guidance is needed.
+  - Simplified Settings by removing noisy inline descriptions and adding hover `(!)` tooltips only where guidance is needed.
 - **File Transfer & Reliability (`scp.rs`, `modem/`, `manager.rs`, `ModemTransferModal`, `SftpTabView`)**:
   - Added automatic **SFTP → SCP fallback** when a remote SSH server does not support the SFTP subsystem, with an informational banner and `SCP` protocol badge.
   - Added **XMODEM / YMODEM / ZMODEM** send and receive with CRC-16/CRC-32, ZDLE escaping, RAII output interception, progress reporting, cancellation, and ZMODEM auto-detection prompt.

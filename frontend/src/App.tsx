@@ -12,7 +12,6 @@ import { ModemTransferModal } from './components/ModemTransferModal';
 import { QuickCommandBar } from './components/QuickCommandBar';
 import { QuickCommandModal } from './components/QuickCommandModal';
 import { QuickConnectModal } from './components/QuickConnectModal';
-import { SettingsModal } from './components/SettingsModal';
 import { SshPasswordModal } from './components/SshPasswordModal';
 import { StatusBar } from './components/StatusBar';
 import { TaskNotificationToasts } from './components/TaskNotificationToasts';
@@ -145,9 +144,6 @@ export const App: React.FC = () => {
             break;
           case 'toggle-view-bookmarks':
             toggleView('bookmarks');
-            break;
-          case 'toggle-view-open-sessions':
-            toggleView('open_sessions');
             break;
           case 'toggle-view-quick-commands':
             toggleView('quick_commands');
@@ -376,12 +372,6 @@ export const App: React.FC = () => {
         toggleView('bookmarks');
         return;
       }
-      if (matchesShortcut(e, sc.toggle_open_sessions ?? 'Ctrl+Shift+L', isMac)) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleView('open_sessions');
-        return;
-      }
       if (matchesShortcut(e, sc.toggle_broadcast ?? 'Ctrl+Shift+M', isMac)) {
         e.preventDefault();
         e.stopPropagation();
@@ -602,7 +592,6 @@ export const App: React.FC = () => {
 
       <QuickConnectModal />
       <SshPasswordModal />
-      <SettingsModal />
       <AboutModal />
       <UserManualModal />
       <ConfirmCloseModal />

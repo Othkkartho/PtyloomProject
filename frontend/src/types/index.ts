@@ -206,6 +206,13 @@ export interface CustomThemeTemplate {
   cyan: string;
 }
 
+export interface QuickCommandFolder {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  sort_order: number;
+}
+
 export interface QuickCommand {
   id: string;
   label: string;
@@ -213,6 +220,8 @@ export interface QuickCommand {
   send_enter: boolean;
   group: string;
   description: string;
+  folder_id?: string | null;
+  sort_order?: number;
 }
 
 export interface SessionTrafficStats {
@@ -287,6 +296,7 @@ export interface AppSettings {
   show_status_bar?: boolean;
   show_quick_command_bar?: boolean;
   quick_commands?: QuickCommand[];
+  quick_command_folders?: QuickCommandFolder[];
   toolbar_buttons?: string[];
   keepalive_interval_secs: number;
   sftp_default_local_dir: string;
@@ -306,6 +316,7 @@ export interface LayoutState {
   bottom_active_view: DockViewId | null;
   bottom_height: number;
   broadcast_mode: BroadcastMode;
+  layout_version?: number;
 }
 
 export interface SavedPaneNode {
@@ -481,7 +492,6 @@ export type BroadcastMode = 'all' | 'visible' | 'selected';
 export type DockZone = 'left' | 'right' | 'bottom';
 export type DockViewId =
   | 'bookmarks'
-  | 'open_sessions'
   | 'broadcast'
   | 'quick_commands';
 
@@ -540,6 +550,7 @@ export type PendingCloseState =
 export type PendingDeleteState =
   | { kind: 'bookmark'; id: string; name: string }
   | { kind: 'folder'; id: string; name: string; childCount: number }
+  | { kind: 'quick-cmd-folder'; id: string; name: string; childCount: number }
   | {
       kind: 'sftp';
       sessionId: SessionId;
@@ -569,7 +580,6 @@ export type HostMenuEvent =
   | 'toggle-right-sidebar'
   | 'toggle-bottom-panel'
   | 'toggle-view-bookmarks'
-  | 'toggle-view-open-sessions'
   | 'toggle-view-quick-commands'
   | 'toggle-view-broadcast'
   | 'toggle-status-bar'
@@ -635,4 +645,10 @@ export interface ImportedRawFile {
   data_base64: string;
 }
 
-export type TabItem = TerminalTabItem | SftpTabItem;
+export interface SettingsTabItem {
+  kind: 'settings';
+  id: string;
+  title: string;
+}
+
+export type TabItem = TerminalTabItem | SftpTabItem | SettingsTabItem;

@@ -612,7 +612,6 @@ export class TauriTransport implements AppTransport {
       'toggle-right-sidebar',
       'toggle-bottom-panel',
       'toggle-view-bookmarks',
-      'toggle-view-open-sessions',
       'toggle-view-quick-commands',
       'toggle-view-broadcast',
       'toggle-status-bar',

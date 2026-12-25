@@ -2,8 +2,10 @@ import { create } from 'zustand';
 import { getTransport, type AppTransport } from '../transport/factory';
 import {
   applySettingsToAllTerminals,
+  disconnectTerminalSession,
   disposeTerminal,
   focusTerminal,
+  reconnectTerminalSession,
 } from '../utils/terminalRegistry';
 import { reorderTabsList } from '../utils/tabOrder';
 import {
@@ -31,7 +33,6 @@ import {
 import {
   addTabToGroup,
   canDropOnGroup,
-  closeGroupFromWorkspace,
   collectAllTabs,
   collectGroups,
   countTotalTabs,
@@ -45,15 +46,22 @@ import {
   reorderTabInGroup,
   splitGroupWithNewTab,
   splitGroupWithTab,
-  splitTabIntoNewGroup,
   updateWorkspaceSplitRatio,
   type WorkspaceDropZone,
   type WorkspaceGroupNode,
   type WorkspaceSplitTree,
 } from '../utils/workspaceTree';
-import { DEFAULT_TOOLBAR_BUTTONS } from '../utils/toolbarConfig';
+import {
+  DEFAULT_TOOLBAR_BUTTONS,
+  isLegacyDefaultToolbar,
+} from '../utils/toolbarConfig';
 import { DEFAULT_SEARCH_ENGINE_URL } from '../utils/searchEngine';
 import { decodeQuickCommandPayload } from '../utils/quickCommands';
+import {
+  collectQuickFolderSubtreeIds,
+  isDescendantQuickFolder,
+  migrateLegacyQuickCommandGroups,
+} from '../utils/quickCommandTree';
 import { DEFAULT_SHORTCUTS_MAP } from '../utils/keybindings';
 export { canSplitPaneAt, collectPanes };
 import type {
@@ -81,6 +89,7 @@ import type {
   PendingDeleteState,
   ProtocolType,
   QuickCommand,
+  QuickCommandFolder,
   QuickSshModalState,
   QuickSshPromptState,
   SaveFromPaneDraft,
@@ -90,6 +99,7 @@ import type {
   SavedWorkspaceNode,
   SessionConfig,
   SessionId,
+  SettingsTabItem,
   SftpTabItem,
   SplitDirection,
   SplitNode,
@@ -107,15 +117,18 @@ export function isSftpTab(tab: TabItem): tab is SftpTabItem {
   return tab.kind === 'sftp';
 }
 
+export function isSettingsTab(tab: TabItem): tab is SettingsTabItem {
+  return tab.kind === 'settings';
+}
+
 export function isTerminalTab(tab: TabItem): tab is TerminalTabItem {
-  return tab.kind !== 'sftp';
+  return tab.kind !== 'sftp' && tab.kind !== 'settings';
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 const ALL_DOCK_VIEWS: DockViewId[] = [
   'bookmarks',
-  'open_sessions',
   'quick_commands',
   'broadcast',
 ];
@@ -144,6 +157,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   show_status_bar: true,
   show_quick_command_bar: false,
   quick_commands: [],
+  quick_command_folders: [],
   toolbar_buttons: [...DEFAULT_TOOLBAR_BUTTONS],
   keepalive_interval_secs: 0,
   sftp_default_local_dir: '',
@@ -261,6 +275,18 @@ function normalizeSettings(
   mpEnabled: boolean,
   mode?: MasterKeyMode
 ): AppSettings {
+  const migratedQc = migrateLegacyQuickCommandGroups(
+    loaded.quick_command_folders,
+    loaded.quick_commands
+  );
+  const rawToolbar = Array.isArray(loaded.toolbar_buttons)
+    ? loaded.toolbar_buttons.filter((id) => id !== 'quick_commands')
+    : undefined;
+  const resolvedToolbar =
+    !rawToolbar || isLegacyDefaultToolbar(rawToolbar)
+      ? [...DEFAULT_TOOLBAR_BUTTONS]
+      : rawToolbar;
+
   return {
     ...DEFAULT_SETTINGS,
     ...loaded,
@@ -288,12 +314,9 @@ function normalizeSettings(
     task_progress_enabled: loaded.task_progress_enabled ?? true,
     show_status_bar: loaded.show_status_bar ?? true,
     show_quick_command_bar: loaded.show_quick_command_bar ?? false,
-    quick_commands: Array.isArray(loaded.quick_commands)
-      ? loaded.quick_commands
-      : [],
-    toolbar_buttons: Array.isArray(loaded.toolbar_buttons)
-      ? loaded.toolbar_buttons.filter((id) => id !== 'quick_commands')
-      : [...DEFAULT_TOOLBAR_BUTTONS],
+    quick_commands: migratedQc.commands,
+    quick_command_folders: migratedQc.folders,
+    toolbar_buttons: resolvedToolbar,
     keepalive_interval_secs: Math.max(
       0,
       Number(loaded.keepalive_interval_secs ?? 0) || 0
@@ -380,8 +403,10 @@ function normalizeLayoutState(raw?: Partial<LayoutState>): {
 
   const viewZone: Record<DockViewId, DockZone> = {
     bookmarks: validZone(raw?.view_zone?.bookmarks, 'left'),
-    open_sessions: validZone(raw?.view_zone?.open_sessions, 'left'),
-    quick_commands: validZone(raw?.view_zone?.quick_commands, 'left'),
+    quick_commands:
+      (raw?.layout_version ?? 0) < 2
+        ? 'left'
+        : validZone(raw?.view_zone?.quick_commands, 'left'),
     broadcast: validZone(raw?.view_zone?.broadcast, 'bottom'),
   };
 
@@ -623,6 +648,7 @@ interface AppState {
   keybindCapturing: boolean;
   quickCommandModalOpen: boolean;
   editingQuickCommand: QuickCommand | null;
+  quickCommandDefaultFolderId: string | null;
   delayedSendProgress: DelayedSendProgressEvent | null;
   modemModalState: {
     sessionId: SessionId;
@@ -707,11 +733,22 @@ interface AppState {
   toggleFullscreen: () => Promise<void>;
   toggleStatusBar: () => Promise<void>;
   toggleQuickCommandBar: () => Promise<void>;
-  openQuickCommandModal: (cmd?: QuickCommand | null) => void;
+  openQuickCommandModal: (
+    cmd?: QuickCommand | null,
+    defaultFolderId?: string | null
+  ) => void;
   closeQuickCommandModal: () => void;
   saveQuickCommand: (cmd: QuickCommand) => Promise<void>;
   deleteQuickCommand: (id: string) => Promise<void>;
+  saveQuickCommandFolder: (folder: QuickCommandFolder) => Promise<void>;
+  renameQuickCommandFolder: (id: string, name: string) => Promise<void>;
+  requestDeleteQuickCommandFolder: (folder: QuickCommandFolder) => void;
+  moveQuickCommand: (commandId: string, targetFolderId: string | null) => Promise<void>;
+  moveQuickCommandFolder: (folderId: string, targetParentId: string | null) => Promise<void>;
   runQuickCommand: (cmd: QuickCommand, targetMode?: 'focused' | 'broadcast') => Promise<number>;
+  disconnectActiveSession: () => void;
+  reconnectActiveSession: () => void;
+  openSettingsTab: () => void;
   setDelayedSendProgress: (ev: DelayedSendProgressEvent | null) => void;
   openModemModal: (state: {
     sessionId: SessionId;
@@ -721,10 +758,6 @@ interface AppState {
   }) => void;
   closeModemModal: () => void;
   setModemProgress: (ev: ModemTransferProgressEvent | null) => void;
-  moveTabToNewGroup: (tabId: string, zone: 'right' | 'bottom') => void;
-  moveTabToExistingGroup: (tabId: string, targetGroupId: string) => void;
-  closeGroup: (groupId: string) => void;
-  focusSessionTab: (groupId: string, tabId: string) => void;
   setPaneEncoding: (paneId: string, encoding: string) => Promise<void>;
   linkPaneToBookmark: (paneId: string, bookmarkId: string) => void;
   resetSavedSessions: () => Promise<void>;
@@ -906,6 +939,7 @@ function buildWorkspaceSnapshot(state: AppState): WorkspaceState {
       bottom_active_view: state.bottomActiveView,
       bottom_height: Math.round(state.bottomHeight),
       broadcast_mode: state.broadcastMode,
+      layout_version: 2,
     },
     tabs: terminalTabs.map((t): SavedTabItem => ({
       id: t.id,
@@ -1294,7 +1328,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
 
     viewZone: {
       bookmarks: 'left',
-      open_sessions: 'left',
       quick_commands: 'left',
       broadcast: 'bottom',
     },
@@ -1327,6 +1360,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     keybindCapturing: false,
     quickCommandModalOpen: false,
     editingQuickCommand: null,
+    quickCommandDefaultFolderId: null,
     delayedSendProgress: null,
     modemModalState: null,
     modemProgress: null,
@@ -1784,8 +1818,14 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       }
 
       const remaining = tabs.filter((t) => t.id !== tabId);
+      const closingSettings = Boolean(target && isSettingsTab(target));
       if (remaining.length === 0) {
-        set({ tabs: [], activeTabId: null, activePaneId: null });
+        set({
+          tabs: [],
+          activeTabId: null,
+          activePaneId: null,
+          ...(closingSettings ? { settingsOpen: false } : {}),
+        });
         scheduleSaveWorkspaceState();
         return;
       }
@@ -1799,6 +1839,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         activePaneId: isTerminalTab(nextActiveTab)
           ? firstPane(nextActiveTab.root).id
           : null,
+        ...(closingSettings ? { settingsOpen: false } : {}),
       });
       scheduleSaveWorkspaceState();
     },
@@ -1901,7 +1942,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       if (
         s.pendingClose ||
         s.pendingDelete ||
-        s.settingsOpen ||
         s.aboutOpen ||
         s.manualOpen ||
         s.quickConnectOpen ||
@@ -2187,11 +2227,19 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       });
     },
 
-    openQuickCommandModal: (cmd = null) =>
-      set({ quickCommandModalOpen: true, editingQuickCommand: cmd }),
+    openQuickCommandModal: (cmd = null, defaultFolderId = null) =>
+      set({
+        quickCommandModalOpen: true,
+        editingQuickCommand: cmd,
+        quickCommandDefaultFolderId: cmd ? cmd.folder_id ?? null : defaultFolderId,
+      }),
 
     closeQuickCommandModal: () =>
-      set({ quickCommandModalOpen: false, editingQuickCommand: null }),
+      set({
+        quickCommandModalOpen: false,
+        editingQuickCommand: null,
+        quickCommandDefaultFolderId: null,
+      }),
 
     saveQuickCommand: async (cmd) => {
       const current = get().settings;
@@ -2201,13 +2249,97 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         ? list.map((c) => (c.id === cmd.id ? cmd : c))
         : [...list, cmd];
       await get().updateSettings({ ...current, quick_commands: next });
-      set({ quickCommandModalOpen: false, editingQuickCommand: null });
+      set({
+        quickCommandModalOpen: false,
+        editingQuickCommand: null,
+        quickCommandDefaultFolderId: null,
+      });
     },
 
     deleteQuickCommand: async (id) => {
       const current = get().settings;
       const next = (current.quick_commands ?? []).filter((c) => c.id !== id);
       await get().updateSettings({ ...current, quick_commands: next });
+    },
+
+    saveQuickCommandFolder: async (folder) => {
+      const current = get().settings;
+      const folders = current.quick_command_folders ?? [];
+      const exists = folders.some((f) => f.id === folder.id);
+      const nextFolders = exists
+        ? folders.map((f) => (f.id === folder.id ? folder : f))
+        : [...folders, folder];
+      await get().updateSettings({
+        ...current,
+        quick_command_folders: nextFolders,
+      });
+    },
+
+    renameQuickCommandFolder: async (id, name) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const current = get().settings;
+      const nextFolders = (current.quick_command_folders ?? []).map((f) =>
+        f.id === id ? { ...f, name: trimmed } : f
+      );
+      const nextCommands = (current.quick_commands ?? []).map((c) =>
+        c.folder_id === id ? { ...c, group: trimmed } : c
+      );
+      await get().updateSettings({
+        ...current,
+        quick_command_folders: nextFolders,
+        quick_commands: nextCommands,
+      });
+    },
+
+    requestDeleteQuickCommandFolder: (folder) => {
+      const current = get().settings;
+      const folders = current.quick_command_folders ?? [];
+      const commands = current.quick_commands ?? [];
+      const subtreeIds = collectQuickFolderSubtreeIds(folders, folder.id);
+      const childFolderCount = Math.max(0, subtreeIds.size - 1);
+      const childCmdCount = commands.filter(
+        (c) => c.folder_id && subtreeIds.has(c.folder_id)
+      ).length;
+      set({
+        pendingDelete: {
+          kind: 'quick-cmd-folder',
+          id: folder.id,
+          name: folder.name,
+          childCount: childFolderCount + childCmdCount,
+        },
+      });
+    },
+
+    moveQuickCommand: async (commandId, targetFolderId) => {
+      const current = get().settings;
+      const folders = current.quick_command_folders ?? [];
+      const targetFolder = targetFolderId
+        ? folders.find((f) => f.id === targetFolderId)
+        : null;
+      const nextCommands = (current.quick_commands ?? []).map((c) =>
+        c.id === commandId
+          ? {
+              ...c,
+              folder_id: targetFolder ? targetFolder.id : null,
+              group: targetFolder ? targetFolder.name : 'General',
+            }
+          : c
+      );
+      await get().updateSettings({ ...current, quick_commands: nextCommands });
+    },
+
+    moveQuickCommandFolder: async (folderId, targetParentId) => {
+      const current = get().settings;
+      const folders = current.quick_command_folders ?? [];
+      if (isDescendantQuickFolder(folders, folderId, targetParentId)) return;
+      const nextFolders = folders.map((f) =>
+        f.id === folderId ? { ...f, parent_id: targetParentId ?? null } : f
+      );
+      await get().updateSettings({
+        ...current,
+        quick_command_folders: nextFolders,
+      });
     },
 
     runQuickCommand: async (cmd, targetMode = 'focused') => {
@@ -2226,6 +2358,71 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       return 1;
     },
 
+    disconnectActiveSession: () => {
+      const { tabs, activeTabId, getActivePane, transport } = get();
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab) return;
+      if (isSftpTab(tab)) {
+        if (tab.sessionId !== null) {
+          void transport.close(tab.sessionId).catch(() => {});
+        }
+        set((s) => ({
+          tabs: s.tabs.map((t): TabItem =>
+            t.id === tab.id && isSftpTab(t)
+              ? { ...t, sessionId: null, status: 'closed' as const }
+              : t
+          ),
+        }));
+        return;
+      }
+      const pane = getActivePane();
+      if (pane) {
+        disconnectTerminalSession(pane.id);
+      }
+    },
+
+    reconnectActiveSession: () => {
+      const { tabs, activeTabId, getActivePane, reconnectSftpTab } = get();
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab) return;
+      if (isSftpTab(tab)) {
+        void reconnectSftpTab(tab.id);
+        return;
+      }
+      const pane = getActivePane();
+      if (pane) {
+        reconnectTerminalSession(pane.id);
+      }
+    },
+
+    openSettingsTab: () => {
+      const { tabs, workspaceTree } = get();
+      const existing = tabs.find(isSettingsTab);
+      if (existing) {
+        const owner = workspaceTree
+          ? findGroupContainingTab(workspaceTree, existing.id)
+          : null;
+        if (owner) {
+          get().setActiveSessionTab(owner.id, existing.id);
+        } else {
+          set({ activeTabId: existing.id, activePaneId: null });
+        }
+        set({ settingsOpen: true });
+        return;
+      }
+      const newTab: SettingsTabItem = {
+        kind: 'settings',
+        id: 'tab-settings',
+        title: 'Settings',
+      };
+      set({
+        tabs: [...tabs, newTab],
+        activeTabId: newTab.id,
+        activePaneId: null,
+        settingsOpen: true,
+      });
+    },
+
     setDelayedSendProgress: (ev) => set({ delayedSendProgress: ev }),
 
     openModemModal: (state) => set({ modemModalState: state }),
@@ -2233,76 +2430,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     closeModemModal: () => set({ modemModalState: null, modemProgress: null }),
 
     setModemProgress: (ev) => set({ modemProgress: ev }),
-
-    moveTabToNewGroup: (tabId, zone) => {
-      set((s) => {
-        if (!s.workspaceTree || countTotalTabs(s.workspaceTree) <= 1) return s;
-        const nextTree = splitTabIntoNewGroup(
-          s.workspaceTree,
-          tabId,
-          zone,
-          () => `split-${uid()}`,
-          () => `group-${uid()}`
-        );
-        const group = findGroupContainingTab(nextTree, tabId);
-        return {
-          workspaceTree: nextTree,
-          activeGroupId: group?.id ?? s.activeGroupId,
-          activeTabId: tabId,
-        };
-      });
-    },
-
-    moveTabToExistingGroup: (tabId, targetGroupId) => {
-      set((s) => {
-        if (!s.workspaceTree) return s;
-        const nextTree = moveTabToGroup(s.workspaceTree, tabId, targetGroupId);
-        return {
-          workspaceTree: nextTree,
-          activeGroupId: targetGroupId,
-          activeTabId: tabId,
-        };
-      });
-    },
-
-    closeGroup: (groupId) => {
-      const { workspaceTree } = get();
-      if (!workspaceTree) return;
-      const group = findGroup(workspaceTree, groupId);
-      if (!group) return;
-      for (const tab of group.tabs) {
-        if (isTerminalTab(tab)) {
-          for (const pane of collectPanes(tab.root)) {
-            disposeTerminal(pane.id);
-          }
-        } else if (tab.sessionId !== null) {
-          void get().transport.close(tab.sessionId).catch(() => {});
-        }
-      }
-      const nextTree = closeGroupFromWorkspace(workspaceTree, groupId);
-      const nextTabs = collectAllTabs(nextTree);
-      const nextGroup = nextTree ? firstGroup(nextTree) : null;
-      const nextActiveTabId = nextGroup?.activeTabId ?? nextTabs[0]?.id ?? null;
-      const nextActiveTab = nextTabs.find((t) => t.id === nextActiveTabId);
-      set({
-        workspaceTree: nextTree,
-        tabs: nextTabs,
-        activeGroupId: nextGroup?.id ?? null,
-        activeTabId: nextActiveTabId,
-        activePaneId:
-          nextActiveTab && isTerminalTab(nextActiveTab)
-            ? firstPane(nextActiveTab.root).id
-            : null,
-      });
-    },
-
-    focusSessionTab: (groupId, tabId) => {
-      get().setActiveSessionTab(groupId, tabId);
-      const tab = get().tabs.find((t) => t.id === tabId);
-      if (tab && isTerminalTab(tab)) {
-        focusTerminal(firstPane(tab.root).id);
-      }
-    },
 
     setPaneEncoding: async (paneId, encoding) => {
       let targetSessionId: SessionId | null = null;
@@ -2875,7 +3002,18 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       return targets.length;
     },
 
-    setSettingsOpen: (open) => set({ settingsOpen: open }),
+    setSettingsOpen: (open) => {
+      if (open) {
+        get().openSettingsTab();
+      } else {
+        const existing = get().tabs.find(isSettingsTab);
+        if (existing) {
+          get().closeTab(existing.id);
+        } else {
+          set({ settingsOpen: false });
+        }
+      }
+    },
     setAboutOpen: (open) => set({ aboutOpen: open }),
     openManual: (sectionId) =>
       set((s) => ({
@@ -3431,6 +3569,19 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         await get().removeBookmark(pending.id);
       } else if (pending.kind === 'folder') {
         await get().removeFolder(pending.id);
+      } else if (pending.kind === 'quick-cmd-folder') {
+        const current = get().settings;
+        const folders = current.quick_command_folders ?? [];
+        const subtreeIds = collectQuickFolderSubtreeIds(folders, pending.id);
+        const nextFolders = folders.filter((f) => !subtreeIds.has(f.id));
+        const nextCommands = (current.quick_commands ?? []).filter(
+          (c) => !c.folder_id || !subtreeIds.has(c.folder_id)
+        );
+        await get().updateSettings({
+          ...current,
+          quick_command_folders: nextFolders,
+          quick_commands: nextCommands,
+        });
       } else if (pending.kind === 'local-fs') {
         const items = pending.items ?? [
           { path: pending.path, name: pending.name, isDir: pending.isDir },

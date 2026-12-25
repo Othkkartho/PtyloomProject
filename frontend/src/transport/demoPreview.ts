@@ -182,6 +182,43 @@ export class DemoPreviewTransport implements AppTransport {
     language: 'ko',
     copy_on_select: true,
     right_click_paste: true,
+    quick_command_folders: [
+      { id: 'qcf-server', parent_id: null, name: 'Server', sort_order: 0 },
+      { id: 'qcf-docker', parent_id: 'qcf-server', name: 'Docker', sort_order: 0 },
+      { id: 'qcf-k8s', parent_id: null, name: 'Kubernetes', sort_order: 1 },
+    ],
+    quick_commands: [
+      {
+        id: 'qc-disk',
+        label: 'Check Disk',
+        command: 'df -h',
+        send_enter: true,
+        group: 'Server',
+        folder_id: 'qcf-server',
+        sort_order: 0,
+        description: 'Show filesystem disk space usage',
+      },
+      {
+        id: 'qc-docker-ps',
+        label: 'Docker PS',
+        command: 'docker ps --format "table {{.Names}}\\t{{.Status}}"',
+        send_enter: true,
+        group: 'Docker',
+        folder_id: 'qcf-docker',
+        sort_order: 0,
+        description: 'List running containers',
+      },
+      {
+        id: 'qc-k8s-pods',
+        label: 'Get Pods',
+        command: 'kubectl get pods -A',
+        send_enter: true,
+        group: 'Kubernetes',
+        folder_id: 'qcf-k8s',
+        sort_order: 0,
+        description: 'List pods across all namespaces',
+      },
+    ],
     keepalive_interval_secs: 30,
     sftp_default_local_dir: '',
     custom_themes: [],
@@ -387,7 +424,6 @@ export class DemoPreviewTransport implements AppTransport {
       layout: {
         view_zone: {
           bookmarks: 'left',
-          open_sessions: 'left',
           quick_commands: 'left',
           broadcast: 'bottom',
         },
@@ -401,6 +437,7 @@ export class DemoPreviewTransport implements AppTransport {
         bottom_active_view: 'broadcast',
         bottom_height: 150,
         broadcast_mode: 'visible',
+        layout_version: 2,
       },
       tabs: [
         {

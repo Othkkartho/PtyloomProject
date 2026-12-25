@@ -3,6 +3,8 @@ import '@xterm/xterm/css/xterm.css';
 import {
   BookmarkPlus,
   Check,
+  ChevronDown,
+  ChevronUp,
   Columns,
   Copy,
   ClipboardPaste,
@@ -99,7 +101,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const [searchText, setSearchText] = useState('');
   const [searchRegex, setSearchRegex] = useState(false);
   const [searchCase, setSearchCase] = useState(false);
-  const [searchWholeWord, setSearchWholeWord] = useState(false);
   const [searchInvalidRegex, setSearchInvalidRegex] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchResultsInfo>({
     resultIndex: -1,
@@ -264,12 +265,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const runSearch = (
     query: string,
     direction: 'next' | 'prev',
-    override?: { regex?: boolean; caseSensitive?: boolean; wholeWord?: boolean }
+    override?: { regex?: boolean; caseSensitive?: boolean }
   ) => {
     const res = searchTerminal(pane.id, query, direction, {
       regex: override?.regex ?? searchRegex,
       caseSensitive: override?.caseSensitive ?? searchCase,
-      wholeWord: override?.wholeWord ?? searchWholeWord,
     });
     setSearchInvalidRegex(!res.valid);
   };
@@ -525,85 +525,100 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
       {isSearchOpen && (
         <div className="pane-search-bar">
-          <input
-            type="text"
-            placeholder={t('searchPlaceholder')}
-            value={searchText}
-            className={searchInvalidRegex ? 'input-error' : undefined}
-            autoFocus
-            onChange={(e) => {
-              const val = e.target.value;
-              setSearchText(val);
-              runSearch(val, 'next');
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && searchText) {
-                runSearch(searchText, e.shiftKey ? 'prev' : 'next');
-              } else if (e.key === 'Escape') {
-                toggleSearchPane(null);
-              }
-            }}
-          />
-          <button
-            type="button"
-            className={`search-flag-btn ${searchRegex ? 'active' : ''}`}
-            title={t('searchRegexTooltip')}
-            onClick={() => {
-              const next = !searchRegex;
-              setSearchRegex(next);
-              runSearch(searchText, 'next', { regex: next });
-            }}
-          >
-            .*
-          </button>
-          <button
-            type="button"
-            className={`search-flag-btn ${searchCase ? 'active' : ''}`}
-            title={t('searchCaseTooltip')}
-            onClick={() => {
-              const next = !searchCase;
-              setSearchCase(next);
-              runSearch(searchText, 'next', { caseSensitive: next });
-            }}
-          >
-            Aa
-          </button>
-          <button
-            type="button"
-            className={`search-flag-btn ${searchWholeWord ? 'active' : ''}`}
-            title={t('searchWholeWordTooltip')}
-            onClick={() => {
-              const next = !searchWholeWord;
-              setSearchWholeWord(next);
-              runSearch(searchText, 'next', { wholeWord: next });
-            }}
-          >
-            ab
-          </button>
-          {searchInvalidRegex ? (
-            <span className="search-count-badge error">{t('searchInvalidRegex')}</span>
-          ) : searchText && searchResults.resultCount > 0 ? (
-            <span className="search-count-badge">
-              {searchResults.resultIndex + 1} / {searchResults.resultCount}
-            </span>
-          ) : null}
-          <button
-            className="btn-secondary"
-            style={{ padding: '4px 8px' }}
-            onClick={() => runSearch(searchText, 'prev')}
-          >
-            {t('searchPrev')}
-          </button>
-          <button
-            className="btn-secondary"
-            style={{ padding: '4px 8px' }}
-            onClick={() => runSearch(searchText, 'next')}
-          >
-            {t('searchNext')}
-          </button>
-          <button className="icon-btn" onClick={() => toggleSearchPane(null)}>
-            <X size={13} />
-          </button>
+          <div className="pane-search-inner">
+            <div
+              className={`pane-search-input-wrap ${
+                searchInvalidRegex ? 'input-error' : ''
+              }`}
+            >
+              <Search size={13} className="pane-search-lead-icon" aria-hidden="true" />
+              <input
+                type="text"
+                className="pane-search-input"
+                placeholder={t('searchPlaceholder')}
+                value={searchText}
+                autoFocus
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearchText(val);
+                  runSearch(val, 'next');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && searchText) {
+                    runSearch(searchText, e.shiftKey ? 'prev' : 'next');
+                  } else if (e.key === 'Escape') {
+                    toggleSearchPane(null);
+                  }
+                }}
+              />
+              {searchInvalidRegex ? (
+                <span className="search-count-badge error">
+                  {t('searchInvalidRegex')}
+                </span>
+              ) : searchText && searchResults.resultCount > 0 ? (
+                <span className="search-count-badge">
+                  {searchResults.resultIndex + 1} / {searchResults.resultCount}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="pane-search-controls">
+              <button
+                type="button"
+                className="icon-btn pane-search-nav-btn"
+                title={t('searchPrev')}
+                aria-label={t('searchPrev')}
+                onClick={() => runSearch(searchText, 'prev')}
+              >
+                <ChevronUp size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn pane-search-nav-btn"
+                title={t('searchNext')}
+                aria-label={t('searchNext')}
+                onClick={() => runSearch(searchText, 'next')}
+              >
+                <ChevronDown size={15} />
+              </button>
+              <span className="pane-search-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className={`search-flag-btn ${searchCase ? 'active' : ''}`}
+                title={t('searchCaseTooltip')}
+                aria-pressed={searchCase}
+                onClick={() => {
+                  const next = !searchCase;
+                  setSearchCase(next);
+                  runSearch(searchText, 'next', { caseSensitive: next });
+                }}
+              >
+                Aa
+              </button>
+              <button
+                type="button"
+                className={`search-flag-btn ${searchRegex ? 'active' : ''}`}
+                title={t('searchRegexTooltip')}
+                aria-pressed={searchRegex}
+                onClick={() => {
+                  const next = !searchRegex;
+                  setSearchRegex(next);
+                  runSearch(searchText, 'next', { regex: next });
+                }}
+              >
+                .*
+              </button>
+              <button
+                type="button"
+                className="icon-btn pane-search-close-btn"
+                title={t('close')}
+                aria-label={t('close')}
+                onClick={() => toggleSearchPane(null)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

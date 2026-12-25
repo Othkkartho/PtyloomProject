@@ -17,7 +17,6 @@ export const SHORTCUT_ACTIONS: ShortcutActionMeta[] = [
   { id: 'open_sftp', labelKey: 'shortcutOpenSftp', defaultBinding: 'Ctrl+Shift+S' },
   { id: 'search_terminal', labelKey: 'shortcutSearchTerminal', defaultBinding: 'Ctrl+Shift+F' },
   { id: 'toggle_bookmarks', labelKey: 'shortcutToggleBookmarks', defaultBinding: 'Ctrl+Shift+B' },
-  { id: 'toggle_open_sessions', labelKey: 'shortcutToggleOpenSessions', defaultBinding: 'Ctrl+Shift+L' },
   { id: 'toggle_broadcast', labelKey: 'shortcutToggleBroadcast', defaultBinding: 'Ctrl+Shift+M' },
   { id: 'toggle_quick_commands', labelKey: 'shortcutToggleQuickCommands', defaultBinding: 'Ctrl+Shift+Q' },
   { id: 'toggle_left_sidebar', labelKey: 'shortcutToggleLeftSidebar', defaultBinding: 'Ctrl+B' },

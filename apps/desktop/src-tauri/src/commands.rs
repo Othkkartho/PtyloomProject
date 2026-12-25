@@ -437,6 +437,7 @@ pub fn save_settings(
     state
         .sessions
         .set_global_keepalive(settings.keepalive_interval_secs);
+    #[cfg(target_os = "macos")]
     if let Ok(menu) = crate::build_app_menu(&app, &settings.language, &settings) {
         let _ = app.set_menu(menu);
     }
