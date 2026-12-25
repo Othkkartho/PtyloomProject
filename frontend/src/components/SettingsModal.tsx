@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowDown,
-  ArrowUp,
   CircleAlert,
   Download,
   FolderOpen,
@@ -28,13 +26,6 @@ import {
 } from '../utils/keybindings';
 import { isMacPlatform } from '../utils/platform';
 import { SEARCH_ENGINE_PRESETS } from '../utils/searchEngine';
-import {
-  DEFAULT_TOOLBAR_BUTTONS,
-  TOOLBAR_BUTTON_CATALOG,
-  moveToolbarButton,
-  resolveVisibleToolbarButtons,
-  toggleToolbarButton,
-} from '../utils/toolbarConfig';
 import { useI18n, type MessageKey } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import {
@@ -261,13 +252,6 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
     titleKey: 'fieldCursorColor',
     descKey: 'fieldCursorColorDesc',
     keywords: ['cursor', 'color', '커서', '색'],
-  },
-  {
-    id: 'toolbar-buttons',
-    category: 'appearance',
-    titleKey: 'fieldToolbarButtons',
-    descKey: 'fieldToolbarButtonsDesc',
-    keywords: ['toolbar', 'button', '도구 모음', '표준 단추'],
   },
   {
     id: 'status-bar',
@@ -1447,102 +1431,6 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
                           })
                         }
                       />
-                    </div>
-                  </div>
-
-                  <div
-                    id="setting-item-toolbar-buttons"
-                    className={`obsidian-setting-row vertical ${
-                      highlightedSettingId === 'toolbar-buttons' ? 'highlighted' : ''
-                    }`}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div className="obsidian-setting-info">
-                        <div className="obsidian-setting-name">{t('fieldToolbarButtons')}</div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        style={{ padding: '4px 8px', fontSize: 11 }}
-                        onClick={() =>
-                          setDraft({ ...draft, toolbar_buttons: [...DEFAULT_TOOLBAR_BUTTONS] })
-                        }
-                      >
-                        {t('toolbarResetBtn')}
-                      </button>
-                    </div>
-                    <div className="toolbar-settings-list">
-                      {(() => {
-                        const visible = resolveVisibleToolbarButtons(draft.toolbar_buttons);
-                        const ordered = [
-                          ...visible
-                            .map((id) => TOOLBAR_BUTTON_CATALOG.find((b) => b.id === id))
-                            .filter((b): b is NonNullable<typeof b> => Boolean(b)),
-                          ...TOOLBAR_BUTTON_CATALOG.filter((b) => !visible.includes(b.id)),
-                        ];
-                        return ordered.map((item) => {
-                          const checked = visible.includes(item.id);
-                          const idx = visible.indexOf(item.id);
-                          return (
-                            <div key={item.id} className="toolbar-customize-row">
-                              <label className="toolbar-customize-label">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() =>
-                                    setDraft({
-                                      ...draft,
-                                      toolbar_buttons: toggleToolbarButton(
-                                        draft.toolbar_buttons,
-                                        item.id
-                                      ),
-                                    })
-                                  }
-                                />
-                                <span>{t(item.labelKey as MessageKey)}</span>
-                              </label>
-                              {checked && (
-                                <div className="toolbar-customize-order">
-                                  <button
-                                    type="button"
-                                    className="icon-btn"
-                                    disabled={idx <= 0}
-                                    onClick={() =>
-                                      setDraft({
-                                        ...draft,
-                                        toolbar_buttons: moveToolbarButton(
-                                          draft.toolbar_buttons,
-                                          item.id,
-                                          -1
-                                        ),
-                                      })
-                                    }
-                                  >
-                                    <ArrowUp size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="icon-btn"
-                                    disabled={idx >= visible.length - 1}
-                                    onClick={() =>
-                                      setDraft({
-                                        ...draft,
-                                        toolbar_buttons: moveToolbarButton(
-                                          draft.toolbar_buttons,
-                                          item.id,
-                                          1
-                                        ),
-                                      })
-                                    }
-                                  >
-                                    <ArrowDown size={12} />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        });
-                      })()}
                     </div>
                   </div>
 

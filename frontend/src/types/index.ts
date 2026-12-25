@@ -297,7 +297,6 @@ export interface AppSettings {
   show_quick_command_bar?: boolean;
   quick_commands?: QuickCommand[];
   quick_command_folders?: QuickCommandFolder[];
-  toolbar_buttons?: string[];
   keepalive_interval_secs: number;
   sftp_default_local_dir: string;
   custom_themes: CustomThemeTemplate[];

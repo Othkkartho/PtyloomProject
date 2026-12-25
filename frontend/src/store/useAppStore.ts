@@ -51,10 +51,6 @@ import {
   type WorkspaceGroupNode,
   type WorkspaceSplitTree,
 } from '../utils/workspaceTree';
-import {
-  DEFAULT_TOOLBAR_BUTTONS,
-  isLegacyDefaultToolbar,
-} from '../utils/toolbarConfig';
 import { DEFAULT_SEARCH_ENGINE_URL } from '../utils/searchEngine';
 import { decodeQuickCommandPayload } from '../utils/quickCommands';
 import {
@@ -158,7 +154,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   show_quick_command_bar: false,
   quick_commands: [],
   quick_command_folders: [],
-  toolbar_buttons: [...DEFAULT_TOOLBAR_BUTTONS],
   keepalive_interval_secs: 0,
   sftp_default_local_dir: '',
   custom_themes: [],
@@ -279,13 +274,6 @@ function normalizeSettings(
     loaded.quick_command_folders,
     loaded.quick_commands
   );
-  const rawToolbar = Array.isArray(loaded.toolbar_buttons)
-    ? loaded.toolbar_buttons.filter((id) => id !== 'quick_commands')
-    : undefined;
-  const resolvedToolbar =
-    !rawToolbar || isLegacyDefaultToolbar(rawToolbar)
-      ? [...DEFAULT_TOOLBAR_BUTTONS]
-      : rawToolbar;
 
   return {
     ...DEFAULT_SETTINGS,
@@ -316,7 +304,6 @@ function normalizeSettings(
     show_quick_command_bar: loaded.show_quick_command_bar ?? false,
     quick_commands: migratedQc.commands,
     quick_command_folders: migratedQc.folders,
-    toolbar_buttons: resolvedToolbar,
     keepalive_interval_secs: Math.max(
       0,
       Number(loaded.keepalive_interval_secs ?? 0) || 0

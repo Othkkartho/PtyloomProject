@@ -195,7 +195,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
           'Settings Workspace Tab: Settings opens as a draggable tab you can reorder or split beside live terminals.',
           'Custom Keybindings: Customize any shortcut in Settings -> Keybindings. Duplicate bindings are prevented automatically.',
           'Terminal Controls: Stretched search bar with up/down arrows and far-right Aa (Case) & .* (Regex) toggles; Alt+Drag (or context menu) for column selection; smart Ctrl+C/V copy & paste; web search engine lookup; always-on color emoji, right-click paste, and adaptive delayed send; ligatures; line height and padding.',
-          'Appearance & Monitoring: Separate ASCII and non-ASCII fonts, custom cursor color, customizable toolbar standard buttons, Fullscreen (Alt+Enter), Status Bar (lock + live Up/Down traffic, toggled in View > Status Bar), and tab-top task progress bars with completion alerts.',
+          'Appearance & Monitoring: Separate ASCII and non-ASCII fonts, custom cursor color, Fullscreen (Alt+Enter), Status Bar (lock + live Up/Down traffic, toggled in View > Status Bar), and tab-top task progress bars with completion alerts.',
         ],
       },
       {
@@ -384,7 +384,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
           '설정 탭 지원: 설정이 모달 대신 워크스페이스 탭으로 열려 원하는 위치로 드래그 이동하거나 터미널과 나란히 분할해 사용할 수 있습니다.',
           '사용자 지정 키 매핑: 설정 -> 단축키 탭에서 단축키를 자유롭게 변경할 수 있으며 중복 지정은 자동으로 차단됩니다.',
           '터미널 기능: 넓어진 검색 바(위/아래 화살표 이동 및 우측 끝 Aa/.* 토글), Alt+드래그 컬럼 선택, 스마트 Ctrl+C/V 복사·붙여넣기, 선택 텍스트 웹 검색 엔진, 기본 활성화된 컬러 이모지·우클릭 붙여넣기·자동 지연 전송, 합자, 줄 간격 및 여백 설정을 지원합니다.',
-          '모양 및 모니터링: ASCII/비ASCII 별도 글꼴, 커서 색 변경, 도구 모음 표준 단추 사용자 지정, 전체 화면 보기(Alt+Enter), 상태 표시줄(보안 자물쇠·실시간 Up/Down 트래픽, [보기]>[상태 표시줄]), 탭 상단 작업 진행률 표시줄 및 완료 알림을 지원합니다.',
+          '모양 및 모니터링: ASCII/비ASCII 별도 글꼴, 커서 색 변경, 전체 화면 보기(Alt+Enter), 상태 표시줄(보안 자물쇠·실시간 Up/Down 트래픽, [보기]>[상태 표시줄]), 탭 상단 작업 진행률 표시줄 및 완료 알림을 지원합니다.',
         ],
       },
       {

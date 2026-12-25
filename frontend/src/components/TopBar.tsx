@@ -1,7 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   BookOpen,
   Check,
   ChevronDown,
@@ -22,7 +20,6 @@ import {
   Search,
   Send,
   Settings,
-  SlidersHorizontal,
   SquarePlus,
   Trash2,
   Unlink2,
@@ -35,7 +32,7 @@ import {
   ENCODING_OPTIONS,
   getEncodingLabel,
 } from '../constants/encodings';
-import { useI18n, type MessageKey } from '../i18n';
+import { useI18n } from '../i18n';
 import { isSftpTab, isTerminalTab, useAppStore } from '../store/useAppStore';
 import { THEME_PRESETS, getThemePreset } from '../themes/presets';
 import { formatShortcutLabel } from '../utils/platform';
@@ -49,13 +46,6 @@ import {
   pasteTextToTerminal,
   setTerminalColumnMode,
 } from '../utils/terminalRegistry';
-import {
-  DEFAULT_TOOLBAR_BUTTONS,
-  TOOLBAR_BUTTON_CATALOG,
-  moveToolbarButton,
-  resolveVisibleToolbarButtons,
-  toggleToolbarButton,
-} from '../utils/toolbarConfig';
 
 type TopMenuId = 'file' | 'edit' | 'view' | 'tools' | 'help';
 type ToolbarDropdownId = 'sessions' | 'sftp' | 'encoding' | 'appearance' | null;
@@ -148,26 +138,20 @@ export const TopBar: React.FC = () => {
 
   const [openMenu, setOpenMenu] = useState<TopMenuId | null>(null);
   const [toolbarDropdown, setToolbarDropdown] = useState<ToolbarDropdownId>(null);
-  const [ctxPos, setCtxPos] = useState<{ x: number; y: number } | null>(null);
-  const [customizeOpen, setCustomizeOpen] = useState(false);
 
   useEffect(() => {
-    if (!openMenu && !toolbarDropdown && !ctxPos && !customizeOpen) return;
+    if (!openMenu && !toolbarDropdown) return;
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (shellRef.current && target && !shellRef.current.contains(target)) {
         setOpenMenu(null);
         setToolbarDropdown(null);
-        setCtxPos(null);
-        setCustomizeOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpenMenu(null);
         setToolbarDropdown(null);
-        setCtxPos(null);
-        setCustomizeOpen(false);
       }
     };
     window.addEventListener('mousedown', onPointerDown);
@@ -176,7 +160,7 @@ export const TopBar: React.FC = () => {
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [openMenu, toolbarDropdown, ctxPos, customizeOpen]);
+  }, [openMenu, toolbarDropdown]);
 
   const activeTab = tabs.find((item) => item.id === activeTabId) ?? null;
   const activePane =
@@ -200,7 +184,6 @@ export const TopBar: React.FC = () => {
 
   const isLightTheme = getThemePreset(settings.theme, settings.custom_themes).isLight;
   const appIconSrc = isLightTheme ? iconDark : iconLight;
-  const visibleButtons = resolveVisibleToolbarButtons(settings.toolbar_buttons);
 
   const handleExportLog = async () => {
     if (!activePane) return;
@@ -451,11 +434,6 @@ export const TopBar: React.FC = () => {
           icon: <Settings size={13} />,
           onSelect: () => setSettingsOpen(true),
         },
-        {
-          label: t('toolbarCustomizeMenu'),
-          icon: <SlidersHorizontal size={13} />,
-          onSelect: () => setCustomizeOpen(true),
-        },
         { kind: 'sep' },
         {
           label: t('ctxModemTransfer'),
@@ -503,24 +481,13 @@ export const TopBar: React.FC = () => {
 
   const toggleDropdown = (id: ToolbarDropdownId) => {
     setOpenMenu(null);
-    setCustomizeOpen(false);
     setToolbarDropdown((prev) => (prev === id ? null : id));
   };
 
-  const needsDividerBefore = new Set(['disconnect', 'open_sftp', 'search', 'layout_toggles']);
-
-  const renderToolbarItem = (id: string, index: number) => {
-    const showSep = index > 0 && needsDividerBefore.has(id);
-    const wrap = (node: React.ReactNode) => (
-      <React.Fragment key={id}>
-        {showSep && <span className="toolbar-sep" aria-hidden="true" />}
-        {node}
-      </React.Fragment>
-    );
-
+  const renderToolbarItem = (id: string) => {
     switch (id) {
       case 'new_local':
-        return wrap(
+        return (
           <button
             type="button"
             className="tb-btn"
@@ -532,7 +499,7 @@ export const TopBar: React.FC = () => {
           </button>
         );
       case 'session_manager':
-        return wrap(
+        return (
           <div className="tb-split-wrap">
             <button
               type="button"
@@ -601,7 +568,7 @@ export const TopBar: React.FC = () => {
           </div>
         );
       case 'quick_connect':
-        return wrap(
+        return (
           <button
             type="button"
             className="tb-btn"
@@ -613,7 +580,7 @@ export const TopBar: React.FC = () => {
           </button>
         );
       case 'disconnect':
-        return wrap(
+        return (
           <button
             type="button"
             className="tb-btn"
@@ -626,7 +593,7 @@ export const TopBar: React.FC = () => {
           </button>
         );
       case 'reconnect':
-        return wrap(
+        return (
           <button
             type="button"
             className="tb-btn"
@@ -639,7 +606,7 @@ export const TopBar: React.FC = () => {
           </button>
         );
       case 'open_sftp':
-        return wrap(
+        return (
           <div className="tb-split-wrap">
             <button
               type="button"
@@ -707,7 +674,7 @@ export const TopBar: React.FC = () => {
           </div>
         );
       case 'search':
-        return wrap(
+        return (
           <button
             type="button"
             className="tb-btn"
@@ -723,7 +690,7 @@ export const TopBar: React.FC = () => {
         );
       case 'encoding': {
         const currentEnc = activePane?.config.encoding ?? DEFAULT_ENCODING;
-        return wrap(
+        return (
           <div className="tb-split-wrap">
             <button
               type="button"
@@ -762,7 +729,7 @@ export const TopBar: React.FC = () => {
         );
       }
       case 'appearance':
-        return wrap(
+        return (
           <div className="tb-split-wrap">
             <button
               type="button"
@@ -837,7 +804,7 @@ export const TopBar: React.FC = () => {
           </div>
         );
       case 'layout_toggles':
-        return wrap(
+        return (
           <div className="layout-toggle-group" aria-label={t('layoutToggleAria')}>
             <button
               type="button"
@@ -866,7 +833,7 @@ export const TopBar: React.FC = () => {
           </div>
         );
       case 'fullscreen':
-        return wrap(
+        return (
           <button
             type="button"
             className="tb-btn"
@@ -878,7 +845,7 @@ export const TopBar: React.FC = () => {
           </button>
         );
       case 'settings':
-        return wrap(
+        return (
           <button
             type="button"
             className="tb-btn"
@@ -889,41 +856,10 @@ export const TopBar: React.FC = () => {
             <Settings size={15} />
           </button>
         );
-      case 'manual':
-        return wrap(
-          <button
-            type="button"
-            className="tb-btn"
-            onClick={() => openManual()}
-            title={t('manualTooltip')}
-            aria-label={t('toolbarBtnManual')}
-          >
-            <BookOpen size={15} />
-          </button>
-        );
-      case 'about':
-        return wrap(
-          <button
-            type="button"
-            className="tb-btn"
-            onClick={() => setAboutOpen(true)}
-            title={t('aboutTooltip')}
-            aria-label={t('toolbarBtnAbout')}
-          >
-            <Info size={15} />
-          </button>
-        );
       default:
         return null;
     }
   };
-
-  const orderedCatalog = [
-    ...visibleButtons
-      .map((id) => TOOLBAR_BUTTON_CATALOG.find((b) => b.id === id))
-      .filter((b): b is NonNullable<typeof b> => Boolean(b)),
-    ...TOOLBAR_BUTTON_CATALOG.filter((b) => !visibleButtons.includes(b.id)),
-  ];
 
   const menuOrder: TopMenuId[] = ['file', 'edit', 'view', 'tools', 'help'];
 
@@ -944,7 +880,6 @@ export const TopBar: React.FC = () => {
                 className={`menubar-trigger ${isOpen ? 'active' : ''}`}
                 onClick={() => {
                   setToolbarDropdown(null);
-                  setCustomizeOpen(false);
                   setOpenMenu((prev) => (prev === menuId ? null : menuId));
                 }}
                 onMouseEnter={() => {
@@ -989,152 +924,28 @@ export const TopBar: React.FC = () => {
         })}
       </div>
 
-      <div
-        className="app-toolbar"
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setCtxPos({
-            x: Math.min(e.clientX, window.innerWidth - 220),
-            y: Math.min(e.clientY, window.innerHeight - 80),
-          });
-        }}
-      >
-        <span className="bar-grip" aria-hidden="true" />
-        <div className="app-toolbar-items">
-          {visibleButtons.map((id, idx) => renderToolbarItem(id, idx))}
+      <div className="app-toolbar">
+        <div className="app-toolbar-left">
+          <span className="bar-grip" aria-hidden="true" />
+          {renderToolbarItem('new_local')}
+          {renderToolbarItem('session_manager')}
+          {renderToolbarItem('quick_connect')}
+          <span className="toolbar-sep" aria-hidden="true" />
+          {renderToolbarItem('disconnect')}
+          {renderToolbarItem('reconnect')}
+          <span className="toolbar-sep" aria-hidden="true" />
+          {renderToolbarItem('open_sftp')}
+          <span className="toolbar-sep" aria-hidden="true" />
+          {renderToolbarItem('search')}
+          {renderToolbarItem('encoding')}
+          {renderToolbarItem('appearance')}
         </div>
-        <button
-          type="button"
-          className="tb-btn tb-btn-customize"
-          title={t('toolbarCustomizeMenu')}
-          onClick={(e) => {
-            e.stopPropagation();
-            setOpenMenu(null);
-            setToolbarDropdown(null);
-            setCustomizeOpen((prev) => !prev);
-          }}
-        >
-          <SlidersHorizontal size={13} />
-        </button>
+        <div className="app-toolbar-right">
+          {renderToolbarItem('layout_toggles')}
+          {renderToolbarItem('fullscreen')}
+          {renderToolbarItem('settings')}
+        </div>
       </div>
-
-      {ctxPos && (
-        <div
-          className="context-menu"
-          style={{ left: ctxPos.x, top: ctxPos.y }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="context-menu-item"
-            onClick={() => {
-              setCtxPos(null);
-              setCustomizeOpen(true);
-            }}
-          >
-            <SlidersHorizontal size={13} />
-            <span>{t('toolbarCustomizeMenu')}</span>
-          </button>
-        </div>
-      )}
-
-      {customizeOpen && (
-        <div
-          className="toolbar-customize-popover"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="toolbar-customize-header">
-            <span>{t('fieldToolbarButtons')}</span>
-            <button
-              type="button"
-              className="icon-btn"
-              title={t('toolbarResetBtn')}
-              onClick={() =>
-                void updateSettings({
-                  ...settings,
-                  toolbar_buttons: [...DEFAULT_TOOLBAR_BUTTONS],
-                })
-              }
-            >
-              <RotateCcw size={13} />
-            </button>
-          </div>
-          <div className="toolbar-customize-list">
-            {orderedCatalog.map((item) => {
-              const checked = visibleButtons.includes(item.id);
-              const idx = visibleButtons.indexOf(item.id);
-              return (
-                <div key={item.id} className="toolbar-customize-row">
-                  <label className="toolbar-customize-label">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() =>
-                        void updateSettings({
-                          ...settings,
-                          toolbar_buttons: toggleToolbarButton(
-                            settings.toolbar_buttons,
-                            item.id
-                          ),
-                        })
-                      }
-                    />
-                    <span>{t(item.labelKey as MessageKey)}</span>
-                  </label>
-                  {checked && (
-                    <div className="toolbar-customize-order">
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx <= 0}
-                        onClick={() =>
-                          void updateSettings({
-                            ...settings,
-                            toolbar_buttons: moveToolbarButton(
-                              settings.toolbar_buttons,
-                              item.id,
-                              -1
-                            ),
-                          })
-                        }
-                      >
-                        <ArrowUp size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx >= visibleButtons.length - 1}
-                        onClick={() =>
-                          void updateSettings({
-                            ...settings,
-                            toolbar_buttons: moveToolbarButton(
-                              settings.toolbar_buttons,
-                              item.id,
-                              1
-                            ),
-                          })
-                        }
-                      >
-                        <ArrowDown size={12} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 6 }}>
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ padding: '3px 10px', fontSize: 12 }}
-              onClick={() => setCustomizeOpen(false)}
-            >
-              {t('close')}
-            </button>
-          </div>
-        </div>
-      )}
     </header>
   );
 };

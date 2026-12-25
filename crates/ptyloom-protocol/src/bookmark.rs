@@ -223,23 +223,6 @@ fn default_search_engine_url() -> String {
     "https://www.google.com/search?q={query}".into()
 }
 
-pub fn default_toolbar_buttons() -> Vec<String> {
-    vec![
-        "new_local".into(),
-        "session_manager".into(),
-        "quick_connect".into(),
-        "disconnect".into(),
-        "reconnect".into(),
-        "open_sftp".into(),
-        "search".into(),
-        "encoding".into(),
-        "appearance".into(),
-        "layout_toggles".into(),
-        "fullscreen".into(),
-        "settings".into(),
-    ]
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct QuickCommandFolder {
     pub id: String,
@@ -371,8 +354,6 @@ pub struct AppSettings {
     pub quick_commands: Vec<QuickCommand>,
     #[serde(default)]
     pub quick_command_folders: Vec<QuickCommandFolder>,
-    #[serde(default = "default_toolbar_buttons")]
-    pub toolbar_buttons: Vec<String>,
     #[serde(default)]
     pub keepalive_interval_secs: u32,
     #[serde(default)]
@@ -441,7 +422,6 @@ impl Default for AppSettings {
             show_quick_command_bar: false,
             quick_commands: Vec::new(),
             quick_command_folders: Vec::new(),
-            toolbar_buttons: default_toolbar_buttons(),
             keepalive_interval_secs: 0,
             sftp_default_local_dir: String::new(),
             custom_themes: Vec::new(),
@@ -637,7 +617,6 @@ mod tests {
         assert!(parsed.task_progress_enabled);
         assert_eq!(parsed.line_height, 1.0);
         assert_eq!(parsed.terminal_padding, 6);
-        assert_eq!(parsed.toolbar_buttons, default_toolbar_buttons());
         assert!(parsed.quick_commands.is_empty());
         assert!(parsed.quick_command_folders.is_empty());
         assert_eq!(

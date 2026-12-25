@@ -4646,17 +4646,25 @@ textarea:focus {
   height: 34px;
   display: flex;
   align-items: center;
-  padding: 0 6px;
-  gap: 4px;
+  justify-content: space-between;
+  padding: 0 8px 0 6px;
+  gap: 8px;
   background: var(--bg-base);
 }
 
-.app-toolbar-items {
+.app-toolbar-left {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 1;
   min-width: 0;
+}
+
+.app-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .toolbar-sep {
@@ -4723,15 +4731,6 @@ textarea:focus {
   font-weight: 600;
   letter-spacing: -0.02em;
   min-width: 34px;
-}
-
-.tb-btn-customize {
-  opacity: 0.65;
-  margin-left: auto;
-}
-
-.tb-btn-customize:hover {
-  opacity: 1;
 }
 
 .toolbar-aa-font-row {

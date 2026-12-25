@@ -33,7 +33,6 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
   - Added an **Xshell-style Two-Tier Menu Bar (`File(F)`, `Edit(E)`, `View(V)`, `Tools(T)`, `Help(H)`)** and grouped compact **Standard Toolbar** (`New Terminal`, `Sessions ▾`, `Quick Connect`, `Disconnect` / `Reconnect`, `SFTP ▾`, `Search`, `Encoding ▾`, `Aa ▾`, layout toggles, fullscreen, and settings). Native OS menu bar is kept on macOS and hidden on Windows/Linux to avoid duplication.
   - Opened **Settings** as a draggable, splittable workspace **Tab** (`SettingsView`) instead of a blocking modal overlay.
   - Added optional **Quick Command Bar** toggled from the View menu and add/edit modal.
-  - Added **Customizable Toolbar Standard Buttons** (visibility & reorder in both TopBar popover and Settings).
   - Added **Fullscreen View** (`Alt+Enter`, toolbar button, and View menu).
   - Added **Status Bar** (security lock indicator, session info, encoding, dimensions, adaptive delayed-send progress, and real-time Up/Down network traffic counters) toggled via **View > Status Bar** checkmark menu.
   - Simplified Settings by removing noisy inline descriptions and adding hover `(!)` tooltips only where guidance is needed.
