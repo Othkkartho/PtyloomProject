@@ -592,6 +592,37 @@ impl StorageRepository {
                 }
                 validate_folder_hierarchy(&parent_map)?;
 
+                let moving_bm_set: HashSet<&str> =
+                    top_bookmark_ids.iter().map(String::as_str).collect();
+                let mut dest_bm_names: HashSet<String> = HashSet::new();
+                {
+                    let mut stmt = conn.prepare(
+                        "SELECT id, name FROM bookmarks WHERE folder_id IS ?1",
+                    )?;
+                    let rows = stmt.query_map(params![target_parent], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?;
+                    for row in rows {
+                        let (id, name) = row?;
+                        if !moving_bm_set.contains(id.as_str()) {
+                            dest_bm_names.insert(name.trim().to_string());
+                        }
+                    }
+                }
+                for bid in &top_bookmark_ids {
+                    let name: String = conn.query_row(
+                        "SELECT name FROM bookmarks WHERE id = ?1",
+                        params![bid],
+                        |row| row.get(0),
+                    )?;
+                    let trimmed = name.trim().to_string();
+                    if !dest_bm_names.insert(trimmed.clone()) {
+                        return Err(StorageError::Invalid(format!(
+                            "같은 폴더에 이미 '{trimmed}' 이름의 세션이 존재합니다. 다른 이름을 입력해 주세요."
+                        )));
+                    }
+                }
+
                 let tx = conn.transaction()?;
                 let mut next_folder_order: i32 = tx.query_row(
                     "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM folders WHERE parent_id IS ?1",
@@ -627,13 +658,20 @@ impl StorageRepository {
             PasteMode::Copy => {
                 let tx = conn.transaction()?;
 
-                // Load existing bookmark names globally for unique name disambiguation.
-                let mut used_bm_names: HashSet<String> = HashSet::new();
+                // Load existing bookmark names scoped per folder for unique name disambiguation.
+                let mut used_bm_names_by_folder: HashMap<Option<String>, HashSet<String>> =
+                    HashMap::new();
                 {
-                    let mut stmt = tx.prepare("SELECT name FROM bookmarks")?;
-                    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                    let mut stmt = tx.prepare("SELECT folder_id, name FROM bookmarks")?;
+                    let rows = stmt.query_map([], |row| {
+                        Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
+                    })?;
                     for row in rows {
-                        used_bm_names.insert(row?.trim().to_lowercase());
+                        let (fid, name) = row?;
+                        used_bm_names_by_folder
+                            .entry(fid)
+                            .or_default()
+                            .insert(name.trim().to_lowercase());
                     }
                 }
 
@@ -819,12 +857,15 @@ impl StorageRepository {
                         rows.collect::<Result<Vec<_>, _>>()?
                     };
                     for (idx, bm_id) in child_bm_ids.into_iter().enumerate() {
+                        let used = used_bm_names_by_folder
+                            .entry(Some(new_fid.clone()))
+                            .or_default();
                         clone_bookmark_row(
                             &tx,
                             &bm_id,
                             &Some(new_fid.clone()),
                             idx as i32,
-                            &mut used_bm_names,
+                            used,
                         )?;
                         bookmarks_created += 1;
                     }
@@ -847,12 +888,15 @@ impl StorageRepository {
                     |row| row.get(0),
                 )?;
                 for bid in &top_bookmark_ids {
+                    let used = used_bm_names_by_folder
+                        .entry(target_parent.clone())
+                        .or_default();
                     clone_bookmark_row(
                         &tx,
                         bid,
                         &target_parent,
                         next_bm_order,
-                        &mut used_bm_names,
+                        used,
                     )?;
                     next_bm_order += 1;
                     bookmarks_created += 1;
@@ -965,14 +1009,18 @@ impl StorageRepository {
             let conn = self.conn.lock().map_err(|_| StorageError::Lock)?;
             let duplicate: Option<i64> = conn
                 .query_row(
-                    "SELECT 1 FROM bookmarks WHERE TRIM(name) = ?1 AND id != ?2 LIMIT 1",
-                    params![bookmark_to_save.name, bookmark_to_save.id],
+                    "SELECT 1 FROM bookmarks WHERE TRIM(name) = ?1 AND folder_id IS ?2 AND id != ?3 LIMIT 1",
+                    params![
+                        bookmark_to_save.name,
+                        bookmark_to_save.folder_id,
+                        bookmark_to_save.id
+                    ],
                     |row| row.get(0),
                 )
                 .optional()?;
             if duplicate.is_some() {
                 return Err(StorageError::Invalid(format!(
-                    "이미 '{}' 이름의 세션이 존재합니다. 다른 이름을 입력해 주세요.",
+                    "같은 폴더에 이미 '{}' 이름의 세션이 존재합니다. 다른 이름을 입력해 주세요.",
                     bookmark_to_save.name
                 )));
             }
@@ -1091,6 +1139,37 @@ impl StorageRepository {
             }
         }
         validate_folder_hierarchy(&parent_map)?;
+
+        // Reject bookmark moves that would create duplicate names in the same folder
+        {
+            let overrides: HashMap<&str, &Option<String>> = req
+                .bookmarks
+                .iter()
+                .map(|bp| (bp.id.as_str(), &bp.folder_id))
+                .collect();
+            let mut seen_in_folder: HashSet<(Option<String>, String)> = HashSet::new();
+            let mut stmt = conn.prepare("SELECT id, folder_id, name FROM bookmarks")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, existing_fid, name) = row?;
+                let effective_fid = overrides
+                    .get(id.as_str())
+                    .map(|fid| (*fid).clone())
+                    .unwrap_or(existing_fid);
+                let trimmed = name.trim().to_string();
+                if !seen_in_folder.insert((effective_fid, trimmed.clone())) {
+                    return Err(StorageError::Invalid(format!(
+                        "같은 폴더에 이미 '{trimmed}' 이름의 세션이 존재합니다. 다른 이름을 입력해 주세요."
+                    )));
+                }
+            }
+        }
 
         let tx = conn.transaction()?;
         for fp in &req.folders {
@@ -2493,9 +2572,26 @@ mod tests {
     #[test]
     fn duplicate_bookmark_name_is_rejected_and_self_update_allowed() {
         let repo = StorageRepository::open_in_memory().unwrap();
-        let make_bm = |id: &str, name: &str| Bookmark {
+        repo.upsert_folder(&Folder {
+            id: "f1".into(),
+            parent_id: None,
+            name: "Group A".into(),
+            sort_order: 0,
+            updated_at: None,
+        })
+        .unwrap();
+        repo.upsert_folder(&Folder {
+            id: "f2".into(),
+            parent_id: None,
+            name: "Group B".into(),
+            sort_order: 1,
+            updated_at: None,
+        })
+        .unwrap();
+
+        let make_bm = |id: &str, folder_id: Option<&str>, name: &str| Bookmark {
             id: id.into(),
-            folder_id: None,
+            folder_id: folder_id.map(str::to_string),
             name: name.into(),
             protocol: "local_pty".into(),
             host: None,
@@ -2515,12 +2611,84 @@ mod tests {
             ..Default::default()
         };
 
-        repo.upsert_bookmark(&make_bm("b1", "Prod Server"), None).unwrap();
+        repo.upsert_bookmark(&make_bm("b1", None, "Prod Server"), None)
+            .unwrap();
         // Same ID update should succeed
-        repo.upsert_bookmark(&make_bm("b1", "Prod Server"), None).unwrap();
-        // Different ID with same trimmed name should fail
-        let dup = repo.upsert_bookmark(&make_bm("b2", "  Prod Server "), None);
-        assert!(dup.is_err());
+        repo.upsert_bookmark(&make_bm("b1", None, "Prod Server"), None)
+            .unwrap();
+        // Different ID with same trimmed name in same folder (root) should fail
+        assert!(repo
+            .upsert_bookmark(&make_bm("b2", None, "  Prod Server "), None)
+            .is_err());
+
+        // Same name in different folders should succeed (issue #33)
+        repo.upsert_bookmark(&make_bm("b3", Some("f1"), "Prod Server"), None)
+            .unwrap();
+        repo.upsert_bookmark(&make_bm("b4", Some("f2"), "Prod Server"), None)
+            .unwrap();
+        // Duplicate inside the same non-root folder should fail
+        assert!(repo
+            .upsert_bookmark(&make_bm("b5", Some("f1"), "Prod Server"), None)
+            .is_err());
+
+        // Moving b4 into f1 (where "Prod Server" already exists) via reorder_tree should fail
+        let move_dup = repo.reorder_tree(&TreeReorderRequest {
+            folders: vec![],
+            bookmarks: vec![ptyloom_protocol::BookmarkPosition {
+                id: "b4".into(),
+                folder_id: Some("f1".into()),
+                sort_order: 1,
+            }],
+        });
+        assert!(move_dup.is_err());
+
+        // Cut-paste b4 into f1 should fail due to same-folder collision
+        let cut_dup = repo.paste_items(&PasteBookmarkItemsRequest {
+            mode: PasteMode::Cut,
+            folder_ids: vec![],
+            bookmark_ids: vec!["b4".into()],
+            target_folder_id: Some("f1".into()),
+        });
+        assert!(cut_dup.is_err());
+
+        // Copy-paste b3 into f1 should disambiguate to "Prod Server (2)"
+        repo.paste_items(&PasteBookmarkItemsRequest {
+            mode: PasteMode::Copy,
+            folder_ids: vec![],
+            bookmark_ids: vec!["b3".into()],
+            target_folder_id: Some("f1".into()),
+        })
+        .unwrap();
+        let tree_after_same_copy = repo.list_tree().unwrap();
+        let f1_names: Vec<String> = tree_after_same_copy
+            .bookmarks
+            .iter()
+            .filter(|b| b.folder_id.as_deref() == Some("f1"))
+            .map(|b| b.name.clone())
+            .collect();
+        assert!(f1_names.contains(&"Prod Server".to_string()));
+        assert!(f1_names.contains(&"Prod Server (2)".to_string()));
+
+        // Copy-paste folder f2 into f1 should preserve inner bookmark name "Prod Server"
+        repo.paste_items(&PasteBookmarkItemsRequest {
+            mode: PasteMode::Copy,
+            folder_ids: vec!["f2".into()],
+            bookmark_ids: vec![],
+            target_folder_id: Some("f1".into()),
+        })
+        .unwrap();
+        let tree_after_folder_copy = repo.list_tree().unwrap();
+        let copied_folder = tree_after_folder_copy
+            .folders
+            .iter()
+            .find(|f| f.parent_id.as_deref() == Some("f1") && f.name == "Group B")
+            .unwrap();
+        let copied_bm = tree_after_folder_copy
+            .bookmarks
+            .iter()
+            .find(|b| b.folder_id.as_deref() == Some(copied_folder.id.as_str()))
+            .unwrap();
+        assert_eq!(copied_bm.name, "Prod Server");
     }
 
     #[test]
@@ -3375,7 +3543,8 @@ mod tests {
         assert_eq!(tree.folders.len(), 5);
         assert_eq!(tree.bookmarks.len(), 2);
         let cloned_bm = tree.bookmarks.iter().find(|b| b.id != "bm-sub").unwrap();
-        assert_eq!(cloned_bm.name, "App01 (2)");
+        // Copied into a different folder, so original bookmark name is preserved (issue #33)
+        assert_eq!(cloned_bm.name, "App01");
         assert_ne!(cloned_bm.credential_id, tree.bookmarks.iter().find(|b| b.id == "bm-sub").unwrap().credential_id);
         assert_eq!(
             repo.load_bookmark_secret(&cloned_bm.id).unwrap().as_deref(),

@@ -676,10 +676,18 @@ export function buildBookmarkBundleFromParsedSessions(
     return parentId;
   };
 
-  const usedNamesLower = new Set<string>();
+  const usedNamesByFolder = new Map<string | null, Set<string>>();
+  const getFolderUsedSet = (fid: string | null): Set<string> => {
+    let set = usedNamesByFolder.get(fid);
+    if (!set) {
+      set = new Set<string>();
+      usedNamesByFolder.set(fid, set);
+    }
+    return set;
+  };
   if (options.mode === 'merge' || options.mode === 'new_folder') {
     for (const bm of options.existingBookmarks) {
-      usedNamesLower.add(bm.name.trim().toLowerCase());
+      getFolderUsedSet(bm.folder_id ?? null).add(bm.name.trim().toLowerCase());
     }
   }
 
@@ -690,7 +698,7 @@ export function buildBookmarkBundleFromParsedSessions(
     const folderId = ensureFolder(item.folderSegments);
     const sortOrder = bookmarkSortByFolder.get(folderId) ?? 0;
     bookmarkSortByFolder.set(folderId, sortOrder + 1);
-    const uniqueName = disambiguateBookmarkName(item.name, usedNamesLower);
+    const uniqueName = disambiguateBookmarkName(item.name, getFolderUsedSet(folderId));
 
     bookmarks.push({
       id: createUuid(),
@@ -900,9 +908,18 @@ export function wrapBundleInImportFolder(
     remappedFolderId.set(folder.id, ensureWrappedFolder(relSegments));
   }
 
-  const usedBookmarkNames = new Set(
-    existingBookmarks.map((b) => b.name.trim().toLowerCase()),
-  );
+  const usedBookmarkNamesByFolder = new Map<string | null, Set<string>>();
+  const getUsedBmSet = (fid: string | null): Set<string> => {
+    let set = usedBookmarkNamesByFolder.get(fid);
+    if (!set) {
+      set = new Set<string>();
+      usedBookmarkNamesByFolder.set(fid, set);
+    }
+    return set;
+  };
+  for (const b of existingBookmarks) {
+    getUsedBmSet(b.folder_id ?? null).add(b.name.trim().toLowerCase());
+  }
   const bmSortByFolder = new Map<string, number>();
 
   const wrappedBookmarks: ExportedBookmark[] = bundle.bookmarks.map((bm) => {
@@ -916,7 +933,7 @@ export function wrapBundleInImportFolder(
       ...bm,
       id: createUuid(),
       folder_id: targetFolderId,
-      name: disambiguateName(bm.name, usedBookmarkNames, 'Imported Session'),
+      name: disambiguateName(bm.name, getUsedBmSet(targetFolderId), 'Imported Session'),
       sort_order: sortOrder,
     };
   });

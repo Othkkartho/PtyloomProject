@@ -256,7 +256,7 @@ export const EN_MESSAGES = {
   checkingConnectionBtn: 'Checking...',
   errEnterHost: 'Please enter a host (IP or domain).',
   errDuplicateSessionName:
-    'A session named "{name}" already exists. Please choose another name.',
+    'A session named "{name}" already exists in this folder. Please choose another name.',
   errConnectionFailed: 'Connection failed: {msg}',
   forceSaveTitle: 'Connection failed. Save anyway?',
   forceSaveBody:
@@ -1092,7 +1092,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   checkingConnectionBtn: '연결 확인 중...',
   errEnterHost: '호스트(IP 또는 도메인)를 입력해 주세요.',
   errDuplicateSessionName:
-    '이미 "{name}" 이름의 세션이 존재합니다. 다른 이름을 입력해 주세요.',
+    '같은 폴더에 이미 "{name}" 이름의 세션이 존재합니다. 다른 이름을 입력해 주세요.',
   errConnectionFailed: '연결되지 않습니다: {msg}',
   forceSaveTitle: '연결되지 않습니다. 그래도 저장하시겠습니까?',
   forceSaveBody:
