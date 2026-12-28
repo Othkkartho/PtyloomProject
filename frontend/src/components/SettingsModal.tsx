@@ -22,6 +22,7 @@ import {
   SHORTCUT_ACTIONS,
   findShortcutConflict,
   keyboardEventToShortcut,
+  sanitizeShortcuts,
   validateShortcutsNoDuplicates,
 } from '../utils/keybindings';
 import { isMacPlatform } from '../utils/platform';
@@ -425,7 +426,10 @@ export const SettingsView: React.FC<{
   const [highlightedSettingId, setHighlightedSettingId] = useState<string | null>(
     null
   );
-  const [draft, setDraft] = useState<AppSettings>(settings);
+  const [draft, setDraft] = useState<AppSettings>(() => ({
+    ...settings,
+    shortcuts: sanitizeShortcuts(settings.shortcuts),
+  }));
 
   const highlightTimerRef = useRef<number | undefined>(undefined);
   const savedTimerRef = useRef<number | undefined>(undefined);
@@ -467,7 +471,10 @@ export const SettingsView: React.FC<{
 
   useEffect(() => {
     const snapshot = useAppStore.getState();
-    setDraft(snapshot.settings);
+    setDraft({
+      ...snapshot.settings,
+      shortcuts: sanitizeShortcuts(snapshot.settings.shortcuts),
+    });
     setUpdateResult(snapshot.availableUpdate);
     setKeybindCapturing(false);
     void loadSystemFonts();
@@ -923,7 +930,8 @@ export const SettingsView: React.FC<{
   };
 
   const saveAndClose = async () => {
-    const dupCheck = validateShortcutsNoDuplicates(draft.shortcuts);
+    const cleanShortcuts = sanitizeShortcuts(draft.shortcuts);
+    const dupCheck = validateShortcutsNoDuplicates(cleanShortcuts);
     if (!dupCheck.valid) {
       setActiveTab('keybindings');
       const meta = SHORTCUT_ACTIONS.find((a) => a.id === dupCheck.duplicateA);
@@ -935,6 +943,7 @@ export const SettingsView: React.FC<{
       );
       return;
     }
+    setKeybindError(null);
     const clampedFontSize = Math.min(
       48,
       Math.max(8, Number(draft.font_size) || 14)
@@ -951,10 +960,18 @@ export const SettingsView: React.FC<{
     setKeybindCapturing(false);
     await updateSettings({
       ...draft,
+      shortcuts: cleanShortcuts,
       font_size: clampedFontSize,
       line_height: clampedLineHeight,
       terminal_padding: clampedPadding,
     });
+    setDraft((prev) => ({
+      ...prev,
+      shortcuts: cleanShortcuts,
+      font_size: clampedFontSize,
+      line_height: clampedLineHeight,
+      terminal_padding: clampedPadding,
+    }));
     setSavedNotice(true);
     window.clearTimeout(savedTimerRef.current);
     savedTimerRef.current = window.setTimeout(() => setSavedNotice(false), 2000);

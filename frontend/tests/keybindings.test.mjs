@@ -6,6 +6,7 @@ import {
   keyboardEventToShortcut,
   matchesShortcut,
   normalizeShortcut,
+  sanitizeShortcuts,
   validateShortcutsNoDuplicates,
 } from '../src/utils/keybindings.ts';
 
@@ -49,4 +50,42 @@ test('findShortcutConflict and validateShortcutsNoDuplicates reject collisions a
   assert.equal(dup2.valid, false);
   assert.equal(dup2.duplicateA, 'a');
   assert.equal(dup2.duplicateB, 'b');
+});
+
+test('sanitizeShortcuts migrates toggle_sftp, strips obsolete keys, preserves explicit blanks, and avoids collisions', () => {
+  const migrated = sanitizeShortcuts({
+    toggle_sftp: 'Ctrl+Shift+S',
+    toggle_open_sessions: 'Ctrl+Shift+L',
+  });
+  assert.equal(migrated.open_sftp, 'Ctrl+Shift+S');
+  assert.equal('toggle_sftp' in migrated, false);
+  assert.equal('toggle_open_sessions' in migrated, false);
+  assert.equal(validateShortcutsNoDuplicates(migrated).valid, true);
+
+  const bothPresent = sanitizeShortcuts({
+    toggle_sftp: 'Ctrl+Shift+S',
+    open_sftp: 'Ctrl+Shift+S',
+    toggle_open_sessions: 'Ctrl+Shift+L',
+  });
+  assert.equal(bothPresent.open_sftp, 'Ctrl+Shift+S');
+  assert.equal('toggle_sftp' in bothPresent, false);
+  assert.equal(validateShortcutsNoDuplicates(bothPresent).valid, true);
+  assert.equal(
+    findShortcutConflict(
+      { toggle_sftp: 'Ctrl+Shift+S', ...DEFAULT_SHORTCUTS_MAP },
+      'open_sftp',
+      'Ctrl+Shift+S'
+    ),
+    null
+  );
+
+  // Explicitly cleared empty binding stays empty
+  const cleared = sanitizeShortcuts({ open_sftp: '' });
+  assert.equal(cleared.open_sftp, '');
+
+  // Colliding newly added default binding becomes empty instead of duplicating
+  const collided = sanitizeShortcuts({ new_tab: 'Alt+Enter' });
+  assert.equal(collided.new_tab, 'Alt+Enter');
+  assert.equal(collided.toggle_fullscreen, '');
+  assert.equal(validateShortcutsNoDuplicates(collided).valid, true);
 });

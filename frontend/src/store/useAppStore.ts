@@ -59,7 +59,7 @@ import {
   isDescendantQuickFolder,
   migrateLegacyQuickCommandGroups,
 } from '../utils/quickCommandTree';
-import { DEFAULT_SHORTCUTS_MAP } from '../utils/keybindings';
+import { DEFAULT_SHORTCUTS_MAP, sanitizeShortcuts } from '../utils/keybindings';
 export { canSplitPaneAt, collectPanes };
 import type {
   AppSettings,
@@ -311,10 +311,7 @@ function normalizeSettings(
     custom_themes: Array.isArray(loaded.custom_themes)
       ? loaded.custom_themes.slice(0, 6)
       : [],
-    shortcuts: {
-      ...DEFAULT_SETTINGS.shortcuts,
-      ...(loaded.shortcuts ?? {}),
-    },
+    shortcuts: sanitizeShortcuts(loaded.shortcuts),
     master_key_mode: mode ?? loaded.master_key_mode ?? (mpEnabled ? 'vault' : 'default'),
     master_password_enabled: mpEnabled,
   };

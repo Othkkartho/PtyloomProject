@@ -98,6 +98,48 @@ pub fn canonicalize_shortcut(raw: &str) -> String {
     out.join("+")
 }
 
+/// Migrates renamed legacy shortcut keys, removes obsolete unknown keys,
+/// and optionally fills newly added default shortcuts without introducing collisions.
+pub fn sanitize_shortcuts(
+    shortcuts: &mut HashMap<String, String>,
+    fill_missing_defaults: bool,
+) {
+    let defaults = AppSettings::default().shortcuts;
+
+    // Legacy rename: `toggle_sftp` -> `open_sftp`.
+    if let Some(legacy_sftp) = shortcuts.remove("toggle_sftp") {
+        let open_missing_or_empty = shortcuts
+            .get("open_sftp")
+            .map(|v| v.trim().is_empty())
+            .unwrap_or(true);
+        if open_missing_or_empty && !legacy_sftp.trim().is_empty() {
+            shortcuts.insert("open_sftp".into(), legacy_sftp);
+        }
+    }
+
+    // Prune obsolete/removed action IDs (e.g. `toggle_open_sessions`).
+    shortcuts.retain(|k, _| defaults.contains_key(k));
+
+    if fill_missing_defaults {
+        let mut used_shortcuts: HashSet<String> = shortcuts
+            .values()
+            .map(|v| canonicalize_shortcut(v))
+            .filter(|v| !v.is_empty())
+            .collect();
+        for (k, v) in defaults {
+            if !shortcuts.contains_key(&k) {
+                let canon = canonicalize_shortcut(&v);
+                if canon.is_empty() || used_shortcuts.contains(&canon) {
+                    shortcuts.insert(k, String::new());
+                } else {
+                    used_shortcuts.insert(canon);
+                    shortcuts.insert(k, v);
+                }
+            }
+        }
+    }
+}
+
 /// Rejects duplicate non-empty shortcut bindings across actions.
 pub fn validate_no_duplicate_shortcuts(
     shortcuts: &HashMap<String, String>,
@@ -1542,26 +1584,9 @@ impl StorageRepository {
             Some(json) => serde_json::from_str::<AppSettings>(&json)?,
             None => AppSettings::default(),
         };
-        // Preserve user settings across updates while populating newly added default shortcuts
-        // without introducing collisions against shortcuts already assigned by the user.
-        let defaults = AppSettings::default();
-        let mut used_shortcuts: HashSet<String> = settings
-            .shortcuts
-            .values()
-            .map(|v| canonicalize_shortcut(v))
-            .filter(|v| !v.is_empty())
-            .collect();
-        for (k, v) in defaults.shortcuts {
-            if !settings.shortcuts.contains_key(&k) {
-                let canon = canonicalize_shortcut(&v);
-                if canon.is_empty() || used_shortcuts.contains(&canon) {
-                    settings.shortcuts.insert(k, String::new());
-                } else {
-                    used_shortcuts.insert(canon);
-                    settings.shortcuts.insert(k, v);
-                }
-            }
-        }
+        // Migrate renamed legacy keys, prune removed keys, and populate newly added
+        // default shortcuts without introducing collisions against user assignments.
+        sanitize_shortcuts(&mut settings.shortcuts, true);
         if let Ok(state) = self.vault_state.read() {
             settings.master_key_mode = state.config.master_key_mode;
             settings.master_password_enabled =
@@ -1587,9 +1612,10 @@ impl StorageRepository {
                 "At most 6 custom color templates are allowed.".into(),
             ));
         }
-        validate_no_duplicate_shortcuts(&settings.shortcuts)?;
-        let prev = self.get_settings()?;
         let mut to_save = settings.clone();
+        sanitize_shortcuts(&mut to_save.shortcuts, false);
+        validate_no_duplicate_shortcuts(&to_save.shortcuts)?;
+        let prev = self.get_settings()?;
         if to_save.language != "en" && to_save.language != "ko" {
             to_save.language = "en".into();
         }
@@ -3738,5 +3764,69 @@ mod tests {
             loaded.shortcuts.get("toggle_fullscreen").map(String::as_str),
             Some("")
         );
+    }
+
+    #[test]
+    fn legacy_toggle_sftp_migrates_and_obsolete_shortcuts_are_pruned() {
+        // 1. Legacy-only `toggle_sftp` migrates to `open_sftp`, obsolete keys are pruned.
+        let repo = StorageRepository::open_in_memory().unwrap();
+        {
+            let conn = repo.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value_json) VALUES ('app_settings', ?1)",
+                params![
+                    r#"{"shortcuts":{"toggle_sftp":"Ctrl+Shift+S","toggle_open_sessions":"Ctrl+Shift+L"}}"#
+                ],
+            )
+            .unwrap();
+        }
+        let loaded = repo.get_settings().unwrap();
+        assert_eq!(
+            loaded.shortcuts.get("open_sftp").map(String::as_str),
+            Some("Ctrl+Shift+S")
+        );
+        assert!(!loaded.shortcuts.contains_key("toggle_sftp"));
+        assert!(!loaded.shortcuts.contains_key("toggle_open_sessions"));
+        assert!(repo.save_settings(&loaded).is_ok());
+
+        // 2. Both `toggle_sftp` and `open_sftp` present with the same binding: no conflict.
+        let repo2 = StorageRepository::open_in_memory().unwrap();
+        {
+            let conn = repo2.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value_json) VALUES ('app_settings', ?1)",
+                params![
+                    r#"{"shortcuts":{"toggle_sftp":"Ctrl+Shift+S","open_sftp":"Ctrl+Shift+S"}}"#
+                ],
+            )
+            .unwrap();
+        }
+        let loaded2 = repo2.get_settings().unwrap();
+        assert_eq!(
+            loaded2.shortcuts.get("open_sftp").map(String::as_str),
+            Some("Ctrl+Shift+S")
+        );
+        assert!(!loaded2.shortcuts.contains_key("toggle_sftp"));
+        assert!(repo2.save_settings(&loaded2).is_ok());
+
+        // 3. Direct save_settings payload with stale `toggle_sftp` strips it cleanly,
+        // while collisions between two active actions are still rejected.
+        let mut payload = AppSettings::default();
+        payload
+            .shortcuts
+            .insert("toggle_sftp".into(), "Ctrl+Shift+S".into());
+        assert!(repo2.save_settings(&payload).is_ok());
+        let after = repo2.get_settings().unwrap();
+        assert!(!after.shortcuts.contains_key("toggle_sftp"));
+        assert_eq!(
+            after.shortcuts.get("open_sftp").map(String::as_str),
+            Some("Ctrl+Shift+S")
+        );
+
+        let mut active_dup = AppSettings::default();
+        active_dup
+            .shortcuts
+            .insert("new_tab".into(), "Ctrl+Shift+S".into());
+        assert!(repo2.save_settings(&active_dup).is_err());
     }
 }

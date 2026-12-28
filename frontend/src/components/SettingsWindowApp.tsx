@@ -5,6 +5,7 @@ import iconLight from '../assets/icon-light.png';
 import { useAppStore } from '../store/useAppStore';
 import { getThemePreset } from '../themes/presets';
 import type { AppSettings } from '../types';
+import { sanitizeShortcuts } from '../utils/keybindings';
 import { isPrimaryModifier } from '../utils/platform';
 import { SettingsView } from './SettingsModal';
 
@@ -84,14 +85,18 @@ export const SettingsWindowApp: React.FC = () => {
           transport.isStoreManagedInstall().catch(() => false),
         ]);
         if (!active) return;
+        const sanitizedSettings: AppSettings = {
+          ...loadedSettings,
+          shortcuts: sanitizeShortcuts(loadedSettings.shortcuts),
+        };
         useAppStore.setState({
-          settings: loadedSettings,
+          settings: sanitizedSettings,
           masterPasswordEnabled: mpStatus.enabled,
           masterKeyMode: mpStatus.mode,
           isStoreManaged: storeManaged,
         });
-        applyThemeCssVars(loadedSettings);
-        setWindowTitleSafe(loadedSettings);
+        applyThemeCssVars(sanitizedSettings);
+        setWindowTitleSafe(sanitizedSettings);
       } catch (err) {
         console.error('SettingsWindow bootstrap failed:', err);
       } finally {
@@ -104,9 +109,13 @@ export const SettingsWindowApp: React.FC = () => {
     if (transport.onSettingsUpdated) {
       void transport
         .onSettingsUpdated((nextSettings) => {
-          useAppStore.setState({ settings: nextSettings });
-          applyThemeCssVars(nextSettings);
-          setWindowTitleSafe(nextSettings);
+          const sanitizedNext: AppSettings = {
+            ...nextSettings,
+            shortcuts: sanitizeShortcuts(nextSettings.shortcuts),
+          };
+          useAppStore.setState({ settings: sanitizedNext });
+          applyThemeCssVars(sanitizedNext);
+          setWindowTitleSafe(sanitizedNext);
           void transport
             .getMasterPasswordStatus()
             .then((mpStatus) => {

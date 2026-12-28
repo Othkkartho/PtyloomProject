@@ -21,6 +21,8 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 ### Fixed
 - **Bookmark Drag-to-Split With Single Open Session (`workspaceTree.ts`, `useAppStore.ts`)**:
   - Removed the single-session split restriction for bookmark drops so dragging a bookmark onto any edge of a single open SSH/terminal session splits the workspace cleanly (including password-prompt SSH bookmarks).
+- **Legacy Shortcut Conflict When Saving Settings (`db.rs`, `keybindings.ts`, `useAppStore.ts`, `SettingsModal.tsx`, `SettingsWindowApp.tsx`)**:
+  - Automatically migrated renamed legacy shortcut `toggle_sftp` → `open_sftp` and pruned obsolete removed shortcut keys (such as `toggle_open_sessions`) on load and save so orphaned keys can no longer cause hidden duplicate-shortcut errors when saving settings.
 - **macOS Hangul Jamo Decomposition (`hangulNfc.ts`, `unicodeEmojiProvider.ts`, `terminalRegistry.ts`, `App.tsx`, `pty.rs`, `local_fs.rs`)**:
   - Added streaming UTF-8 NFD→NFC Hangul composition for terminal output, NFC normalization for input/paste and local file listings, combining-mark width/join rules for NFD Hangul jamo, IME composition guards (`isComposing` / `keyCode 229`), and UTF-8 locale defaults (`LANG=en_US.UTF-8` / `LC_CTYPE=UTF-8`) for macOS/Unix PTY shells.
 - **macOS Font Application & Windows Proportional Korean Font Margins (`fonts.rs`, `fontUtils.ts`, `terminalRegistry.ts`, `SettingsModal.tsx`)**:
