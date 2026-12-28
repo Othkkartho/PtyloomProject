@@ -28,6 +28,7 @@ import {
   buildEffectiveTerminalFontFamily,
   extractPrimaryFontName,
   measureFontCharacteristics,
+  resolveMonospaceTwin,
 } from './fontUtils';
 import { createHangulNfcStream, normalizeInputNfc } from './hangulNfc';
 import { findLigatureRanges } from './ligatureJoiner';
@@ -128,19 +129,30 @@ function resolveTerminalFontConfig(settings: AppSettings): {
   useAsciiAlias: boolean;
 } {
   const mac = isMacPlatform();
-  const metrics = measureFontCharacteristics(
+  const primaryAscii = extractPrimaryFontName(settings.font_family);
+  const twin = resolveMonospaceTwin(primaryAscii);
+  const rawMetrics = measureFontCharacteristics(
     settings.font_family,
     settings.font_size || 14
   );
-  const hasNonAscii = Boolean(settings.non_ascii_font_family?.trim());
-  const useAsciiAlias = !mac && hasNonAscii && metrics.hasOwnHangul;
+  const nonAsciiRaw = settings.non_ascii_font_family?.trim() ?? '';
+  const nonAsciiPrimary = extractPrimaryFontName(nonAsciiRaw);
+  const hasDistinctNonAscii =
+    Boolean(nonAsciiRaw) &&
+    nonAsciiPrimary.toLowerCase() !== 'monospace' &&
+    nonAsciiPrimary.toLowerCase() !== primaryAscii.toLowerCase() &&
+    (!twin || nonAsciiPrimary.toLowerCase() !== twin.toLowerCase());
+  const useAsciiAlias =
+    !mac &&
+    hasDistinctNonAscii &&
+    (twin ? true : rawMetrics.hasOwnHangul && !rawMetrics.isProportional);
   const fontFamily = buildEffectiveTerminalFontFamily(
     settings.font_family,
     settings.non_ascii_font_family,
     true,
     {
       isMac: mac,
-      asciiIsProportional: metrics.isProportional,
+      asciiIsProportional: rawMetrics.isProportional,
       useAsciiUnicodeRangeAlias: useAsciiAlias,
     }
   );
@@ -153,6 +165,10 @@ function preloadFontFamilies(settings: AppSettings): void {
   const primary = extractPrimaryFontName(settings.font_family).replace(/["'\\]/g, '');
   if (primary && primary.toLowerCase() !== 'monospace') {
     void document.fonts.load(`${size}px "${primary}"`).catch(() => {});
+  }
+  const twin = resolveMonospaceTwin(primary);
+  if (twin) {
+    void document.fonts.load(`${size}px "${twin}"`).catch(() => {});
   }
   const nonAscii = settings.non_ascii_font_family?.trim();
   if (nonAscii) {

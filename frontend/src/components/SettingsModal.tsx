@@ -648,10 +648,7 @@ export const SettingsView: React.FC<{
       {
         isMac: mac,
         asciiIsProportional: metrics.isProportional,
-        useAsciiUnicodeRangeAlias:
-          !mac &&
-          Boolean(draft.non_ascii_font_family?.trim()) &&
-          metrics.hasOwnHangul,
+        useAsciiUnicodeRangeAlias: false,
       }
     );
   }, [draft.font_family, draft.non_ascii_font_family, draft.font_size]);
@@ -1707,7 +1704,7 @@ export const SettingsView: React.FC<{
                         background: previewPreset.xterm.background,
                         color: previewPreset.xterm.foreground,
                         borderColor: previewPreset.ui.border,
-                        fontFamily: draft.font_family,
+                        fontFamily: previewFontFamily,
                         fontSize: Math.min(
                           18,
                           Math.max(11, draft.font_size || 14)

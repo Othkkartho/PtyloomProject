@@ -40,6 +40,29 @@ const MONO_ANCHOR_WINDOWS = '"Cascadia Mono", "Consolas"';
 const MONO_ANCHOR_MAC = '"Menlo", "Monaco"';
 const MONO_ANCHOR_LINUX = '"DejaVu Sans Mono", "Liberation Mono"';
 
+const PROPORTIONAL_TO_MONO_TWIN: Record<string, string> = {
+  gulim: 'GulimChe',
+  '굴림': 'GulimChe',
+  dotum: 'DotumChe',
+  '돋움': 'DotumChe',
+  batang: 'BatangChe',
+  '바탕': 'BatangChe',
+  gungsuh: 'GungsuhChe',
+  '궁서': 'GungsuhChe',
+  'ms pgothic': 'MS Gothic',
+  'ms ui gothic': 'MS Gothic',
+  'ms pmincho': 'MS Mincho',
+};
+
+/**
+ * Maps known proportional CJK system fonts to their bundled monospace twin
+ * so xterm.js keeps exact 1:2 cell metrics without losing the font's appearance.
+ */
+export function resolveMonospaceTwin(fontFamily: string): string | null {
+  const primary = extractPrimaryFontName(fontFamily).toLowerCase();
+  return PROPORTIONAL_TO_MONO_TWIN[primary] ?? null;
+}
+
 export interface FontCharacteristics {
   isProportional: boolean;
   hasOwnHangul: boolean;
@@ -50,11 +73,13 @@ export function classifyFontMetrics(metrics: {
   iWidth: number;
   fontSize?: number;
 }): { isProportional: boolean } {
-  const { wWidth, iWidth } = metrics;
+  const { wWidth, iWidth, fontSize } = metrics;
   if (!(wWidth > 0) || !(iWidth > 0)) {
     return { isProportional: false };
   }
-  return { isProportional: wWidth > iWidth * 1.15 };
+  const wideEmRatio =
+    typeof fontSize === 'number' && fontSize > 0 && wWidth > fontSize * 0.72;
+  return { isProportional: wWidth > iWidth * 1.15 || wideEmRatio };
 }
 
 const characteristicsCache = new Map<string, FontCharacteristics>();
@@ -141,7 +166,8 @@ export function buildAsciiFontFaceCss(asciiFontFamily: string): string {
   if (!primary || primary.toLowerCase() === 'monospace') {
     return '';
   }
-  const safe = primary.replace(/["'\\]/g, '');
+  const effectivePrimary = resolveMonospaceTwin(primary) ?? primary;
+  const safe = effectivePrimary.replace(/["'\\]/g, '');
   return `@font-face {
   font-family: "${ASCII_FONT_ALIAS}";
   src: local("${safe}");
@@ -174,52 +200,58 @@ export function buildEffectiveTerminalFontFamily(
   const platform = options?.platform ?? (options?.isMac ? 'mac' : detectPlatformKind());
   const isMac = options?.isMac ?? platform === 'mac';
   const asciiIsProportional = Boolean(options?.asciiIsProportional);
-  const useAlias = Boolean(options?.useAsciiUnicodeRangeAlias) && !isMac;
 
   const asciiClean = asciiFontFamily.trim() || 'monospace';
   const primaryAscii = extractPrimaryFontName(asciiClean);
   const safeAscii = primaryAscii.replace(/["'\\]/g, '');
+  const twin = resolveMonospaceTwin(primaryAscii);
   const nonAsciiRaw = (nonAsciiFontFamily ?? '').trim();
   const primaryNonAscii = extractPrimaryFontName(nonAsciiRaw);
   const hasDistinctNonAscii =
-    Boolean(nonAsciiRaw) && primaryNonAscii.toLowerCase() !== 'monospace';
+    Boolean(nonAsciiRaw) &&
+    primaryNonAscii.toLowerCase() !== 'monospace' &&
+    primaryNonAscii.toLowerCase() !== primaryAscii.toLowerCase() &&
+    (!twin || primaryNonAscii.toLowerCase() !== twin.toLowerCase());
   const safeNonAscii = primaryNonAscii.replace(/["'\\]/g, '');
+  const useAlias =
+    Boolean(options?.useAsciiUnicodeRangeAlias) &&
+    !isMac &&
+    hasDistinctNonAscii &&
+    (!asciiIsProportional || Boolean(twin));
+
+  const anchor =
+    platform === 'mac'
+      ? MONO_ANCHOR_MAC
+      : platform === 'linux'
+        ? MONO_ANCHOR_LINUX
+        : MONO_ANCHOR_WINDOWS;
 
   const parts: string[] = [];
 
-  // When the user picks a proportional font (such as Malgun Gothic on Windows or
-  // Apple SD Gothic Neo on macOS), anchor monospace cell metrics with a platform
-  // mono font first so xterm.js doesn't inflate ASCII character spacing.
-  if (asciiIsProportional && !hasDistinctNonAscii) {
-    const anchor =
-      platform === 'mac'
-        ? MONO_ANCHOR_MAC
-        : platform === 'linux'
-          ? MONO_ANCHOR_LINUX
-          : MONO_ANCHOR_WINDOWS;
-    parts.push(anchor);
-  }
-
-  if (hasDistinctNonAscii) {
-    if (useAlias && primaryAscii && primaryAscii.toLowerCase() !== 'monospace') {
-      parts.push(`"${ASCII_FONT_ALIAS}"`);
-      parts.push(`"${safeNonAscii}"`);
-    } else {
-      // On macOS WKWebView (and when ASCII font has no Hangul glyphs), list both
-      // real font families directly because @font-face local() is unreliable.
-      if (asciiIsProportional) {
-        const anchor =
-          platform === 'mac'
-            ? MONO_ANCHOR_MAC
-            : platform === 'linux'
-              ? MONO_ANCHOR_LINUX
-              : MONO_ANCHOR_WINDOWS;
-        parts.push(anchor);
-      } else if (safeAscii && safeAscii.toLowerCase() !== 'monospace') {
-        parts.push(`"${safeAscii}"`);
-      }
-      parts.push(`"${safeNonAscii}"`);
+  if (!hasDistinctNonAscii) {
+    if (twin) {
+      parts.push(`"${twin}"`);
+      parts.push(anchor);
+    } else if (asciiIsProportional) {
+      // Anchor monospace cell metrics with a platform mono font first so
+      // xterm.js doesn't inflate ASCII character spacing.
+      parts.push(anchor);
     }
+  } else if (useAlias && primaryAscii && primaryAscii.toLowerCase() !== 'monospace') {
+    parts.push(`"${ASCII_FONT_ALIAS}"`);
+    parts.push(`"${safeNonAscii}"`);
+  } else {
+    // On macOS WKWebView (and when ASCII font has no Hangul glyphs or cannot be
+    // aliased safely), list real font families directly.
+    if (twin) {
+      parts.push(`"${twin}"`);
+      parts.push(anchor);
+    } else if (asciiIsProportional) {
+      parts.push(anchor);
+    } else if (safeAscii && safeAscii.toLowerCase() !== 'monospace') {
+      parts.push(`"${safeAscii}"`);
+    }
+    parts.push(`"${safeNonAscii}"`);
   }
 
   if (safeAscii && safeAscii.toLowerCase() !== 'monospace') {

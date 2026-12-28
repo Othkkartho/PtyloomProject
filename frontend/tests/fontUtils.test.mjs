@@ -9,6 +9,7 @@ import {
   extractPrimaryFontName,
   formatFontFamilyValue,
   resolveFontDisplayName,
+  resolveMonospaceTwin,
 } from '../src/utils/fontUtils.ts';
 
 test('FONT_SIZE_PRESETS supports font sizes up to 48px', () => {
@@ -38,8 +39,23 @@ test('extractPrimaryFontName and formatFontFamilyValue preserve generic vs quote
 
 test('classifyFontMetrics detects proportional vs monospace fonts', () => {
   assert.equal(classifyFontMetrics({ wWidth: 14, iWidth: 5 }).isProportional, true);
-  assert.equal(classifyFontMetrics({ wWidth: 8.4, iWidth: 8.4 }).isProportional, false);
+  assert.equal(classifyFontMetrics({ wWidth: 11, iWidth: 10, fontSize: 14 }).isProportional, true);
+  assert.equal(classifyFontMetrics({ wWidth: 8.4, iWidth: 8.4, fontSize: 14 }).isProportional, false);
   assert.equal(classifyFontMetrics({ wWidth: 0, iWidth: 0 }).isProportional, false);
+});
+
+test('resolveMonospaceTwin maps proportional CJK fonts to bundled monospace twins', () => {
+  assert.equal(resolveMonospaceTwin('"Gulim", monospace'), 'GulimChe');
+  assert.equal(resolveMonospaceTwin('굴림'), 'GulimChe');
+  assert.equal(resolveMonospaceTwin('Dotum'), 'DotumChe');
+  assert.equal(resolveMonospaceTwin('돋움'), 'DotumChe');
+  assert.equal(resolveMonospaceTwin('Batang'), 'BatangChe');
+  assert.equal(resolveMonospaceTwin('바탕'), 'BatangChe');
+  assert.equal(resolveMonospaceTwin('Gungsuh'), 'GungsuhChe');
+  assert.equal(resolveMonospaceTwin('궁서'), 'GungsuhChe');
+  assert.equal(resolveMonospaceTwin('MS PGothic'), 'MS Gothic');
+  assert.equal(resolveMonospaceTwin('Consolas'), null);
+  assert.equal(resolveMonospaceTwin('Malgun Gothic'), null);
 });
 
 test('buildAsciiFontFaceCss and buildEffectiveTerminalFontFamily support dual fonts, macOS direct stack, and Windows proportional Korean anchoring', () => {
@@ -84,4 +100,29 @@ test('buildAsciiFontFaceCss and buildEffectiveTerminalFontFamily support dual fo
     { platform: 'win', isMac: false }
   );
   assert.equal(noEmoji.includes('Noto Color Emoji'), false);
+
+  // Setting BOTH ASCII and Non-ASCII to Gulim maps to GulimChe + mono anchor without alias
+  const gulimBoth = buildEffectiveTerminalFontFamily(
+    '"Gulim", monospace',
+    'Gulim',
+    true,
+    { platform: 'win', isMac: false, asciiIsProportional: true, useAsciiUnicodeRangeAlias: true }
+  );
+  assert.equal(gulimBoth.includes(ASCII_FONT_ALIAS), false);
+  assert.ok(gulimBoth.startsWith('"GulimChe", "Cascadia Mono", "Consolas", "Gulim"'));
+
+  // Dual font with Gulim (ASCII) + Malgun Gothic (Non-ASCII) aliases local("GulimChe")
+  const gulimCss = buildAsciiFontFaceCss('"Gulim", monospace');
+  assert.ok(gulimCss.includes('local("GulimChe")'));
+  assert.equal(gulimCss.includes('local("Gulim")'), false);
+
+  // Setting BOTH ASCII and Non-ASCII to Malgun Gothic (no twin) anchors with mono and never aliases
+  const malgunBoth = buildEffectiveTerminalFontFamily(
+    '"Malgun Gothic", monospace',
+    'Malgun Gothic',
+    true,
+    { platform: 'win', isMac: false, asciiIsProportional: true, useAsciiUnicodeRangeAlias: true }
+  );
+  assert.equal(malgunBoth.includes(ASCII_FONT_ALIAS), false);
+  assert.ok(malgunBoth.startsWith('"Cascadia Mono", "Consolas", "Malgun Gothic"'));
 });
