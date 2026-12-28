@@ -152,6 +152,7 @@ export interface AppTransport {
     hostLabel: string;
     sessionId?: SessionId | null;
     needsPasswordPrompt: boolean;
+    initialCwd?: string | null;
   }): Promise<void>;
   getDualSftpWindowMeta(windowId: string): Promise<DualSftpWindowMeta | null>;
   setDualSftpWindowSession(

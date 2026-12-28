@@ -254,12 +254,8 @@ export function canDropOnGroup<T extends WorkspaceTabLike>(
     return { allowed: true };
   }
 
-  // Bookmark drop
-  if (zone === 'center') {
-    return { allowed: true };
-  }
-  // Never allow splitting when only 1 session is open (or 0)
-  return { allowed: totalTabs > 1 };
+  // Bookmark drop can always merge or split, even when only 1 session is open
+  return { allowed: true };
 }
 
 export function splitGroupWithTab<T extends WorkspaceTabLike>(
@@ -323,12 +319,6 @@ export function splitGroupWithNewTab<T extends WorkspaceTabLike>(
   makeSplitId: () => string,
   makeGroupId: () => string
 ): { tree: WorkspaceSplitTree<T>; groupId: string } {
-  if (countTotalTabs(root) <= 1) {
-    return {
-      tree: addTabToGroup(root, targetGroupId, newTab, true),
-      groupId: targetGroupId,
-    };
-  }
   const newGroupId = makeGroupId();
   const newGroup: WorkspaceGroupNode<T> = {
     type: 'group',

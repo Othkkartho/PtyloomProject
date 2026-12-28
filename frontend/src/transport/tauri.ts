@@ -407,6 +407,7 @@ export class TauriTransport implements AppTransport {
     hostLabel: string;
     sessionId?: SessionId | null;
     needsPasswordPrompt: boolean;
+    initialCwd?: string | null;
   }): Promise<void> {
     await invoke('open_dual_sftp_window', {
       bookmarkId: params.bookmarkId,
@@ -414,6 +415,7 @@ export class TauriTransport implements AppTransport {
       hostLabel: params.hostLabel,
       sessionId: params.sessionId ?? null,
       needsPasswordPrompt: params.needsPasswordPrompt,
+      initialCwd: params.initialCwd ?? null,
     });
   }
 

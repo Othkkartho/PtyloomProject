@@ -10,6 +10,7 @@ import {
   moveTabToGroup,
   removeTabFromWorkspace,
   reorderTabInGroup,
+  splitGroupWithNewTab,
   splitGroupWithTab,
   splitTabIntoNewGroup,
 } from '../src/utils/workspaceTree.ts';
@@ -18,7 +19,8 @@ let seq = 0;
 const nextSplit = () => `split-${++seq}`;
 const nextGroup = () => `grp-${++seq}`;
 
-test('single session cannot be split by dragging tab or bookmark to edge', () => {
+test('single session cannot split itself, but dragging a bookmark to edge splits into 2 groups', () => {
+  seq = 0;
   const root = {
     type: 'group',
     id: 'g1',
@@ -32,7 +34,11 @@ test('single session cannot be split by dragging tab or bookmark to edge', () =>
   );
   assert.equal(
     canDropOnGroup(root, 'g1', 'left', { kind: 'bookmark', count: 1 }).allowed,
-    false
+    true
+  );
+  assert.equal(
+    canDropOnGroup(root, 'g1', 'right', { kind: 'bookmark', count: 1 }).allowed,
+    true
   );
   assert.equal(
     canDropOnGroup(root, 'g1', 'center', { kind: 'bookmark', count: 1 }).allowed,
@@ -40,6 +46,21 @@ test('single session cannot be split by dragging tab or bookmark to edge', () =>
   );
   const unchanged = splitGroupWithTab(root, 't1', 'g1', 'right', nextSplit, nextGroup);
   assert.equal(unchanged.type, 'group');
+
+  const splitRes = splitGroupWithNewTab(
+    root,
+    { id: 't2', title: 'ssh2' },
+    'g1',
+    'right',
+    nextSplit,
+    nextGroup
+  );
+  assert.equal(splitRes.tree.type, 'split');
+  assert.equal(splitRes.tree.direction, 'horizontal');
+  assert.deepEqual(
+    collectGroups(splitRes.tree).map((g) => g.tabs.map((t) => t.title)),
+    [['test1'], ['ssh2']]
+  );
 });
 
 test('dragging test2 from | test1, test2 | to right splits into | test1 | test2 |', () => {

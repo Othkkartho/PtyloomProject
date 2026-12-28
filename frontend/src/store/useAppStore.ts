@@ -6,6 +6,7 @@ import {
   disposeTerminal,
   focusTerminal,
   reconnectTerminalSession,
+  resolveTerminalCurrentCwd,
 } from '../utils/terminalRegistry';
 import { reorderTabsList } from '../utils/tabOrder';
 import {
@@ -831,10 +832,17 @@ interface AppState {
   ) => Promise<BookmarkImportResult>;
   connectBookmark: (bookmark: Bookmark) => Promise<void>;
   connectBookmarks: (bookmarks: Bookmark[]) => Promise<void>;
-  connectBookmarkSftp: (bookmark: Bookmark) => Promise<void>;
+  connectBookmarkSftp: (
+    bookmark: Bookmark,
+    initialCwd?: string | null
+  ) => Promise<void>;
   openFtpTab: (bookmark: Bookmark, passwordOverride?: string | null) => Promise<void>;
   openFtpDirectTab: (config: FtpConnectionConfig, title?: string) => Promise<void>;
-  openSftpDirectTab: (config: SessionConfig, title?: string) => Promise<void>;
+  openSftpDirectTab: (
+    config: SessionConfig,
+    title?: string,
+    initialCwd?: string | null
+  ) => Promise<void>;
   reconnectSftpTab: (tabId: string) => Promise<void>;
   updateSettings: (settings: AppSettings) => Promise<void>;
   getActivePane: () => PaneNode | null;
@@ -1509,16 +1517,17 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       const s = get();
       const pane = s.getActivePane();
       if (!pane || pane.config.protocol !== 'ssh') return;
+      const initialCwd = resolveTerminalCurrentCwd(pane.id, pane.detectedCwd);
       if (pane.bookmarkId) {
         const bm = s.bookmarkTree.bookmarks.find(
           (b) => b.id === pane.bookmarkId
         );
         if (bm && bm.protocol === 'ssh') {
-          await s.connectBookmarkSftp(bm);
+          await s.connectBookmarkSftp(bm, initialCwd);
           return;
         }
       }
-      await s.openSftpDirectTab(pane.config, pane.title);
+      await s.openSftpDirectTab(pane.config, pane.title, initialCwd);
     },
 
     loadSystemFonts: async () => {
@@ -1720,6 +1729,23 @@ export const useAppStore = create<AppState>((rawSet, get) => {
           return;
         }
         if (bookmarkNeedsPasswordPrompt(bm)) {
+          if (zone !== 'center') {
+            const isTelnet = bm.protocol === 'telnet';
+            set({
+              quickSshModal: {
+                step: 'password',
+                target: {
+                  host: bm.host?.trim() || '127.0.0.1',
+                  port: bm.port || (isTelnet ? 23 : 22),
+                  username: bm.username?.trim() || (isTelnet ? '' : 'root'),
+                  bookmark: bm,
+                  connectMode: 'drop-split',
+                  dropGroupTarget: { targetGroupId, zone },
+                },
+              },
+            });
+            return;
+          }
           await get().connectBookmark(bm);
           return;
         }
@@ -1742,10 +1768,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
               undefined,
               newTab.id
             );
-          } else if (
-            zone === 'center' ||
-            countTotalTabs(latestTree) <= 1
-          ) {
+          } else if (zone === 'center') {
             commitTree(
               addTabToGroup(latestTree, targetGroupId, newTab, true),
               targetGroupId,
@@ -3318,6 +3341,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
             hostLabel,
             sessionId: sid,
             needsPasswordPrompt: !savedSecret,
+            initialCwd: prompt.initialCwd ?? null,
           });
           set({ quickSshModal: null });
           return;
@@ -3334,6 +3358,40 @@ export const useAppStore = create<AppState>((rawSet, get) => {
             : baseCfg.protocol === 'telnet'
               ? { ...baseCfg, password }
               : baseCfg;
+
+        if (prompt.connectMode === 'drop-split' && prompt.dropGroupTarget) {
+          const { targetGroupId, zone } = prompt.dropGroupTarget;
+          const newPane = makePane(bm.name, cfg, bm.id);
+          const newTab: TabItem = makeSingleTabFromPane(newPane);
+          const latestTree = get().workspaceTree;
+          if (latestTree && findGroup(latestTree, targetGroupId)) {
+            const splitRes = splitGroupWithNewTab(
+              latestTree,
+              newTab,
+              targetGroupId,
+              zone,
+              () => `wsplit-${uid()}`,
+              () => `grp-${uid()}`
+            );
+            commitTree(splitRes.tree, splitRes.groupId, newTab.id);
+            if (
+              shouldAutoSaveBookmarkPassword(
+                bm,
+                password,
+                true,
+                overwriteExisting
+              )
+            ) {
+              pendingBookmarkPasswordSaves.set(newPane.id, {
+                bookmarkId: bm.id,
+                password,
+                overwriteExisting,
+              });
+            }
+            scheduleSaveWorkspaceState();
+            return;
+          }
+        }
 
         if (prompt.connectMode === 'drop-split' && prompt.dropTarget) {
           const { targetTabId, targetPaneId, zone } = prompt.dropTarget;
@@ -3774,7 +3832,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       }
     },
 
-    openSftpDirectTab: async (config, title) => {
+    openSftpDirectTab: async (config, title, initialCwd = null) => {
       if (config.protocol !== 'ssh') return;
       const user = config.username?.trim();
       const hostLabel = user
@@ -3793,6 +3851,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         sessionId: null,
         status: 'connecting',
         directSftpConfig: config,
+        initialRemotePath: initialCwd,
       };
       set((s) => ({
         tabs: [...s.tabs, newTab],
@@ -3913,7 +3972,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       }
     },
 
-    connectBookmarkSftp: async (bookmark) => {
+    connectBookmarkSftp: async (bookmark, initialCwd = null) => {
       if (bookmark.protocol !== 'ssh') return;
       if (bookmarkNeedsPasswordPrompt(bookmark)) {
         set({
@@ -3924,6 +3983,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
               port: bookmark.port || 22,
               username: bookmark.username?.trim() || 'root',
               bookmark,
+              initialCwd,
               connectMode: 'sftp',
             },
           },
@@ -3941,6 +4001,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         hostLabel,
         sessionId: null,
         needsPasswordPrompt: false,
+        initialCwd,
       });
     },
 

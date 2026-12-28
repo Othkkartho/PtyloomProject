@@ -75,6 +75,7 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
         hostLabel: nextMeta.host_label,
         sessionId: nextMeta.session_id,
         status: nextMeta.session_id !== null ? 'connected' : 'connecting',
+        initialRemotePath: nextMeta.initial_cwd ?? null,
       });
 
       if (nextMeta.session_id !== null) {

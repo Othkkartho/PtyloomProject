@@ -56,6 +56,7 @@ pub struct DualSftpWindowMeta {
     pub host_label: String,
     pub session_id: Option<SessionId>,
     pub needs_password_prompt: bool,
+    pub initial_cwd: Option<String>,
 }
 
 pub struct AppState {
@@ -1129,6 +1130,7 @@ pub async fn open_dual_sftp_window(
     host_label: String,
     session_id: Option<SessionId>,
     needs_password_prompt: bool,
+    initial_cwd: Option<String>,
 ) -> Result<(), String> {
     ensure_unlocked(&state)?;
     let safe_id: String = bookmark_id
@@ -1151,6 +1153,14 @@ pub async fn open_dual_sftp_window(
         host_label,
         session_id,
         needs_password_prompt,
+        initial_cwd: initial_cwd.and_then(|c| {
+            let trimmed = c.trim().to_string();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        }),
     };
 
     let prev_session_to_close = if let Some(prev) = state.dual_sftp_windows.get(&label) {

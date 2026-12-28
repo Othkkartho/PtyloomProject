@@ -69,6 +69,10 @@ import {
   normalizeLocalTreeKey,
   normalizeRemotePath,
 } from '../utils/sftpPathUtils';
+import {
+  expandRemoteInitialCwd,
+  resolveInitialRemoteDir,
+} from '../utils/sftpInitialPath';
 
 const UPLOAD_CHUNK_BYTES = 256 * 1024;
 
@@ -497,13 +501,16 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     async (
       targetPath: string,
       sidOverride?: number,
-      options?: { scrollTree?: boolean }
-    ) => {
+      options?: { scrollTree?: boolean; suppressError?: boolean }
+    ): Promise<boolean> => {
       const sid = sidOverride ?? tab.sessionId;
-      if (sid === null) return;
+      if (sid === null) return false;
       const norm = normalizeRemotePath(targetPath);
       const scrollTree = options?.scrollTree ?? true;
-      setRemoteError(null);
+      const suppressError = options?.suppressError ?? false;
+      if (!suppressError) {
+        setRemoteError(null);
+      }
       try {
         const list = await transport.sftpListDir(sid, norm);
         const ancestors = getRemotePathAncestors(norm);
@@ -518,6 +525,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
             }))
         );
 
+        setRemoteError(null);
         setRemoteEntries(list);
         setRemotePath(norm);
         setRemotePathInput(norm);
@@ -545,8 +553,12 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
         if (scrollTree) {
           pendingRemoteTreeScrollRef.current = norm;
         }
+        return true;
       } catch (err: unknown) {
-        setRemoteError(err instanceof Error ? err.message : String(err));
+        if (!suppressError) {
+          setRemoteError(err instanceof Error ? err.message : String(err));
+        }
+        return false;
       }
     },
     [tab.sessionId, transport]
@@ -580,9 +592,15 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     }
   }, [remotePath, remoteTreeChildren, remoteExpanded]);
 
+  const remoteHomeDirRef = useRef<string>('/');
+  const remoteInitializedSidRef = useRef<number | null>(null);
+
   // Initialize Remote site when SSH/SFTP/FTP session connects
   useEffect(() => {
-    if (tab.sessionId === null || tab.status !== 'connected') return;
+    if (tab.sessionId === null || tab.status !== 'connected') {
+      remoteInitializedSidRef.current = null;
+      return;
+    }
     let cancelled = false;
     const sid = tab.sessionId;
     const initRemote = async () => {
@@ -596,9 +614,31 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           setProtocolMode(info.protocol_mode);
         }
         const home = info.home_dir || '/';
+        remoteHomeDirRef.current = home;
         setRemoteRoot(getRemoteRoot(home));
-        const initial = info.last_path?.trim() || home;
-        await loadRemoteDir(initial, sid);
+        const primary = resolveInitialRemoteDir(
+          tab.initialRemotePath,
+          info.last_path,
+          home
+        );
+        const candidates = [primary];
+        const trimmedLast = info.last_path?.trim();
+        if (trimmedLast && !candidates.includes(trimmedLast)) {
+          candidates.push(trimmedLast);
+        }
+        if (!candidates.includes(home)) {
+          candidates.push(home);
+        }
+        let ok = false;
+        for (let i = 0; i < candidates.length; i += 1) {
+          ok = await loadRemoteDir(candidates[i], sid, {
+            suppressError: i < candidates.length - 1,
+          });
+          if (ok || cancelled) break;
+        }
+        if (!cancelled) {
+          remoteInitializedSidRef.current = sid;
+        }
       } catch (err: unknown) {
         if (!cancelled) {
           setRemoteError(err instanceof Error ? err.message : String(err));
@@ -610,6 +650,23 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
       cancelled = true;
     };
   }, [tab.sessionId, tab.status, transport]);
+
+  // Navigate when an already-open Dual SFTP window receives a new terminal CWD
+  useEffect(() => {
+    if (
+      tab.sessionId === null ||
+      tab.status !== 'connected' ||
+      remoteInitializedSidRef.current !== tab.sessionId
+    ) {
+      return;
+    }
+    const expanded = expandRemoteInitialCwd(
+      tab.initialRemotePath,
+      remoteHomeDirRef.current
+    );
+    if (!expanded || normalizeRemotePath(expanded) === remotePath) return;
+    void loadRemoteDir(expanded, tab.sessionId, { suppressError: true });
+  }, [tab.initialRemotePath, tab.sessionId, tab.status, loadRemoteDir]);
 
   const toggleLocalTreeNode = async (nodePath: string) => {
     const nodeKey = normalizeLocalTreeKey(nodePath, localSep);

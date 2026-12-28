@@ -436,6 +436,7 @@ export interface DualSftpWindowMeta {
   host_label: string;
   session_id: SessionId | null;
   needs_password_prompt: boolean;
+  initial_cwd?: string | null;
 }
 
 export interface SftpEntry {
@@ -515,11 +516,16 @@ export interface QuickSshPromptState {
   authErrorMessage?: string;
   overwriteSavedPassword?: boolean;
   bookmark?: Bookmark;
+  initialCwd?: string | null;
   connectMode?: 'terminal' | 'sftp' | 'drop-split';
   dropTarget?: {
     targetTabId: string;
     targetPaneId: string;
     zone: DropZone;
+  };
+  dropGroupTarget?: {
+    targetGroupId: string;
+    zone: Exclude<DropZone, 'center'>;
   };
 }
 
@@ -637,6 +643,7 @@ export interface SftpTabItem {
   errorMessage?: string;
   directFtpConfig?: FtpConnectionConfig | null;
   directSftpConfig?: SessionConfig | null;
+  initialRemotePath?: string | null;
 }
 
 export interface ImportedRawFile {
