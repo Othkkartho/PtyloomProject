@@ -67,10 +67,11 @@ pub fn list_local_dir(path: &str) -> Result<Vec<LocalFsEntry>, SessionError> {
 
     for item in read_dir {
         let Ok(entry) = item else { continue };
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.is_empty() {
+        let raw_name = entry.file_name().to_string_lossy().into_owned();
+        if raw_name.is_empty() {
             continue;
         }
+        let name = crate::filename_norm::normalize_nfc(&raw_name);
         let file_type_meta = entry.file_type().ok();
         let is_symlink = file_type_meta.is_some_and(|ft| ft.is_symlink());
         let entry_path = entry.path();
@@ -190,6 +191,26 @@ mod tests {
         local_remove(renamed.to_str().unwrap(), false).unwrap();
         local_remove(sub.to_str().unwrap(), true).unwrap();
         assert!(list_local_dir(root.to_str().unwrap()).unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn list_local_dir_normalizes_nfd_hangul_names_to_nfc() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ptyloom-local-fs-nfc-{nanos}"));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let nfd_name = "\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}.txt";
+        let file = root.join(nfd_name);
+        std::fs::write(&file, b"ok").unwrap();
+
+        let entries = list_local_dir(root.to_str().unwrap()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "한글.txt");
 
         let _ = std::fs::remove_dir_all(&root);
     }

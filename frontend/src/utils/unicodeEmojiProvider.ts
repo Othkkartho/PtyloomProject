@@ -11,9 +11,12 @@ function packProperty(kind: number, width: 0 | 1 | 2, shouldJoin: boolean): numb
 function isCombiningMark(cp: number): boolean {
   return (
     (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1160 && cp <= 0x11ff) || // Hangul Jungseong & Jongseong (NFD)
     (cp >= 0x1ab0 && cp <= 0x1aff) ||
     (cp >= 0x1dc0 && cp <= 0x1dff) ||
     (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xd7b0 && cp <= 0xd7c6) || // Hangul Jungseong Extended-B
+    (cp >= 0xd7cb && cp <= 0xd7fb) || // Hangul Jongseong Extended-B
     (cp >= 0xfe20 && cp <= 0xfe2f)
   );
 }

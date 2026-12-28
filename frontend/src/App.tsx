@@ -300,6 +300,7 @@ export const App: React.FC = () => {
     if (appLockState !== 'unlocked') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (e.isComposing || e.keyCode === 229) return;
       if (useAppStore.getState().keybindCapturing) return;
 
       const isMac = isMacPlatform();

@@ -27,3 +27,16 @@ test('emojiCharProperties packs join bits for ZWJ sequences and flag pairs', () 
   assert.equal(riK & 1, 0);
   assert.equal(riR & 1, 1); // flag pair joins
 });
+
+test('NFD Hangul jungseong and jongseong join into choseong as zero-width combining marks', () => {
+  assert.equal(emojiWcwidth(0x1112), 2); // ᄒ (choseong)
+  assert.equal(emojiWcwidth(0x1161), 0); // ᅡ (jungseong)
+  assert.equal(emojiWcwidth(0x11ab), 0); // ᆫ (jongseong)
+
+  const cho = emojiCharProperties(0x1112, 0);
+  const jung = emojiCharProperties(0x1161, cho);
+  const jong = emojiCharProperties(0x11ab, jung);
+  assert.equal(cho & 1, 0);
+  assert.equal(jung & 1, 1);
+  assert.equal(jong & 1, 1);
+});

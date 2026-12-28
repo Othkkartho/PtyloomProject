@@ -5,6 +5,7 @@ import {
   FONT_SIZE_PRESETS,
   buildAsciiFontFaceCss,
   buildEffectiveTerminalFontFamily,
+  classifyFontMetrics,
   extractPrimaryFontName,
   formatFontFamilyValue,
   resolveFontDisplayName,
@@ -35,16 +36,52 @@ test('extractPrimaryFontName and formatFontFamilyValue preserve generic vs quote
   assert.equal(extractPrimaryFontName('"Cascadia Code", monospace'), 'Cascadia Code');
 });
 
-test('buildAsciiFontFaceCss and buildEffectiveTerminalFontFamily support dual fonts and emoji', () => {
+test('classifyFontMetrics detects proportional vs monospace fonts', () => {
+  assert.equal(classifyFontMetrics({ wWidth: 14, iWidth: 5 }).isProportional, true);
+  assert.equal(classifyFontMetrics({ wWidth: 8.4, iWidth: 8.4 }).isProportional, false);
+  assert.equal(classifyFontMetrics({ wWidth: 0, iWidth: 0 }).isProportional, false);
+});
+
+test('buildAsciiFontFaceCss and buildEffectiveTerminalFontFamily support dual fonts, macOS direct stack, and Windows proportional Korean anchoring', () => {
   const css = buildAsciiFontFaceCss('"Cascadia Code", monospace');
   assert.ok(css.includes(ASCII_FONT_ALIAS));
   assert.ok(css.includes('unicode-range: U+0000-007F'));
   assert.equal(buildAsciiFontFaceCss('monospace'), '');
 
-  const stack = buildEffectiveTerminalFontFamily('"Cascadia Code", monospace', 'D2Coding', true);
-  assert.ok(stack.startsWith(`"${ASCII_FONT_ALIAS}", "D2Coding"`));
-  assert.ok(stack.includes('Noto Color Emoji'));
+  // Windows dual font with alias enabled
+  const winDualAlias = buildEffectiveTerminalFontFamily(
+    '"Cascadia Code", monospace',
+    'D2Coding',
+    true,
+    { platform: 'win', isMac: false, useAsciiUnicodeRangeAlias: true }
+  );
+  assert.ok(winDualAlias.startsWith(`"${ASCII_FONT_ALIAS}", "D2Coding"`));
+  assert.ok(winDualAlias.includes('Noto Color Emoji'));
 
-  const noEmoji = buildEffectiveTerminalFontFamily('"Cascadia Code", monospace', '', false);
+  // macOS never uses PtyloomAsciiFont @font-face alias (blocked by WKWebView local())
+  const macDual = buildEffectiveTerminalFontFamily(
+    '"SF Mono", monospace',
+    'Apple SD Gothic Neo',
+    true,
+    { platform: 'mac', isMac: true, useAsciiUnicodeRangeAlias: true }
+  );
+  assert.equal(macDual.includes(ASCII_FONT_ALIAS), false);
+  assert.ok(macDual.startsWith('"SF Mono", "Apple SD Gothic Neo"'));
+
+  // Windows proportional Korean primary font gets anchored by monospace metric fonts
+  const winProp = buildEffectiveTerminalFontFamily(
+    '"Malgun Gothic", monospace',
+    '',
+    true,
+    { platform: 'win', isMac: false, asciiIsProportional: true }
+  );
+  assert.ok(winProp.startsWith('"Cascadia Mono", "Consolas", "Malgun Gothic"'));
+
+  const noEmoji = buildEffectiveTerminalFontFamily(
+    '"Cascadia Code", monospace',
+    '',
+    false,
+    { platform: 'win', isMac: false }
+  );
   assert.equal(noEmoji.includes('Noto Color Emoji'), false);
 });
