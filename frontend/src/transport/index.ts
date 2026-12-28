@@ -67,6 +67,7 @@ export interface AppTransport {
     req: PasteBookmarkItemsRequest
   ): Promise<PasteBookmarkItemsResult>;
   openSessionManagerWindow(): Promise<void>;
+  openSettingsWindow(): Promise<void>;
   connectBookmarksFromWindow(bookmarkIds: string[]): Promise<void>;
   exportBookmarks(includeSecrets: boolean): Promise<BookmarkExportBundle>;
   importBookmarks(

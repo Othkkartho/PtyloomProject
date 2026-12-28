@@ -363,6 +363,40 @@ pub async fn open_session_manager_window(
 }
 
 #[tauri::command]
+pub async fn open_settings_window(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    ensure_unlocked(&state)?;
+    let label = "settings";
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let is_ko = state
+        .storage
+        .get_settings()
+        .map(|s| s.language == "ko")
+        .unwrap_or(false);
+    let title = if is_ko {
+        "Ptyloom — 터미널 설정"
+    } else {
+        "Ptyloom — Terminal Settings"
+    };
+    let url = PathBuf::from("index.html?mode=settings");
+    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url))
+        .title(title)
+        .inner_size(940.0, 680.0)
+        .min_inner_size(720.0, 500.0)
+        .disable_drag_drop_handler()
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn connect_bookmarks_from_window(
     app: tauri::AppHandle,
     state: State<'_, AppState>,

@@ -311,6 +311,16 @@ export class DemoPreviewTransport implements AppTransport {
       'width=980,height=640'
     );
   }
+  async openSettingsWindow(): Promise<void> {
+    const qs = window.location.search.includes('preview=demo')
+      ? '?mode=settings&preview=demo'
+      : '?mode=settings';
+    window.open(
+      `${window.location.pathname}${qs}`,
+      'ptyloom-settings',
+      'width=940,height=680'
+    );
+  }
   async connectBookmarksFromWindow(): Promise<void> {}
   async exportBookmarks(includeSecrets: boolean): Promise<BookmarkExportBundle> {
     if (includeSecrets && this.masterKeyMode === 'vault') {

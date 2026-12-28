@@ -505,7 +505,9 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
                     .webview_windows()
                     .into_iter()
                     .find(|(label, win)| {
-                        (label.starts_with("sftp-") || label == "session-manager")
+                        (label.starts_with("sftp-")
+                            || label == "session-manager"
+                            || label == "settings")
                             && win.is_focused().unwrap_or(false)
                     })
                     .map(|(_, win)| win);
@@ -536,6 +538,7 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::reorder_bookmark_tree,
             commands::paste_bookmark_items,
             commands::open_session_manager_window,
+            commands::open_settings_window,
             commands::connect_bookmarks_from_window,
             commands::export_bookmarks,
             commands::import_bookmarks,

@@ -15,6 +15,8 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
   - Pressing the SFTP shortcut (`Ctrl+Shift+S`) or toolbar button now opens (or retargets) the SFTP remote pane at the active terminal's current working directory using OSC 7, prompt-line parsing, or title detection with graceful fallback to last path / home directory.
 - **Folder-Scoped Duplicate Bookmark Names (Issue #33) (`db.rs`, `QuickConnectModal.tsx`, `sessionImporter.ts`)**:
   - Allowed duplicate session bookmark names across different folders while rejecting duplicates within the same folder across create/edit, drag-move (`reorder_tree`), copy/cut paste, and external import.
+- **Standalone Terminal Settings Window (`SettingsWindowApp.tsx`, `SettingsModal.tsx`, `commands.rs`, `lib.rs`, `App.tsx`)**:
+  - Opened **Terminal Settings** in a dedicated standalone OS window (`index.html?mode=settings`), matching the SFTP and Session Manager windows, instead of an in-workspace tab, with single-instance focus, `Ctrl+W`/`Cmd+W` close support, and live cross-window settings sync back to open terminals.
 
 ### Fixed
 - **Bookmark Drag-to-Split With Single Open Session (`workspaceTree.ts`, `useAppStore.ts`)**:

@@ -6,14 +6,12 @@ import {
   FolderOpen,
   Plus,
   Search,
-  Settings,
   X,
 } from 'lucide-react';
 import { DEFAULT_ENCODING, ENCODING_OPTIONS } from '../constants/encodings';
 import { useI18n } from '../i18n';
 import {
   getProtocolBadge,
-  isSettingsTab,
   isSftpTab,
   isTerminalTab,
   useAppStore,
@@ -27,7 +25,6 @@ import {
   type WorkspaceGroupNode,
 } from '../utils/workspaceTree';
 import type { TabItem } from '../types';
-import { SettingsView } from './SettingsModal';
 import { SftpTabView } from './SftpTabView';
 import { TerminalPane } from './TerminalPane';
 
@@ -46,9 +43,6 @@ function detectDropZone(
 }
 
 function getTabStatus(tab: TabItem): 'connected' | 'connecting' | 'disconnected' {
-  if (isSettingsTab(tab)) {
-    return 'connected';
-  }
   if (isSftpTab(tab)) {
     if (tab.status === 'connected') return 'connected';
     if (tab.status === 'connecting') return 'connecting';
@@ -227,11 +221,9 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
             const isDragged =
               draggingItem?.kind === 'session-tab' &&
               draggingItem.tabId === tab.id;
-            const proto = isSettingsTab(tab)
-              ? 'SET'
-              : isSftpTab(tab)
-                ? (tab.transferProtocol ?? 'sftp').toUpperCase()
-                : getProtocolBadge(firstPane(tab.root).protocol);
+            const proto = isSftpTab(tab)
+              ? (tab.transferProtocol ?? 'sftp').toUpperCase()
+              : getProtocolBadge(firstPane(tab.root).protocol);
             const detectedHostname =
               isTerminalTab(tab) && firstPane(tab.root).protocol === 'ssh'
                 ? firstPane(tab.root).detectedHostname
@@ -346,20 +338,14 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
                     title={progressState.label ?? `${progressState.percent}%`}
                   />
                 )}
-                {isSettingsTab(tab) ? (
-                  <Settings size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                ) : (
-                  <>
-                    <span
-                      className={`tab-status-dot ${status}`}
-                      aria-label={status}
-                      title={status}
-                    />
-                    <span className="proto-tag">{proto}</span>
-                  </>
-                )}
+                <span
+                  className={`tab-status-dot ${status}`}
+                  aria-label={status}
+                  title={status}
+                />
+                <span className="proto-tag">{proto}</span>
                 <span className="tab-title">
-                  {isSettingsTab(tab) ? t('settingsTitle') : tab.title}
+                  {tab.title}
                   {detectedHostname ? ` (${detectedHostname})` : ''}
                 </span>
                 <button
@@ -526,9 +512,7 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
           void dropOnGroup(group.id, zone, payload);
         }}
       >
-        {activeTab && isSettingsTab(activeTab) ? (
-          <SettingsView key={activeTab.id} tabId={activeTab.id} />
-        ) : activeTab && isSftpTab(activeTab) ? (
+        {activeTab && isSftpTab(activeTab) ? (
           <SftpTabView key={activeTab.id} tab={activeTab} />
         ) : activeTab && isTerminalTab(activeTab) && activePane ? (
           <TerminalPane

@@ -651,10 +651,4 @@ export interface ImportedRawFile {
   data_base64: string;
 }
 
-export interface SettingsTabItem {
-  kind: 'settings';
-  id: string;
-  title: string;
-}
-
-export type TabItem = TerminalTabItem | SftpTabItem | SettingsTabItem;
+export type TabItem = TerminalTabItem | SftpTabItem;

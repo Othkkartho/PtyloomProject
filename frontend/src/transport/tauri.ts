@@ -141,6 +141,10 @@ export class TauriTransport implements AppTransport {
     await invoke('open_session_manager_window');
   }
 
+  async openSettingsWindow(): Promise<void> {
+    await invoke('open_settings_window');
+  }
+
   async connectBookmarksFromWindow(bookmarkIds: string[]): Promise<void> {
     await invoke('connect_bookmarks_from_window', { bookmarkIds });
   }

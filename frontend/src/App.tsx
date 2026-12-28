@@ -242,10 +242,21 @@ export const App: React.FC = () => {
     };
   }, [transport, openModemModal, setModemProgress, setDelayedSendProgress]);
 
-  // Cross-window bookmark sync and connect requests from Session Manager window
+  // Cross-window bookmark, settings sync and connect requests from auxiliary windows
   useEffect(() => {
+    let cleanupSettings: (() => void) | undefined;
     let cleanupBookmarks: (() => void) | undefined;
     let cleanupConnect: (() => void) | undefined;
+
+    if (transport.onSettingsUpdated) {
+      void transport
+        .onSettingsUpdated((nextSettings) => {
+          useAppStore.getState().applyExternalSettings(nextSettings);
+        })
+        .then((fn) => {
+          cleanupSettings = fn;
+        });
+    }
 
     if (transport.onBookmarksUpdated) {
       void transport
@@ -290,6 +301,7 @@ export const App: React.FC = () => {
     }
 
     return () => {
+      cleanupSettings?.();
       cleanupBookmarks?.();
       cleanupConnect?.();
     };

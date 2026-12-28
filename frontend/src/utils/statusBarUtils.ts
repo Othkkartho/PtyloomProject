@@ -12,9 +12,6 @@ export function resolveSessionSecurityStatus(tab: TabItem | null | undefined): S
   if (!tab) {
     return { level: 'disconnected', labelKey: 'statusDisconnected', detail: 'No session' };
   }
-  if (tab.kind === 'settings') {
-    return { level: 'local', labelKey: 'statusLocal', detail: 'Settings' };
-  }
   if (tab.kind === 'sftp') {
     if (tab.status !== 'connected') {
       return { level: 'disconnected', labelKey: 'statusDisconnected', detail: tab.hostLabel };

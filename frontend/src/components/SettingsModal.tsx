@@ -392,11 +392,13 @@ const SettingInfoTip: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
+export const SettingsView: React.FC<{
+  onClose?: () => void;
+  standaloneWindow?: boolean;
+}> = ({ onClose, standaloneWindow = false }) => {
   const { t } = useI18n();
   const {
     transport,
-    requestCloseTab,
     settings,
     masterPasswordEnabled,
     masterKeyMode,
@@ -963,17 +965,19 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
   return (
     <div className="settings-tab-view" aria-label={t('settingsTitle')}>
       <div className="settings-tab-card">
-        <div className="modal-header settings-tab-header">
-          <span>{t('settingsTitle')}</span>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => requestCloseTab(tabId)}
-            aria-label={t('close')}
-          >
-            <X size={16} />
-          </button>
-        </div>
+        {!standaloneWindow && (
+          <div className="modal-header settings-tab-header">
+            <span>{t('settingsTitle')}</span>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => onClose?.()}
+              aria-label={t('close')}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
 
         <div className="obsidian-settings-layout">
           <aside className="obsidian-settings-sidebar">
@@ -2547,7 +2551,7 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
             <button
               type="button"
               className="btn-secondary"
-              onClick={() => requestCloseTab(tabId)}
+              onClick={() => onClose?.()}
             >
               {t('close')}
             </button>

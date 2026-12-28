@@ -96,7 +96,6 @@ import type {
   SavedWorkspaceNode,
   SessionConfig,
   SessionId,
-  SettingsTabItem,
   SftpTabItem,
   SplitDirection,
   SplitNode,
@@ -114,12 +113,8 @@ export function isSftpTab(tab: TabItem): tab is SftpTabItem {
   return tab.kind === 'sftp';
 }
 
-export function isSettingsTab(tab: TabItem): tab is SettingsTabItem {
-  return tab.kind === 'settings';
-}
-
 export function isTerminalTab(tab: TabItem): tab is TerminalTabItem {
-  return tab.kind !== 'sftp' && tab.kind !== 'settings';
+  return tab.kind !== 'sftp';
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -736,7 +731,7 @@ interface AppState {
   runQuickCommand: (cmd: QuickCommand, targetMode?: 'focused' | 'broadcast') => Promise<number>;
   disconnectActiveSession: () => void;
   reconnectActiveSession: () => void;
-  openSettingsTab: () => void;
+  applyExternalSettings: (settings: AppSettings) => void;
   setDelayedSendProgress: (ev: DelayedSendProgressEvent | null) => void;
   openModemModal: (state: {
     sessionId: SessionId;
@@ -1828,13 +1823,11 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       }
 
       const remaining = tabs.filter((t) => t.id !== tabId);
-      const closingSettings = Boolean(target && isSettingsTab(target));
       if (remaining.length === 0) {
         set({
           tabs: [],
           activeTabId: null,
           activePaneId: null,
-          ...(closingSettings ? { settingsOpen: false } : {}),
         });
         scheduleSaveWorkspaceState();
         return;
@@ -1849,7 +1842,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         activePaneId: isTerminalTab(nextActiveTab)
           ? firstPane(nextActiveTab.root).id
           : null,
-        ...(closingSettings ? { settingsOpen: false } : {}),
       });
       scheduleSaveWorkspaceState();
     },
@@ -2405,32 +2397,18 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       }
     },
 
-    openSettingsTab: () => {
-      const { tabs, workspaceTree } = get();
-      const existing = tabs.find(isSettingsTab);
-      if (existing) {
-        const owner = workspaceTree
-          ? findGroupContainingTab(workspaceTree, existing.id)
-          : null;
-        if (owner) {
-          get().setActiveSessionTab(owner.id, existing.id);
-        } else {
-          set({ activeTabId: existing.id, activePaneId: null });
-        }
-        set({ settingsOpen: true });
-        return;
-      }
-      const newTab: SettingsTabItem = {
-        kind: 'settings',
-        id: 'tab-settings',
-        title: 'Settings',
-      };
-      set({
-        tabs: [...tabs, newTab],
-        activeTabId: newTab.id,
-        activePaneId: null,
-        settingsOpen: true,
-      });
+    applyExternalSettings: (settings) => {
+      set({ settings });
+      applySettingsToAllTerminals(settings);
+      void get()
+        .transport.getMasterPasswordStatus()
+        .then((status) => {
+          set({
+            masterPasswordEnabled: status.enabled,
+            masterKeyMode: status.mode,
+          });
+        })
+        .catch(() => {});
     },
 
     setDelayedSendProgress: (ev) => set({ delayedSendProgress: ev }),
@@ -3014,14 +2992,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
 
     setSettingsOpen: (open) => {
       if (open) {
-        get().openSettingsTab();
-      } else {
-        const existing = get().tabs.find(isSettingsTab);
-        if (existing) {
-          get().closeTab(existing.id);
-        } else {
-          set({ settingsOpen: false });
-        }
+        void get().transport.openSettingsWindow();
       }
     },
     setAboutOpen: (open) => set({ aboutOpen: open }),
