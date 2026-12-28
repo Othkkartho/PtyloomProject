@@ -694,7 +694,7 @@ export class DemoPreviewTransport implements AppTransport {
     return '';
   }
   async getAppVersion(): Promise<string> {
-    return '0.11.0';
+    return '0.11.1';
   }
   async openExternalUrl(url: string): Promise<void> {
     window.open(url, '_blank', 'noopener,noreferrer');

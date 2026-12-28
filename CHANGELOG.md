@@ -8,6 +8,22 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.11.1] - 2026-12-28
+
+### Changed
+- **Open SFTP at Active Terminal CWD (`sftpInitialPath.ts`, `terminalRegistry.ts`, `commands.rs`, `useAppStore.ts`, `DualSftpWindowApp.tsx`, `SftpTabView.tsx`)**:
+  - Pressing the SFTP shortcut (`Ctrl+Shift+S`) or toolbar button now opens (or retargets) the SFTP remote pane at the active terminal's current working directory using OSC 7, prompt-line parsing, or title detection with graceful fallback to last path / home directory.
+- **Folder-Scoped Duplicate Bookmark Names (Issue #33) (`db.rs`, `QuickConnectModal.tsx`, `sessionImporter.ts`)**:
+  - Allowed duplicate session bookmark names across different folders while rejecting duplicates within the same folder across create/edit, drag-move (`reorder_tree`), copy/cut paste, and external import.
+
+### Fixed
+- **Bookmark Drag-to-Split With Single Open Session (`workspaceTree.ts`, `useAppStore.ts`)**:
+  - Removed the single-session split restriction for bookmark drops so dragging a bookmark onto any edge of a single open SSH/terminal session splits the workspace cleanly (including password-prompt SSH bookmarks).
+- **macOS Hangul Jamo Decomposition (`hangulNfc.ts`, `unicodeEmojiProvider.ts`, `terminalRegistry.ts`, `App.tsx`, `pty.rs`, `local_fs.rs`)**:
+  - Added streaming UTF-8 NFD→NFC Hangul composition for terminal output, NFC normalization for input/paste and local file listings, combining-mark width/join rules for NFD Hangul jamo, IME composition guards (`isComposing` / `keyCode 229`), and UTF-8 locale defaults (`LANG=en_US.UTF-8` / `LC_CTYPE=UTF-8`) for macOS/Unix PTY shells.
+- **macOS Font Application & Windows Proportional Korean Font Margins (`fonts.rs`, `fontUtils.ts`, `terminalRegistry.ts`, `SettingsModal.tsx`)**:
+  - Added macOS CoreText family discovery (`CTFontManagerCopyAvailableFontFamilyNames`) and `/System/Library/AssetsV2` scanning, disabled unreliable `@font-face src: local()` aliasing on macOS WKWebView, anchored proportional Korean fonts with platform monospace cell metrics so Windows Korean fonts render without wide horizontal gaps, triggered `document.fonts.load` + texture atlas refresh on font changes, and fixed localized non-ASCII font preview/label display.
+
 ## [0.11.0] - 2026-12-25
 
 ### Added
