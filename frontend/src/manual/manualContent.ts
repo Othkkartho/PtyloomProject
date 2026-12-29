@@ -180,6 +180,34 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
       },
     ],
   },
+  {
+    id: 'v0110-features',
+    title: '6. Advanced Features (v0.11.0)',
+    badge: 'New',
+    summary:
+      'Xshell-style menu bar & toolbar, Settings as a draggable tab, Quick Commands folders, redesigned search bar, custom keybindings, IPv6, column selection, progress alerts, status bar, SCP auto-fallback, X/Y/ZMODEM, and adaptive delayed send.',
+    blocks: [
+      {
+        heading: 'Terminal, Appearance & Productivity',
+        body: [
+          'Quick Commands Folder Tree (Ctrl+Shift+Q): Defaulted to the left sidebar alongside Session Bookmarks. Create nested folders, rename inline, drag-and-drop commands or folders, and execute snippets with one click.',
+          'Xshell-Style Menu Bar & Standard Toolbar: Compact File/Edit/View/Tools/Help menus with a grouped toolbar for New Terminal, Sessions, Disconnect/Reconnect, SFTP, Search, Encoding, and Font/Theme (Aa).',
+          'Settings Workspace Tab: Settings opens as a draggable tab you can reorder or split beside live terminals.',
+          'Custom Keybindings: Customize any shortcut in Settings -> Keybindings. Duplicate bindings are prevented automatically.',
+          'Terminal Controls: Stretched search bar with up/down arrows and far-right Aa (Case) & .* (Regex) toggles; Alt+Drag (or context menu) for column selection; smart Ctrl+C/V copy & paste; web search engine lookup; always-on color emoji, right-click paste, and adaptive delayed send; ligatures; line height and padding.',
+          'Appearance & Monitoring: Separate ASCII and non-ASCII fonts, custom cursor color, Fullscreen (Alt+Enter), Status Bar (lock + live Up/Down traffic, toggled in View > Status Bar), and tab-top task progress bars with completion alerts.',
+        ],
+      },
+      {
+        heading: 'Networking & File Transfer',
+        body: [
+          'IPv6: Connects cleanly to bare or bracketed IPv6 addresses across SSH, SFTP, SCP, FTP/FTPS/FTPES (automatic EPSV), and Telnet.',
+          'SCP Auto-Fallback: If a server does not support the SFTP subsystem, file browser tabs automatically fall back to SCP mode.',
+          'X/Y/ZMODEM & Delayed Send: Send or receive files over active terminal sessions with XMODEM, YMODEM, or ZMODEM (with ZMODEM auto-detection), and throttle large pastes/broadcasts with Delayed Send to avoid dropped characters.',
+        ],
+      },
+    ],
+  },
 ];
 
 export const KO_MANUAL_SECTIONS: ManualSection[] = [
@@ -337,6 +365,34 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         tips: [
           'macOS에서는 기본 단축키의 Ctrl이 Command(Cmd) 키로 자동 매핑되며, 탭 순환(Ctrl+Tab)은 그대로 사용할 수 있습니다.',
           '세션이 연결된 상태에서 창 닫기(X)를 누르면 전체 세션을 닫고 종료할지 확인 팝업이 표시됩니다.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'v0110-features',
+    title: '6. 고급 기능 (v0.11.0)',
+    badge: 'New',
+    summary:
+      'Xshell 스타일 메뉴/표준 도구 모음, 드래그 가능한 설정 탭, 빠른 명령 폴더 트리, 검색 바 개편, 사용자 지정 키 매핑, IPv6, 컬럼 선택, 진행률 알림, 상태 표시줄, SCP 자동 전환, X/Y/ZMODEM 및 자동 지연 전송.',
+    blocks: [
+      {
+        heading: '터미널, 모양 및 생산성',
+        body: [
+          '빠른 명령 폴더 트리 (Ctrl+Shift+Q): 기본적으로 좌측 사이드바에 세션 북마크와 함께 배치되며, 중첩 폴더 생성·이름 변경·드래그 이동 및 원클릭 실행을 지원합니다.',
+          'Xshell 스타일 메뉴 바 & 표준 도구 모음: 파일/편집/보기/도구/도움말 메뉴와 새 터미널, 세션, 연결 끊기/다시 연결, SFTP, 검색, 인코딩, 글꼴/테마(Aa) 아이콘 도구를 제공합니다.',
+          '설정 탭 지원: 설정이 모달 대신 워크스페이스 탭으로 열려 원하는 위치로 드래그 이동하거나 터미널과 나란히 분할해 사용할 수 있습니다.',
+          '사용자 지정 키 매핑: 설정 -> 단축키 탭에서 단축키를 자유롭게 변경할 수 있으며 중복 지정은 자동으로 차단됩니다.',
+          '터미널 기능: 넓어진 검색 바(위/아래 화살표 이동 및 우측 끝 Aa/.* 토글), Alt+드래그 컬럼 선택, 스마트 Ctrl+C/V 복사·붙여넣기, 선택 텍스트 웹 검색 엔진, 기본 활성화된 컬러 이모지·우클릭 붙여넣기·자동 지연 전송, 합자, 줄 간격 및 여백 설정을 지원합니다.',
+          '모양 및 모니터링: ASCII/비ASCII 별도 글꼴, 커서 색 변경, 전체 화면 보기(Alt+Enter), 상태 표시줄(보안 자물쇠·실시간 Up/Down 트래픽, [보기]>[상태 표시줄]), 탭 상단 작업 진행률 표시줄 및 완료 알림을 지원합니다.',
+        ],
+      },
+      {
+        heading: '네트워크 및 파일 전송',
+        body: [
+          'IPv6: SSH, SFTP, SCP, FTP/FTPS/FTPES(EPSV 자동 사용), Telnet에서 IPv6 주소를 지원합니다.',
+          'SCP 자동 전환: SFTP를 지원하지 않는 서버 연결 시 자동으로 SCP 모드로 전환됩니다.',
+          'X/Y/ZMODEM 및 지연 전송: XMODEM/YMODEM/ZMODEM 송수신(ZMODEM 자동 감지 포함) 및 대량 문자열 유실 방지 지연 전송을 지원합니다.',
         ],
       },
     ],

@@ -3,6 +3,7 @@ use crate::backends::sftp::{
     compute_local_path_size, detect_remote_os, join_remote_path, TransferProgressCallback,
     TRANSFER_PROGRESS_INTERVAL,
 };
+use crate::net::{format_host_port, is_ipv6_literal, strip_ipv6_brackets};
 use crate::filename_norm::{
     normalize_local_target_path, normalize_nfc, normalize_remote_path_nfc,
 };
@@ -452,7 +453,8 @@ impl FtpClient {
         cfg: &FtpConnectionConfig,
     ) -> Result<(AsyncRustlsFtpStream, Vec<String>), SessionError> {
         ensure_rustls_ring_provider();
-        let addr = format!("{}:{}", cfg.host.trim(), cfg.port);
+        let addr = format_host_port(&cfg.host, cfg.port);
+        let tls_host = strip_ipv6_brackets(&cfg.host);
 
         let mut stream = match cfg.tls_mode {
             FtpTlsMode::None => AsyncRustlsFtpStream::connect(addr.as_str())
@@ -464,7 +466,7 @@ impl FtpClient {
                     .map_err(|e| SessionError::Ftp(e.to_string()))?;
                 let connector = build_rustls_connector(cfg.ignore_cert);
                 plain
-                    .into_secure(connector, cfg.host.trim())
+                    .into_secure(connector, tls_host)
                     .await
                     .map_err(|e| SessionError::Ftp(e.to_string()))?
             }
@@ -473,7 +475,7 @@ impl FtpClient {
                 let mut implicit_stream = AsyncRustlsFtpStream::connect_secure_implicit(
                     addr.as_str(),
                     connector,
-                    cfg.host.trim(),
+                    tls_host,
                 )
                 .await
                 .map_err(|e| SessionError::Ftp(e.to_string()))?;
@@ -523,7 +525,8 @@ impl FtpClient {
 
         if cfg.passive {
             // Prefer RFC 2428 EPSV (required over IPv6 and supported by modern IPv4 servers).
-            let use_epsv = feat_keys.iter().any(|k| k.eq_ignore_ascii_case("EPSV"));
+            let use_epsv = is_ipv6_literal(&cfg.host)
+                || feat_keys.iter().any(|k| k.eq_ignore_ascii_case("EPSV"));
             stream.set_mode(if use_epsv {
                 Mode::ExtendedPassive
             } else {
@@ -602,6 +605,7 @@ impl FtpClient {
             remote_os: self.remote_os,
             last_path: self.last_path(),
             supports_chmod: self.supports_chmod,
+            protocol_mode: "ftp".into(),
         }
     }
 

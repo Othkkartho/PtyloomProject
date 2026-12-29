@@ -236,6 +236,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   const [remoteRoot, setRemoteRoot] = useState('/');
   const [remoteOs, setRemoteOs] = useState<RemoteOsKind>('linux');
   const [supportsChmod, setSupportsChmod] = useState(true);
+  const [protocolMode, setProtocolMode] = useState<string>(transferProtocol);
   const [remotePath, setRemotePath] = useState('.');
   const [remotePathInput, setRemotePathInput] = useState('.');
   const [remoteEntries, setRemoteEntries] = useState<SftpEntry[]>([]);
@@ -591,6 +592,9 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
         if (cancelled) return;
         setRemoteOs(info.remote_os);
         setSupportsChmod(info.supports_chmod ?? info.remote_os !== 'windows');
+        if (info.protocol_mode) {
+          setProtocolMode(info.protocol_mode);
+        }
         const home = info.home_dir || '/';
         setRemoteRoot(getRemoteRoot(home));
         const initial = info.last_path?.trim() || home;
@@ -1602,7 +1606,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
       <div className="sftp-dual-status-bar">
         <div className="sftp-dual-status-left">
           <span className={`sftp-status-dot status-${tab.status}`} />
-          <span className="protocol-badge">{transferProtocol.toUpperCase()}</span>
+          <span className="protocol-badge">{protocolMode.toUpperCase()}</span>
           <strong>{tab.bookmarkName}</strong>
           <span style={{ color: 'var(--text-muted)' }}>({tab.hostLabel})</span>
           <span className="sftp-dual-status-text">
@@ -1653,6 +1657,11 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
           </button>
         </div>
       </div>
+      {protocolMode === 'scp' && (
+        <div className="scp-fallback-banner" role="status">
+          {t('scpFallbackBanner')}
+        </div>
+      )}
 
       {/* Dual Site Panes */}
       <div ref={panesRef} className="sftp-dual-panes">

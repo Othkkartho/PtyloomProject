@@ -476,3 +476,29 @@ export function findAdjacentGroup<T extends WorkspaceTabLike>(
 
   return best?.id ?? null;
 }
+
+export function splitTabIntoNewGroup<T extends WorkspaceTabLike>(
+  root: WorkspaceSplitTree<T>,
+  tabId: string,
+  zone: Exclude<WorkspaceDropZone, 'center'>,
+  makeSplitId: () => string,
+  makeGroupId: () => string
+): WorkspaceSplitTree<T> {
+  const source = findGroupContainingTab(root, tabId);
+  if (!source) return root;
+  return splitGroupWithTab(root, tabId, source.id, zone, makeSplitId, makeGroupId);
+}
+
+export function closeGroupFromWorkspace<T extends WorkspaceTabLike>(
+  root: WorkspaceSplitTree<T>,
+  groupId: string
+): WorkspaceSplitTree<T> | null {
+  if (root.type === 'group') {
+    return root.id === groupId ? null : root;
+  }
+  const nextFirst = closeGroupFromWorkspace(root.first, groupId);
+  const nextSecond = closeGroupFromWorkspace(root.second, groupId);
+  if (!nextFirst) return nextSecond;
+  if (!nextSecond) return nextFirst;
+  return { ...root, first: nextFirst, second: nextSecond };
+}

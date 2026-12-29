@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   canDropOnGroup,
+  closeGroupFromWorkspace,
   collectAllTabs,
   collectGroups,
   countTotalTabs,
@@ -10,6 +11,7 @@ import {
   removeTabFromWorkspace,
   reorderTabInGroup,
   splitGroupWithTab,
+  splitTabIntoNewGroup,
 } from '../src/utils/workspaceTree.ts';
 
 let seq = 0;
@@ -87,4 +89,25 @@ test('dragging test2 from | test1, test2 | to right splits into | test1 | test2 
   const oneLeft = removeTabFromWorkspace(reordered, 't2');
   assert.equal(oneLeft.tabs.length, 1);
   assert.equal(removeTabFromWorkspace(oneLeft, 't1'), null);
+});
+
+test('splitTabIntoNewGroup and closeGroupFromWorkspace manage multi-tab groups cleanly', () => {
+  seq = 0;
+  const root = {
+    type: 'group',
+    id: 'g1',
+    tabs: [
+      { id: 't1', title: 'one' },
+      { id: 't2', title: 'two' },
+    ],
+    activeTabId: 't1',
+  };
+  const split = splitTabIntoNewGroup(root, 't2', 'bottom', nextSplit, nextGroup);
+  assert.equal(split.type, 'split');
+  assert.equal(split.direction, 'vertical');
+  const groups = collectGroups(split);
+  assert.equal(groups.length, 2);
+  const remaining = closeGroupFromWorkspace(split, groups[1].id);
+  assert.equal(remaining.type, 'group');
+  assert.equal(remaining.id, 'g1');
 });

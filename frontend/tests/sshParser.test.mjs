@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  formatHostPort,
   getQuickConnectDefaults,
+  isIpv6Literal,
   parseQuickConnectTarget,
   parseSshTarget,
+  stripIpv6Brackets,
 } from '../src/utils/sshParser.ts';
 
 test('parseQuickConnectTarget parses URL schemes and protocol defaults for SSH/SFTP/FTP/FTPS/FTPES', () => {
@@ -64,4 +67,33 @@ test('parseSshTarget preserves legacy SSH parsing behavior', () => {
     port: 2222,
   });
   assert.equal(parseSshTarget('   '), null);
+});
+
+test('IPv6 bare literals, bracketed hosts, zone IDs, and formatHostPort', () => {
+  assert.deepEqual(parseQuickConnectTarget('ssh root@::1 -p 2222'), {
+    protocol: 'ssh',
+    explicitProtocol: true,
+    username: 'root',
+    host: '::1',
+    port: 2222,
+  });
+  assert.deepEqual(parseQuickConnectTarget('user@2001:db8::1', 'ssh'), {
+    protocol: 'ssh',
+    explicitProtocol: false,
+    username: 'user',
+    host: '2001:db8::1',
+    port: undefined,
+  });
+  assert.deepEqual(parseQuickConnectTarget('[fe80::1%eth0]:2200', 'ssh'), {
+    protocol: 'ssh',
+    explicitProtocol: false,
+    username: undefined,
+    host: 'fe80::1%eth0',
+    port: 2200,
+  });
+  assert.equal(stripIpv6Brackets('[::1]'), '::1');
+  assert.equal(isIpv6Literal('::1'), true);
+  assert.equal(isIpv6Literal('127.0.0.1'), false);
+  assert.equal(formatHostPort('::1', 22), '[::1]:22');
+  assert.equal(formatHostPort('127.0.0.1', 22), '127.0.0.1:22');
 });

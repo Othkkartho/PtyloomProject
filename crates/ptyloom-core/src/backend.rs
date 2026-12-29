@@ -1,9 +1,17 @@
+use crate::backends::scp::ScpClient;
 use crate::backends::sftp::SftpClient;
 use async_trait::async_trait;
 use bytes::Bytes;
 use ptyloom_protocol::TerminalSize;
 use std::sync::Arc;
 use thiserror::Error;
+
+/// Unified remote file client supporting SFTP with automatic SCP fallback.
+#[derive(Clone)]
+pub enum RemoteFileClient {
+    Sftp(Arc<SftpClient>),
+    Scp(Arc<ScpClient>),
+}
 
 #[derive(Debug, Error)]
 pub enum SessionError {
@@ -36,6 +44,11 @@ pub trait SessionBackend: Send + Sync {
     /// Returns a multiplexed SFTP client if the session supports SFTP (e.g., SSH).
     async fn sftp(&self) -> Result<Arc<SftpClient>, SessionError> {
         Err(SessionError::Unsupported)
+    }
+
+    /// Returns an SFTP client, or falls back automatically to SCP if SFTP subsystem is unavailable.
+    async fn remote_file_client(&self) -> Result<RemoteFileClient, SessionError> {
+        self.sftp().await.map(RemoteFileClient::Sftp)
     }
 
     /// Opens an isolated SFTP channel for heavy file transfers so browsing & terminal I/O stay responsive.

@@ -182,6 +182,43 @@ export class DemoPreviewTransport implements AppTransport {
     language: 'ko',
     copy_on_select: true,
     right_click_paste: true,
+    quick_command_folders: [
+      { id: 'qcf-server', parent_id: null, name: 'Server', sort_order: 0 },
+      { id: 'qcf-docker', parent_id: 'qcf-server', name: 'Docker', sort_order: 0 },
+      { id: 'qcf-k8s', parent_id: null, name: 'Kubernetes', sort_order: 1 },
+    ],
+    quick_commands: [
+      {
+        id: 'qc-disk',
+        label: 'Check Disk',
+        command: 'df -h',
+        send_enter: true,
+        group: 'Server',
+        folder_id: 'qcf-server',
+        sort_order: 0,
+        description: 'Show filesystem disk space usage',
+      },
+      {
+        id: 'qc-docker-ps',
+        label: 'Docker PS',
+        command: 'docker ps --format "table {{.Names}}\\t{{.Status}}"',
+        send_enter: true,
+        group: 'Docker',
+        folder_id: 'qcf-docker',
+        sort_order: 0,
+        description: 'List running containers',
+      },
+      {
+        id: 'qc-k8s-pods',
+        label: 'Get Pods',
+        command: 'kubectl get pods -A',
+        send_enter: true,
+        group: 'Kubernetes',
+        folder_id: 'qcf-k8s',
+        sort_order: 0,
+        description: 'List pods across all namespaces',
+      },
+    ],
     keepalive_interval_secs: 30,
     sftp_default_local_dir: '',
     custom_themes: [],
@@ -336,6 +373,33 @@ export class DemoPreviewTransport implements AppTransport {
     const nextDefault = (settings.sftp_default_local_dir ?? '').trim();
     this.settings = { ...settings, sftp_default_local_dir: nextDefault };
   }
+  async toggleFullscreen(): Promise<boolean> {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
+      return false;
+    }
+    await document.documentElement.requestFullscreen?.().catch(() => {});
+    return Boolean(document.fullscreenElement);
+  }
+  async isFullscreen(): Promise<boolean> {
+    return Boolean(document.fullscreenElement);
+  }
+  private demoTrafficTx = 1280;
+  private demoTrafficRx = 8420;
+  async getSessionTraffic(): Promise<{ tx_bytes: number; rx_bytes: number }> {
+    this.demoTrafficTx += Math.floor(Math.random() * 140) + 12;
+    this.demoTrafficRx += Math.floor(Math.random() * 980) + 64;
+    return { tx_bytes: this.demoTrafficTx, rx_bytes: this.demoTrafficRx };
+  }
+  async writeSessionDelayed(): Promise<void> {}
+  async cancelDelayedWrite(): Promise<void> {}
+  async modemSendFiles(): Promise<number> {
+    return 0;
+  }
+  async modemReceiveFiles(): Promise<number> {
+    return 0;
+  }
+  async modemCancel(): Promise<void> {}
   async getSftpLastLocalDir(sessionKey: string): Promise<string | null> {
     const key = sessionKey.trim();
     if (!key) return null;
@@ -358,7 +422,11 @@ export class DemoPreviewTransport implements AppTransport {
   async getWorkspaceState(): Promise<WorkspaceState> {
     return {
       layout: {
-        view_zone: { bookmarks: 'left', broadcast: 'bottom' },
+        view_zone: {
+          bookmarks: 'left',
+          quick_commands: 'left',
+          broadcast: 'bottom',
+        },
         left_open: true,
         left_active_view: 'bookmarks',
         left_width: 265,
@@ -369,6 +437,7 @@ export class DemoPreviewTransport implements AppTransport {
         bottom_active_view: 'broadcast',
         bottom_height: 150,
         broadcast_mode: 'visible',
+        layout_version: 2,
       },
       tabs: [
         {
@@ -625,7 +694,7 @@ export class DemoPreviewTransport implements AppTransport {
     return '';
   }
   async getAppVersion(): Promise<string> {
-    return '0.10.3';
+    return '0.11.0';
   }
   async openExternalUrl(url: string): Promise<void> {
     window.open(url, '_blank', 'noopener,noreferrer');

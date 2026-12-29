@@ -3,11 +3,13 @@ import { useI18n, type MessageKey } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import type { DockViewId } from '../types';
 import { BroadcastDrawer } from './BroadcastDrawer';
+import { QuickCommandPanel } from './QuickCommandPanel';
 import { Sidebar } from './Sidebar';
 
 const VIEW_TITLE_KEY: Record<DockViewId, MessageKey> = {
   bookmarks: 'viewBookmarks',
   broadcast: 'viewBroadcast',
+  quick_commands: 'viewQuickCommands',
 };
 
 function renderDockView(viewId: DockViewId): React.ReactNode {
@@ -16,7 +18,13 @@ function renderDockView(viewId: DockViewId): React.ReactNode {
       return <Sidebar />;
     case 'broadcast':
       return <BroadcastDrawer />;
+    case 'quick_commands':
+      return <QuickCommandPanel />;
   }
+}
+
+function hasCustomSidebarHeader(viewId: DockViewId): boolean {
+  return viewId === 'bookmarks' || viewId === 'quick_commands';
 }
 
 export const SidePanel: React.FC<{ zone: 'left' | 'right' }> = ({ zone }) => {
@@ -61,7 +69,7 @@ export const SidePanel: React.FC<{ zone: 'left' | 'right' }> = ({ zone }) => {
 
   const panelNode = (
     <aside className={`dock-side-panel ${zone}`} style={{ width }}>
-      {activeView !== 'bookmarks' && (
+      {!hasCustomSidebarHeader(activeView) && (
         <div className="dock-panel-header">
           <span>{t(VIEW_TITLE_KEY[activeView])}</span>
         </div>

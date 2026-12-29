@@ -207,6 +207,84 @@ fn default_true() -> bool {
     true
 }
 
+fn default_quick_cmd_group() -> String {
+    "General".into()
+}
+
+fn default_line_height() -> f32 {
+    1.0
+}
+
+fn default_terminal_padding() -> u16 {
+    6
+}
+
+fn default_search_engine_url() -> String {
+    "https://www.google.com/search?q={query}".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuickCommandFolder {
+    pub id: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub sort_order: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuickCommand {
+    pub id: String,
+    pub label: String,
+    pub command: String,
+    #[serde(default = "default_true")]
+    pub send_enter: bool,
+    #[serde(default = "default_quick_cmd_group")]
+    pub group: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub folder_id: Option<String>,
+    #[serde(default)]
+    pub sort_order: i32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SessionTrafficStats {
+    pub tx_bytes: u64,
+    pub rx_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModemTransferProgressEvent {
+    pub session_id: u32,
+    pub protocol: String,
+    pub direction: String,
+    pub file_name: String,
+    pub transferred: u64,
+    pub total: u64,
+    pub status: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModemAutoDetectEvent {
+    pub session_id: u32,
+    pub protocol: String,
+    pub direction: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DelayedSendProgressEvent {
+    pub session_id: u32,
+    pub transfer_id: String,
+    pub sent_bytes: u64,
+    pub total_bytes: u64,
+    pub status: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CustomThemeTemplate {
     pub id: String,
@@ -237,10 +315,18 @@ pub struct CustomThemeTemplate {
 pub struct AppSettings {
     pub theme: String,
     pub font_family: String,
+    #[serde(default)]
+    pub non_ascii_font_family: String,
     pub font_size: u16,
     pub ligatures: bool,
     pub cursor_style: String, // "block" | "underline" | "bar"
+    #[serde(default)]
+    pub cursor_color: String,
     pub cursor_blink: bool,
+    #[serde(default = "default_line_height")]
+    pub line_height: f32,
+    #[serde(default = "default_terminal_padding")]
+    pub terminal_padding: u16,
     pub scrollback: u32,
     #[serde(default = "default_confirm_on_close")]
     pub confirm_on_close: bool,
@@ -254,6 +340,20 @@ pub struct AppSettings {
     pub copy_on_select: bool,
     #[serde(default = "default_true")]
     pub right_click_paste: bool,
+    #[serde(default = "default_true")]
+    pub ctrl_c_v_copy_paste: bool,
+    #[serde(default = "default_search_engine_url")]
+    pub search_engine_url: String,
+    #[serde(default = "default_true")]
+    pub task_progress_enabled: bool,
+    #[serde(default = "default_true")]
+    pub show_status_bar: bool,
+    #[serde(default)]
+    pub show_quick_command_bar: bool,
+    #[serde(default)]
+    pub quick_commands: Vec<QuickCommand>,
+    #[serde(default)]
+    pub quick_command_folders: Vec<QuickCommandFolder>,
     #[serde(default)]
     pub keepalive_interval_secs: u32,
     #[serde(default)]
@@ -293,14 +393,21 @@ impl Default for AppSettings {
         shortcuts.insert("font_size_decrease".into(), "Ctrl+-".into());
         shortcuts.insert("font_size_reset".into(), "Ctrl+0".into());
         shortcuts.insert("open_settings".into(), "Ctrl+,".into());
+        shortcuts.insert("open_session_manager".into(), "Ctrl+O".into());
+        shortcuts.insert("toggle_fullscreen".into(), "Alt+Enter".into());
+        shortcuts.insert("toggle_quick_commands".into(), "Ctrl+Shift+Q".into());
 
         Self {
             theme: "tokyo-night".into(),
             font_family: "\"Cascadia Code\", \"JetBrainsMono Nerd Font\", \"FiraCode Nerd Font\", monospace".into(),
+            non_ascii_font_family: String::new(),
             font_size: 14,
             ligatures: true,
             cursor_style: "bar".into(),
+            cursor_color: String::new(),
             cursor_blink: true,
+            line_height: 1.0,
+            terminal_padding: 6,
             scrollback: 10000,
             confirm_on_close: true,
             master_password_enabled: false,
@@ -308,6 +415,13 @@ impl Default for AppSettings {
             language: "en".into(),
             copy_on_select: true,
             right_click_paste: true,
+            ctrl_c_v_copy_paste: true,
+            search_engine_url: default_search_engine_url(),
+            task_progress_enabled: true,
+            show_status_bar: true,
+            show_quick_command_bar: false,
+            quick_commands: Vec::new(),
+            quick_command_folders: Vec::new(),
             keepalive_interval_secs: 0,
             sftp_default_local_dir: String::new(),
             custom_themes: Vec::new(),
@@ -329,12 +443,15 @@ pub struct LayoutState {
     pub bottom_active_view: Option<String>,
     pub bottom_height: u32,
     pub broadcast_mode: String,
+    #[serde(default)]
+    pub layout_version: u32,
 }
 
 impl Default for LayoutState {
     fn default() -> Self {
         let mut view_zone = HashMap::new();
         view_zone.insert("bookmarks".into(), "left".into());
+        view_zone.insert("quick_commands".into(), "left".into());
         view_zone.insert("broadcast".into(), "bottom".into());
 
         Self {
@@ -349,6 +466,7 @@ impl Default for LayoutState {
             bottom_active_view: Some("broadcast".into()),
             bottom_height: 195,
             broadcast_mode: "visible".into(),
+            layout_version: 2,
         }
     }
 }
@@ -465,5 +583,64 @@ mod tests {
             settings.shortcuts.get("close_session").map(String::as_str),
             Some("Ctrl+W")
         );
+        assert_eq!(
+            settings.shortcuts.get("toggle_fullscreen").map(String::as_str),
+            Some("Alt+Enter")
+        );
+        assert!(settings.shortcuts.get("toggle_open_sessions").is_none());
+        assert!(settings.quick_command_folders.is_empty());
+        assert_eq!(LayoutState::default().layout_version, 2);
+        assert_eq!(
+            LayoutState::default()
+                .view_zone
+                .get("quick_commands")
+                .map(String::as_str),
+            Some("left")
+        );
+        assert!(LayoutState::default().view_zone.get("open_sessions").is_none());
+        assert!(settings.ctrl_c_v_copy_paste);
+        assert!(settings.show_status_bar);
+        assert!(settings.task_progress_enabled);
+        assert_eq!(settings.line_height, 1.0);
+        assert_eq!(settings.terminal_padding, 6);
+    }
+
+    #[test]
+    fn legacy_settings_json_deserializes_with_v0110_defaults() {
+        let legacy = r#"{"theme":"dracula","font_size":15,"language":"ko"}"#;
+        let parsed: AppSettings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.theme, "dracula");
+        assert_eq!(parsed.font_size, 15);
+        assert_eq!(parsed.language, "ko");
+        assert!(parsed.show_status_bar);
+        assert!(parsed.ctrl_c_v_copy_paste);
+        assert!(parsed.task_progress_enabled);
+        assert_eq!(parsed.line_height, 1.0);
+        assert_eq!(parsed.terminal_padding, 6);
+        assert!(parsed.quick_commands.is_empty());
+        assert!(parsed.quick_command_folders.is_empty());
+        assert_eq!(
+            parsed.search_engine_url,
+            "https://www.google.com/search?q={query}"
+        );
+    }
+
+    #[test]
+    fn quick_command_folder_roundtrip_and_legacy_command_defaults() {
+        let legacy_cmd = r#"{"id":"qc1","label":"ls","command":"ls -la","group":"Linux"}"#;
+        let cmd: QuickCommand = serde_json::from_str(legacy_cmd).unwrap();
+        assert!(cmd.folder_id.is_none());
+        assert_eq!(cmd.sort_order, 0);
+        assert!(cmd.send_enter);
+
+        let folder = QuickCommandFolder {
+            id: "qcf-1".into(),
+            parent_id: None,
+            name: "Servers".into(),
+            sort_order: 1,
+        };
+        let encoded = serde_json::to_string(&folder).unwrap();
+        let decoded: QuickCommandFolder = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, folder);
     }
 }

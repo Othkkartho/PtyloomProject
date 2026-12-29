@@ -1,23 +1,26 @@
-use crate::backend::{SessionBackend, SessionError};
+use crate::backend::{RemoteFileClient, SessionBackend, SessionError};
 use crate::backends::{
     ftp::FtpClient,
     pty::PtyBackend,
+    scp::ScpClient,
     sftp::{
         stream_download_to_local_with_progress, stream_upload_from_path_with_progress,
-        ActiveChunkedUpload, SftpClient, TransferProgressCallback,
+        ActiveChunkedUpload, TransferProgressCallback,
     },
     ssh::SshBackend,
     telnet::TelnetBackend,
 };
 use crate::encoding::{encode_input, resolve_encoding, StreamDecoder};
 use crate::filename_norm::normalize_remote_path_nfc;
+use crate::modem::{detect_zmodem_signature, xmodem, ymodem, zmodem, ModemChannel, ModemDirection, ModemProgress, ModemProtocol};
+use crate::net::strip_ipv6_brackets;
 use crate::stream::{run_output_pump, FlowController};
 use bytes::Bytes;
 use dashmap::DashMap;
 use encoding_rs::Encoding;
 use ptyloom_protocol::{
-    FtpConnectionConfig, SessionConfig, SessionId, SessionInfo, SftpEntry, SftpSessionInfo,
-    TerminalSize,
+    DelayedSendProgressEvent, FtpConnectionConfig, SessionConfig, SessionId, SessionInfo,
+    SessionTrafficStats, SftpEntry, SftpSessionInfo, TerminalSize,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -113,11 +116,30 @@ struct SessionEntry {
     uses_global_keepalive: bool,
     keepalive_task: StdMutex<Option<AbortHandle>>,
     bg_tasks: Vec<AbortHandle>,
+    modem_intercept_tx: Arc<RwLock<Option<mpsc::Sender<Bytes>>>>,
+    modem_cancel: Arc<AtomicBool>,
+}
+
+struct ModemInterceptGuard {
+    slot: Arc<RwLock<Option<mpsc::Sender<Bytes>>>>,
+}
+
+impl Drop for ModemInterceptGuard {
+    fn drop(&mut self) {
+        let mut guard = self.slot.write().unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+    }
 }
 
 enum ChunkedUploadState {
     Sftp(ActiveChunkedUpload),
     Ftp {
+        session_id: SessionId,
+        remote_path: String,
+        temp_path: PathBuf,
+        file: tokio::fs::File,
+    },
+    Scp {
         session_id: SessionId,
         remote_path: String,
         temp_path: PathBuf,
@@ -129,22 +151,50 @@ impl ChunkedUploadState {
     fn session_id(&self) -> SessionId {
         match self {
             ChunkedUploadState::Sftp(u) => u.session_id,
-            ChunkedUploadState::Ftp { session_id, .. } => *session_id,
+            ChunkedUploadState::Ftp { session_id, .. }
+            | ChunkedUploadState::Scp { session_id, .. } => *session_id,
         }
     }
 
     async fn write_chunk(&mut self, bytes: &[u8]) -> Result<(), SessionError> {
         match self {
             ChunkedUploadState::Sftp(u) => u.write_chunk(bytes).await,
-            ChunkedUploadState::Ftp { file, .. } => file.write_all(bytes).await.map_err(Into::into),
+            ChunkedUploadState::Ftp { file, .. } | ChunkedUploadState::Scp { file, .. } => {
+                file.write_all(bytes).await.map_err(Into::into)
+            }
         }
     }
 
     fn cleanup_temp(&self) {
-        if let ChunkedUploadState::Ftp { temp_path, .. } = self {
-            let _ = std::fs::remove_file(temp_path);
+        match self {
+            ChunkedUploadState::Ftp { temp_path, .. }
+            | ChunkedUploadState::Scp { temp_path, .. } => {
+                let _ = std::fs::remove_file(temp_path);
+            }
+            ChunkedUploadState::Sftp(_) => {}
         }
     }
+}
+
+/// Splits UTF-8 text into chunks respecting character boundaries and line breaks (`\r` / `\n`).
+pub fn split_utf8_delayed_chunks(input: &str, max_chunk_bytes: usize) -> Vec<(String, bool)> {
+    let limit = max_chunk_bytes.max(1);
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    for ch in input.chars() {
+        let ch_len = ch.len_utf8();
+        if !current.is_empty() && current.len() + ch_len > limit {
+            chunks.push((std::mem::take(&mut current), false));
+        }
+        current.push(ch);
+        if ch == '\n' || ch == '\r' {
+            chunks.push((std::mem::take(&mut current), true));
+        }
+    }
+    if !current.is_empty() {
+        chunks.push((current, false));
+    }
+    chunks
 }
 
 pub struct SessionManager {
@@ -152,6 +202,8 @@ pub struct SessionManager {
     global_keepalive_secs: AtomicU32,
     sessions: DashMap<SessionId, SessionEntry>,
     ftp_sessions: DashMap<SessionId, Arc<FtpClient>>,
+    traffic_counters: DashMap<SessionId, (Arc<AtomicU64>, Arc<AtomicU64>)>,
+    delayed_send_cancels: DashMap<SessionId, Arc<AtomicBool>>,
     active_uploads: DashMap<String, Arc<AsyncMutex<Option<ChunkedUploadState>>>>,
 }
 
@@ -162,8 +214,46 @@ impl SessionManager {
             global_keepalive_secs: AtomicU32::new(0),
             sessions: DashMap::new(),
             ftp_sessions: DashMap::new(),
+            traffic_counters: DashMap::new(),
+            delayed_send_cancels: DashMap::new(),
             active_uploads: DashMap::new(),
         })
+    }
+
+    fn ensure_traffic_pair(&self, id: SessionId) -> (Arc<AtomicU64>, Arc<AtomicU64>) {
+        if let Some(existing) = self.traffic_counters.get(&id) {
+            return (Arc::clone(&existing.0), Arc::clone(&existing.1));
+        }
+        let pair = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        self.traffic_counters
+            .insert(id, (Arc::clone(&pair.0), Arc::clone(&pair.1)));
+        pair
+    }
+
+    pub fn add_tx_bytes(&self, id: SessionId, bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        let (tx, _) = self.ensure_traffic_pair(id);
+        tx.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub fn add_rx_bytes(&self, id: SessionId, bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        let (_, rx) = self.ensure_traffic_pair(id);
+        rx.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub fn get_session_traffic(&self, id: SessionId) -> SessionTrafficStats {
+        match self.traffic_counters.get(&id) {
+            Some(pair) => SessionTrafficStats {
+                tx_bytes: pair.0.load(Ordering::Relaxed),
+                rx_bytes: pair.1.load(Ordering::Relaxed),
+            },
+            None => SessionTrafficStats::default(),
+        }
     }
 
     pub fn resolve_effective_keepalive(session_override: Option<u32>, global_default: u32) -> u32 {
@@ -202,6 +292,20 @@ impl SessionManager {
     ) -> Result<SessionId, SessionError>
     where
         F: FnMut(Bytes) -> bool + Send + 'static,
+    {
+        self.create_session_with_modem_detect(config, on_output, |_| {})
+            .await
+    }
+
+    pub async fn create_session_with_modem_detect<F, M>(
+        &self,
+        config: SessionConfig,
+        on_output: F,
+        mut on_modem_detect: M,
+    ) -> Result<SessionId, SessionError>
+    where
+        F: FnMut(Bytes) -> bool + Send + 'static,
+        M: FnMut(ModemDirection) + Send + 'static,
     {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (raw_tx, raw_rx) = mpsc::channel::<Bytes>(128);
@@ -247,6 +351,10 @@ impl SessionManager {
         let activity_reader = Arc::clone(&last_activity_ms);
         let first_output_notify = Arc::new(Notify::new());
         let first_output_seen = Arc::new(AtomicBool::new(false));
+        let modem_intercept_tx: Arc<RwLock<Option<mpsc::Sender<Bytes>>>> =
+            Arc::new(RwLock::new(None));
+        let modem_cancel = Arc::new(AtomicBool::new(false));
+        let (_tx_counter, rx_counter) = self.ensure_traffic_pair(id);
 
         let mut bg_tasks = Vec::new();
         if let Some(cmd) = startup_command {
@@ -271,6 +379,7 @@ impl SessionManager {
             None
         };
 
+        let modem_intercept_reader = Arc::clone(&modem_intercept_tx);
         self.sessions.insert(
             id,
             SessionEntry {
@@ -286,22 +395,42 @@ impl SessionManager {
                 uses_global_keepalive,
                 keepalive_task: StdMutex::new(keepalive_handle),
                 bg_tasks,
+                modem_intercept_tx,
+                modem_cancel,
             },
         );
 
         let mut decoder = StreamDecoder::new(initial_enc);
         let enc_reader = Arc::clone(&enc_state);
+        let mut last_modem_detect_ms: u64 = 0;
         tokio::spawn(async move {
             let on_output_cell = Arc::new(StdMutex::new(on_output));
             let on_output_pump = Arc::clone(&on_output_cell);
             run_output_pump(raw_rx, flow, move |chunk| {
+                rx_counter.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+                activity_reader.store(now_epoch_ms(), Ordering::Release);
+                if let Some(intercept_tx) = modem_intercept_reader
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+                {
+                    let len = chunk.len();
+                    let _ = intercept_tx.try_send(chunk);
+                    return Some(len);
+                }
+                if let Some(direction) = detect_zmodem_signature(&chunk) {
+                    let now = now_epoch_ms();
+                    if now.saturating_sub(last_modem_detect_ms) >= 3000 {
+                        last_modem_detect_ms = now;
+                        on_modem_detect(direction);
+                    }
+                }
                 let target_enc = *enc_reader.read().unwrap_or_else(|e| e.into_inner());
                 decoder.set_encoding(target_enc);
                 let decoded = decoder.decode_chunk(chunk);
                 if decoded.is_empty() {
                     return Some(0);
                 }
-                activity_reader.store(now_epoch_ms(), Ordering::Release);
                 if !first_output_seen.swap(true, Ordering::AcqRel) {
                     first_output_notify.notify_waiters();
                 }
@@ -355,8 +484,11 @@ impl SessionManager {
                 uses_global_keepalive: false,
                 keepalive_task: StdMutex::new(None),
                 bg_tasks: Vec::new(),
+                modem_intercept_tx: Arc::new(RwLock::new(None)),
+                modem_cancel: Arc::new(AtomicBool::new(false)),
             },
         );
+        self.ensure_traffic_pair(id);
         Ok(id)
     }
 
@@ -388,7 +520,8 @@ impl SessionManager {
                     if cfg.host.trim().is_empty() {
                         return Err(SessionError::Telnet("호스트 주소를 입력해 주세요.".into()));
                     }
-                    tokio::net::TcpStream::connect((cfg.host.as_str(), cfg.port))
+                    let bare = strip_ipv6_brackets(&cfg.host);
+                    tokio::net::TcpStream::connect((bare, cfg.port))
                         .await
                         .map(|_| ())
                         .map_err(|e| SessionError::Telnet(e.to_string()))
@@ -434,7 +567,221 @@ impl SessionManager {
             .ok_or(SessionError::NotFound(id))?;
         last_activity.store(now_epoch_ms(), Ordering::Release);
         let wire = encode_input(enc, data);
+        self.add_tx_bytes(id, wire.len() as u64);
         backend.write(wire).await
+    }
+
+    pub async fn write_delayed<F>(
+        &self,
+        id: SessionId,
+        text: &str,
+        chunk_size: usize,
+        chunk_delay_ms: u64,
+        line_delay_ms: u64,
+        transfer_id: String,
+        mut on_progress: F,
+    ) -> Result<(), SessionError>
+    where
+        F: FnMut(DelayedSendProgressEvent) + Send,
+    {
+        let (backend, enc, last_activity) = self
+            .sessions
+            .get(&id)
+            .map(|e| {
+                let enc = *e.encoding.read().unwrap_or_else(|err| err.into_inner());
+                (
+                    Arc::clone(&e.backend),
+                    enc,
+                    Arc::clone(&e.last_activity_ms),
+                )
+            })
+            .ok_or(SessionError::NotFound(id))?;
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(prev) = self.delayed_send_cancels.insert(id, Arc::clone(&cancel)) {
+            prev.store(true, Ordering::Release);
+        }
+
+        let chunks = split_utf8_delayed_chunks(text, chunk_size);
+        let total_bytes = text.len() as u64;
+        let mut sent_bytes: u64 = 0;
+
+        on_progress(DelayedSendProgressEvent {
+            session_id: id,
+            transfer_id: transfer_id.clone(),
+            sent_bytes: 0,
+            total_bytes,
+            status: "running".into(),
+        });
+
+        let mut cancelled = false;
+        for (idx, (chunk, ends_with_newline)) in chunks.iter().enumerate() {
+            if cancel.load(Ordering::Acquire) {
+                cancelled = true;
+                break;
+            }
+            let wire = encode_input(enc, Bytes::copy_from_slice(chunk.as_bytes()));
+            let wire_len = wire.len() as u64;
+            backend.write(wire).await?;
+            self.add_tx_bytes(id, wire_len);
+            last_activity.store(now_epoch_ms(), Ordering::Release);
+            sent_bytes += chunk.len() as u64;
+            on_progress(DelayedSendProgressEvent {
+                session_id: id,
+                transfer_id: transfer_id.clone(),
+                sent_bytes,
+                total_bytes,
+                status: "running".into(),
+            });
+            if idx + 1 < chunks.len() {
+                let delay_ms = if *ends_with_newline {
+                    line_delay_ms
+                } else {
+                    chunk_delay_ms
+                };
+                if delay_ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                }
+            }
+        }
+
+        self.delayed_send_cancels.remove(&id);
+        on_progress(DelayedSendProgressEvent {
+            session_id: id,
+            transfer_id,
+            sent_bytes,
+            total_bytes,
+            status: if cancelled { "cancelled" } else { "completed" }.into(),
+        });
+        Ok(())
+    }
+
+    pub fn cancel_delayed_write(&self, id: SessionId) {
+        if let Some(flag) = self.delayed_send_cancels.get(&id) {
+            flag.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn modem_cancel(&self, id: SessionId) {
+        if let Some(entry) = self.sessions.get(&id) {
+            entry.modem_cancel.store(true, Ordering::Release);
+        }
+    }
+
+    pub async fn modem_send_files<F>(
+        &self,
+        id: SessionId,
+        protocol: ModemProtocol,
+        local_paths: Vec<PathBuf>,
+        mut on_progress: F,
+    ) -> Result<u64, SessionError>
+    where
+        F: FnMut(ModemProgress) + Send,
+    {
+        if local_paths.is_empty() {
+            return Err(SessionError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "No files selected for transfer",
+            )));
+        }
+        let (backend, intercept_slot, cancel_flag, tx_counter, rx_counter) = {
+            let entry = self.sessions.get(&id).ok_or(SessionError::NotFound(id))?;
+            let (tx, rx) = self.ensure_traffic_pair(id);
+            (
+                Arc::clone(&entry.backend),
+                Arc::clone(&entry.modem_intercept_tx),
+                Arc::clone(&entry.modem_cancel),
+                tx,
+                rx,
+            )
+        };
+        let _ = rx_counter;
+        cancel_flag.store(false, Ordering::Release);
+        let (rx_tx, rx_rx) = mpsc::channel::<Bytes>(256);
+        {
+            let mut slot = intercept_slot.write().unwrap_or_else(|e| e.into_inner());
+            *slot = Some(rx_tx);
+        }
+        let _guard = ModemInterceptGuard {
+            slot: intercept_slot,
+        };
+        let mut ch = ModemChannel::new(rx_rx, cancel_flag, move |bytes| {
+            let b = Arc::clone(&backend);
+            let tx_c = Arc::clone(&tx_counter);
+            Box::pin(async move {
+                let len = bytes.len() as u64;
+                b.write(bytes).await?;
+                tx_c.fetch_add(len, Ordering::Relaxed);
+                Ok(())
+            })
+        });
+
+        match protocol {
+            ModemProtocol::Xmodem => xmodem::send_file(&mut ch, &local_paths[0], &mut on_progress).await,
+            ModemProtocol::Ymodem => ymodem::send_files(&mut ch, &local_paths, &mut on_progress).await,
+            ModemProtocol::Zmodem => zmodem::send_files(&mut ch, &local_paths, &mut on_progress).await,
+        }
+    }
+
+    pub async fn modem_receive_files<F>(
+        &self,
+        id: SessionId,
+        protocol: ModemProtocol,
+        target_path: PathBuf,
+        mut on_progress: F,
+    ) -> Result<u64, SessionError>
+    where
+        F: FnMut(ModemProgress) + Send,
+    {
+        let (backend, intercept_slot, cancel_flag, tx_counter) = {
+            let entry = self.sessions.get(&id).ok_or(SessionError::NotFound(id))?;
+            let (tx, _) = self.ensure_traffic_pair(id);
+            (
+                Arc::clone(&entry.backend),
+                Arc::clone(&entry.modem_intercept_tx),
+                Arc::clone(&entry.modem_cancel),
+                tx,
+            )
+        };
+        cancel_flag.store(false, Ordering::Release);
+        let (rx_tx, rx_rx) = mpsc::channel::<Bytes>(256);
+        {
+            let mut slot = intercept_slot.write().unwrap_or_else(|e| e.into_inner());
+            *slot = Some(rx_tx);
+        }
+        let _guard = ModemInterceptGuard {
+            slot: intercept_slot,
+        };
+        let mut ch = ModemChannel::new(rx_rx, cancel_flag, move |bytes| {
+            let b = Arc::clone(&backend);
+            let tx_c = Arc::clone(&tx_counter);
+            Box::pin(async move {
+                let len = bytes.len() as u64;
+                b.write(bytes).await?;
+                tx_c.fetch_add(len, Ordering::Relaxed);
+                Ok(())
+            })
+        });
+
+        match protocol {
+            ModemProtocol::Xmodem => xmodem::receive_file(&mut ch, &target_path, &mut on_progress).await,
+            ModemProtocol::Ymodem => {
+                let files = ymodem::receive_files(&mut ch, &target_path, &mut on_progress).await?;
+                let mut total = 0u64;
+                for f in files {
+                    total += tokio::fs::metadata(f).await.map(|m| m.len()).unwrap_or(0);
+                }
+                Ok(total)
+            }
+            ModemProtocol::Zmodem => {
+                let files = zmodem::receive_files(&mut ch, &target_path, &mut on_progress).await?;
+                let mut total = 0u64;
+                for f in files {
+                    total += tokio::fs::metadata(f).await.map(|m| m.len()).unwrap_or(0);
+                }
+                Ok(total)
+            }
+        }
     }
 
     /// Zero-copy broadcast fan-out using `Bytes::clone`
@@ -446,6 +793,7 @@ impl SessionManager {
                 let backend = Arc::clone(&entry.backend);
                 let enc = *entry.encoding.read().unwrap_or_else(|err| err.into_inner());
                 let payload = encode_input(enc, data.clone());
+                self.add_tx_bytes(id, payload.len() as u64);
                 tokio::spawn(async move {
                     let _ = backend.write(payload).await;
                 });
@@ -487,11 +835,16 @@ impl SessionManager {
             }
         }
 
+        if let Some(flag) = self.delayed_send_cancels.remove(&id) {
+            flag.1.store(true, Ordering::Release);
+        }
+        self.traffic_counters.remove(&id);
         if let Some((_, ftp)) = self.ftp_sessions.remove(&id) {
             let _ = ftp.close().await;
         }
 
         if let Some((_, entry)) = self.sessions.remove(&id) {
+            entry.modem_cancel.store(true, Ordering::Release);
             if let Some(handle) = entry
                 .keepalive_task
                 .lock()
@@ -536,34 +889,46 @@ impl SessionManager {
         self.ftp_sessions.get(&id).map(|e| Arc::clone(e.value()))
     }
 
-    async fn get_sftp(&self, id: SessionId) -> Result<Arc<SftpClient>, SessionError> {
+    async fn get_remote_file_client(&self, id: SessionId) -> Result<RemoteFileClient, SessionError> {
         let backend = self
             .sessions
             .get(&id)
             .map(|e| Arc::clone(&e.backend))
             .ok_or(SessionError::NotFound(id))?;
-        backend.sftp().await
+        backend.remote_file_client().await
     }
 
     pub async fn sftp_init(&self, id: SessionId) -> Result<SftpSessionInfo, SessionError> {
         if let Some(ftp) = self.get_ftp(id) {
             return Ok(ftp.session_info());
         }
-        Ok(self.get_sftp(id).await?.session_info())
+        match self.get_remote_file_client(id).await? {
+            RemoteFileClient::Sftp(sftp) => Ok(sftp.session_info()),
+            RemoteFileClient::Scp(scp) => Ok(scp.session_info()),
+        }
     }
 
     pub async fn sftp_list_dir(&self, id: SessionId, path: &str) -> Result<Vec<SftpEntry>, SessionError> {
         if let Some(ftp) = self.get_ftp(id) {
             return ftp.list_dir(path).await;
         }
-        self.get_sftp(id).await?.list_dir(path).await
+        match self.get_remote_file_client(id).await? {
+            RemoteFileClient::Sftp(sftp) => sftp.list_dir(path).await,
+            RemoteFileClient::Scp(scp) => scp.list_dir(path).await,
+        }
     }
 
     pub async fn sftp_read_file(&self, id: SessionId, path: &str) -> Result<Vec<u8>, SessionError> {
-        if let Some(ftp) = self.get_ftp(id) {
-            return ftp.read_file(path).await;
-        }
-        self.get_sftp(id).await?.read_file(path).await
+        let bytes = if let Some(ftp) = self.get_ftp(id) {
+            ftp.read_file(path).await?
+        } else {
+            match self.get_remote_file_client(id).await? {
+                RemoteFileClient::Sftp(sftp) => sftp.read_file(path).await?,
+                RemoteFileClient::Scp(scp) => scp.read_file(path).await?,
+            }
+        };
+        self.add_rx_bytes(id, bytes.len() as u64);
+        Ok(bytes)
     }
 
     pub async fn sftp_write_file(
@@ -573,16 +938,25 @@ impl SessionManager {
         data: &[u8],
     ) -> Result<(), SessionError> {
         if let Some(ftp) = self.get_ftp(id) {
-            return ftp.write_file(path, data).await;
+            ftp.write_file(path, data).await?;
+        } else {
+            match self.get_remote_file_client(id).await? {
+                RemoteFileClient::Sftp(sftp) => sftp.write_file(path, data).await?,
+                RemoteFileClient::Scp(scp) => scp.write_file(path, data).await?,
+            }
         }
-        self.get_sftp(id).await?.write_file(path, data).await
+        self.add_tx_bytes(id, data.len() as u64);
+        Ok(())
     }
 
     pub async fn sftp_mkdir(&self, id: SessionId, path: &str) -> Result<(), SessionError> {
         if let Some(ftp) = self.get_ftp(id) {
             return ftp.mkdir(path).await;
         }
-        self.get_sftp(id).await?.mkdir(path).await
+        match self.get_remote_file_client(id).await? {
+            RemoteFileClient::Sftp(sftp) => sftp.mkdir(path).await,
+            RemoteFileClient::Scp(scp) => scp.mkdir(path).await,
+        }
     }
 
     pub async fn sftp_remove(
@@ -594,7 +968,10 @@ impl SessionManager {
         if let Some(ftp) = self.get_ftp(id) {
             return ftp.remove_recursive(path, is_dir).await;
         }
-        self.get_sftp(id).await?.remove_recursive(path, is_dir).await
+        match self.get_remote_file_client(id).await? {
+            RemoteFileClient::Sftp(sftp) => sftp.remove_recursive(path, is_dir).await,
+            RemoteFileClient::Scp(scp) => scp.remove_recursive(path, is_dir).await,
+        }
     }
 
     pub async fn sftp_rename(
@@ -606,7 +983,10 @@ impl SessionManager {
         if let Some(ftp) = self.get_ftp(id) {
             return ftp.rename(from, to).await;
         }
-        self.get_sftp(id).await?.rename(from, to).await
+        match self.get_remote_file_client(id).await? {
+            RemoteFileClient::Sftp(sftp) => sftp.rename(from, to).await,
+            RemoteFileClient::Scp(scp) => scp.rename(from, to).await,
+        }
     }
 
     pub async fn sftp_chmod(
@@ -619,10 +999,10 @@ impl SessionManager {
         if let Some(ftp) = self.get_ftp(id) {
             return ftp.chmod(path, mode, recursive_mode).await;
         }
-        self.get_sftp(id)
-            .await?
-            .chmod(path, mode, recursive_mode)
-            .await
+        match self.get_remote_file_client(id).await? {
+            RemoteFileClient::Sftp(sftp) => sftp.chmod(path, mode, recursive_mode).await,
+            RemoteFileClient::Scp(scp) => scp.chmod(path, mode, recursive_mode).await,
+        }
     }
 
     pub async fn sftp_download_to_path(
@@ -645,44 +1025,58 @@ impl SessionManager {
         expected_total: u64,
         on_progress: Option<TransferProgressCallback>,
     ) -> Result<u64, SessionError> {
-        if let Some(ftp) = self.get_ftp(id) {
-            return ftp
-                .download_to_local_with_progress(
-                    remote_path,
-                    local_path,
-                    is_dir,
-                    expected_total,
-                    on_progress,
-                )
-                .await;
-        }
-        let backend = self
-            .sessions
-            .get(&id)
-            .map(|e| Arc::clone(&e.backend))
-            .ok_or(SessionError::NotFound(id))?;
-        if let Ok(transfer_session) = backend.open_sftp_transfer_session().await {
-            return stream_download_to_local_with_progress(
-                &transfer_session,
+        let downloaded = if let Some(ftp) = self.get_ftp(id) {
+            ftp.download_to_local_with_progress(
                 remote_path,
                 local_path,
                 is_dir,
                 expected_total,
                 on_progress,
             )
-            .await;
-        }
-        backend
-            .sftp()
             .await?
-            .download_to_local_with_progress(
-                remote_path,
-                local_path,
-                is_dir,
-                expected_total,
-                on_progress,
-            )
-            .await
+        } else {
+            match self.get_remote_file_client(id).await? {
+                RemoteFileClient::Scp(scp) => {
+                    scp.download_to_local_with_progress(
+                        remote_path,
+                        local_path,
+                        is_dir,
+                        expected_total,
+                        on_progress,
+                    )
+                    .await?
+                }
+                RemoteFileClient::Sftp(sftp) => {
+                    let backend = self
+                        .sessions
+                        .get(&id)
+                        .map(|e| Arc::clone(&e.backend))
+                        .ok_or(SessionError::NotFound(id))?;
+                    if let Ok(transfer_session) = backend.open_sftp_transfer_session().await {
+                        stream_download_to_local_with_progress(
+                            &transfer_session,
+                            remote_path,
+                            local_path,
+                            is_dir,
+                            expected_total,
+                            on_progress,
+                        )
+                        .await?
+                    } else {
+                        sftp.download_to_local_with_progress(
+                            remote_path,
+                            local_path,
+                            is_dir,
+                            expected_total,
+                            on_progress,
+                        )
+                        .await?
+                    }
+                }
+            }
+        };
+        self.add_rx_bytes(id, downloaded);
+        Ok(downloaded)
     }
 
     pub async fn sftp_upload_from_path(
@@ -702,30 +1096,38 @@ impl SessionManager {
         remote_path: &str,
         on_progress: Option<TransferProgressCallback>,
     ) -> Result<u64, SessionError> {
-        if let Some(ftp) = self.get_ftp(id) {
-            return ftp
-                .upload_from_local_with_progress(local_path, remote_path, on_progress)
-                .await;
-        }
-        let backend = self
-            .sessions
-            .get(&id)
-            .map(|e| Arc::clone(&e.backend))
-            .ok_or(SessionError::NotFound(id))?;
-        if let Ok(transfer_session) = backend.open_sftp_transfer_session().await {
-            return stream_upload_from_path_with_progress(
-                &transfer_session,
-                local_path,
-                remote_path,
-                on_progress,
-            )
-            .await;
-        }
-        backend
-            .sftp()
-            .await?
-            .upload_from_local_with_progress(local_path, remote_path, on_progress)
-            .await
+        let uploaded = if let Some(ftp) = self.get_ftp(id) {
+            ftp.upload_from_local_with_progress(local_path, remote_path, on_progress)
+                .await?
+        } else {
+            match self.get_remote_file_client(id).await? {
+                RemoteFileClient::Scp(scp) => {
+                    scp.upload_from_local_with_progress(local_path, remote_path, on_progress)
+                        .await?
+                }
+                RemoteFileClient::Sftp(sftp) => {
+                    let backend = self
+                        .sessions
+                        .get(&id)
+                        .map(|e| Arc::clone(&e.backend))
+                        .ok_or(SessionError::NotFound(id))?;
+                    if let Ok(transfer_session) = backend.open_sftp_transfer_session().await {
+                        stream_upload_from_path_with_progress(
+                            &transfer_session,
+                            local_path,
+                            remote_path,
+                            on_progress,
+                        )
+                        .await?
+                    } else {
+                        sftp.upload_from_local_with_progress(local_path, remote_path, on_progress)
+                            .await?
+                    }
+                }
+            }
+        };
+        self.add_tx_bytes(id, uploaded);
+        Ok(uploaded)
     }
 
     pub async fn sftp_upload_chunk_begin(
@@ -748,26 +1150,45 @@ impl SessionManager {
             return Ok(transfer_id);
         }
 
-        let backend = self
-            .sessions
-            .get(&id)
-            .map(|e| Arc::clone(&e.backend))
-            .ok_or(SessionError::NotFound(id))?;
-        let upload = match backend.open_sftp_transfer_session().await {
-            Ok(transfer_session) => {
-                ActiveChunkedUpload::open_with_session(id, transfer_session, remote_path).await?
+        match self.get_remote_file_client(id).await? {
+            RemoteFileClient::Scp(_) => {
+                let transfer_id = Uuid::new_v4().to_string();
+                let temp_path =
+                    std::env::temp_dir().join(format!("ptyloom-scp-up-{transfer_id}.tmp"));
+                let file = tokio::fs::File::create(&temp_path).await?;
+                let state = ChunkedUploadState::Scp {
+                    session_id: id,
+                    remote_path: normalize_remote_path_nfc(remote_path),
+                    temp_path,
+                    file,
+                };
+                self.active_uploads
+                    .insert(transfer_id.clone(), Arc::new(AsyncMutex::new(Some(state))));
+                Ok(transfer_id)
             }
-            Err(_) => {
-                let sftp = backend.sftp().await?;
-                ActiveChunkedUpload::open_borrowed(id, sftp.session(), remote_path).await?
+            RemoteFileClient::Sftp(sftp) => {
+                let backend = self
+                    .sessions
+                    .get(&id)
+                    .map(|e| Arc::clone(&e.backend))
+                    .ok_or(SessionError::NotFound(id))?;
+                let upload = match backend.open_sftp_transfer_session().await {
+                    Ok(transfer_session) => {
+                        ActiveChunkedUpload::open_with_session(id, transfer_session, remote_path)
+                            .await?
+                    }
+                    Err(_) => {
+                        ActiveChunkedUpload::open_borrowed(id, sftp.session(), remote_path).await?
+                    }
+                };
+                let transfer_id = Uuid::new_v4().to_string();
+                self.active_uploads.insert(
+                    transfer_id.clone(),
+                    Arc::new(AsyncMutex::new(Some(ChunkedUploadState::Sftp(upload)))),
+                );
+                Ok(transfer_id)
             }
-        };
-        let transfer_id = Uuid::new_v4().to_string();
-        self.active_uploads.insert(
-            transfer_id.clone(),
-            Arc::new(AsyncMutex::new(Some(ChunkedUploadState::Sftp(upload)))),
-        );
-        Ok(transfer_id)
+        }
     }
 
     pub async fn sftp_upload_chunk_write(
@@ -784,7 +1205,10 @@ impl SessionManager {
         let upload = guard
             .as_mut()
             .ok_or_else(|| SessionError::Sftp("Upload transfer already completed".into()))?;
-        upload.write_chunk(data).await
+        let sid = upload.session_id();
+        upload.write_chunk(data).await?;
+        self.add_tx_bytes(sid, data.len() as u64);
+        Ok(())
     }
 
     pub async fn sftp_upload_chunk_finish(&self, transfer_id: &str) -> Result<(), SessionError> {
@@ -820,6 +1244,32 @@ impl SessionManager {
                             .map(|_| ()),
                         None => Err(SessionError::NotFound(session_id)),
                     };
+                    let _ = tokio::fs::remove_file(&temp_path).await;
+                    res?;
+                }
+                ChunkedUploadState::Scp {
+                    session_id,
+                    remote_path,
+                    temp_path,
+                    mut file,
+                } => {
+                    file.flush().await?;
+                    drop(file);
+                    let scp: Arc<ScpClient> = match self.get_remote_file_client(session_id).await {
+                        Ok(RemoteFileClient::Scp(client)) => client,
+                        Ok(RemoteFileClient::Sftp(_)) => {
+                            let _ = tokio::fs::remove_file(&temp_path).await;
+                            return Err(SessionError::Sftp("Unexpected SFTP client for SCP upload".into()));
+                        }
+                        Err(e) => {
+                            let _ = tokio::fs::remove_file(&temp_path).await;
+                            return Err(e);
+                        }
+                    };
+                    let res = scp
+                        .upload_from_local_with_progress(&temp_path, &remote_path, on_progress)
+                        .await
+                        .map(|_| ());
                     let _ = tokio::fs::remove_file(&temp_path).await;
                     res?;
                 }
@@ -969,6 +1419,8 @@ mod tests {
                 uses_global_keepalive: uses_global,
                 keepalive_task: StdMutex::new(None),
                 bg_tasks: Vec::new(),
+                modem_intercept_tx: Arc::new(RwLock::new(None)),
+                modem_cancel: Arc::new(AtomicBool::new(false)),
             }
         };
 
@@ -1036,5 +1488,64 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, SessionError::Sftp(_)));
+    }
+
+    #[test]
+    fn split_utf8_delayed_chunks_preserves_multibyte_chars_and_newlines() {
+        let input = "가나다라마바\nhello\rworld";
+        let chunks = split_utf8_delayed_chunks(input, 5);
+        let joined: String = chunks.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(joined, input);
+        assert!(chunks.iter().any(|(s, nl)| s.ends_with('\n') && *nl));
+        assert!(chunks.iter().any(|(s, nl)| s.ends_with('\r') && *nl));
+        for (s, _) in &chunks {
+            assert!(s.len() <= 5 || s.chars().count() == 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn delayed_write_tracks_traffic_and_supports_cancellation() {
+        let manager = SessionManager::new();
+        let backend = MockBackend::new();
+        manager.sessions.insert(
+            7,
+            SessionEntry {
+                info: SessionInfo {
+                    id: 7,
+                    protocol: "ssh".into(),
+                    label: "delayed-test".into(),
+                },
+                backend: Arc::clone(&backend) as Arc<dyn SessionBackend>,
+                flow: FlowController::new(),
+                encoding: Arc::new(RwLock::new(encoding_rs::UTF_8)),
+                last_activity_ms: Arc::new(AtomicU64::new(now_epoch_ms())),
+                uses_global_keepalive: false,
+                keepalive_task: StdMutex::new(None),
+                bg_tasks: Vec::new(),
+                modem_intercept_tx: Arc::new(RwLock::new(None)),
+                modem_cancel: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        let events = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let ev_c = Arc::clone(&events);
+        manager
+            .write_delayed(7, "abc\ndef", 2, 1, 1, "t1".into(), move |ev| {
+                ev_c.lock().unwrap().push(ev.status);
+            })
+            .await
+            .unwrap();
+        let traffic = manager.get_session_traffic(7);
+        assert_eq!(traffic.tx_bytes, 7);
+        assert_eq!(events.lock().unwrap().last().map(String::as_str), Some("completed"));
+        let sent: String = backend
+            .take_writes()
+            .await
+            .into_iter()
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .collect();
+        assert_eq!(sent, "abc\ndef");
+
+        manager.close(7).await.unwrap();
+        assert_eq!(manager.get_session_traffic(7).tx_bytes, 0);
     }
 }

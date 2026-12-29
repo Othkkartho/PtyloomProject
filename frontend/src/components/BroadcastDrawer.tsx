@@ -2,11 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { CornerDownLeft, OctagonX, Radio } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
+import { computeAdaptiveSendPlan } from '../utils/delayedSend';
 import type { BroadcastMode } from '../types';
 
 export const BroadcastDrawer: React.FC = () => {
   const { t } = useI18n();
   const {
+    transport,
     tabs,
     activeTabId,
     activePaneId,
@@ -43,7 +45,29 @@ export const BroadcastDrawer: React.FC = () => {
   );
 
   const handleSend = async () => {
-    const count = await sendBroadcastInput(command, true);
+    const payload = command.endsWith('\r') || command.endsWith('\n') ? command : `${command}\r`;
+    const plan = computeAdaptiveSendPlan(payload);
+    let count = 0;
+    if (plan.useDelayed) {
+      const ids = getBroadcastTargetIds();
+      if (ids.length > 0) {
+        await Promise.all(
+          ids.map((sid) =>
+            transport.writeSessionDelayed(
+              sid,
+              payload,
+              plan.chunkSize,
+              plan.chunkDelayMs,
+              plan.lineDelayMs,
+              `bcast-${sid}-${Date.now()}`
+            )
+          )
+        );
+        count = ids.length;
+      }
+    } else {
+      count = await sendBroadcastInput(command, true);
+    }
     if (count === 0) {
       setStatusNotice(t('broadcastNoTarget'));
       return;

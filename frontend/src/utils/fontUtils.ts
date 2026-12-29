@@ -30,3 +30,62 @@ export function formatFontFamilyValue(fontName: string): string {
   }
   return `"${clean}", monospace`;
 }
+
+export const ASCII_FONT_ALIAS = 'PtyloomAsciiFont';
+
+const EMOJI_FONT_FALLBACK =
+  '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
+
+/**
+ * Generates CSS `@font-face` rules restricting the ASCII font to U+0000-007F
+ * when a distinct non-ASCII font is configured.
+ */
+export function buildAsciiFontFaceCss(asciiFontFamily: string): string {
+  const primary = extractPrimaryFontName(asciiFontFamily);
+  if (!primary || primary.toLowerCase() === 'monospace') {
+    return '';
+  }
+  const safe = primary.replace(/["'\\]/g, '');
+  return `@font-face {
+  font-family: "${ASCII_FONT_ALIAS}";
+  src: local("${safe}");
+  unicode-range: U+0000-007F;
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: "${ASCII_FONT_ALIAS}";
+  src: local("${safe} Bold"), local("${safe}");
+  unicode-range: U+0000-007F;
+  font-weight: 700;
+  font-style: normal;
+}`;
+}
+
+export function buildEffectiveTerminalFontFamily(
+  asciiFontFamily: string,
+  nonAsciiFontFamily?: string,
+  colorEmoji = true
+): string {
+  const asciiClean = asciiFontFamily.trim() || 'monospace';
+  const nonAscii = (nonAsciiFontFamily ?? '').trim();
+  const parts: string[] = [];
+
+  if (nonAscii && extractPrimaryFontName(nonAscii).toLowerCase() !== 'monospace') {
+    const primaryAscii = extractPrimaryFontName(asciiClean);
+    if (primaryAscii && primaryAscii.toLowerCase() !== 'monospace') {
+      parts.push(`"${ASCII_FONT_ALIAS}"`);
+    }
+    const safeNonAscii = extractPrimaryFontName(nonAscii).replace(/["'\\]/g, '');
+    parts.push(`"${safeNonAscii}"`);
+  }
+
+  parts.push(asciiClean);
+  if (colorEmoji && !parts.some((p) => p.toLowerCase().includes('emoji'))) {
+    parts.push(EMOJI_FONT_FALLBACK);
+  }
+  if (!parts.some((p) => p.toLowerCase().includes('monospace'))) {
+    parts.push('monospace');
+  }
+  return parts.join(', ');
+}

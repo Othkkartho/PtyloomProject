@@ -2,8 +2,10 @@ import { create } from 'zustand';
 import { getTransport, type AppTransport } from '../transport/factory';
 import {
   applySettingsToAllTerminals,
+  disconnectTerminalSession,
   disposeTerminal,
   focusTerminal,
+  reconnectTerminalSession,
 } from '../utils/terminalRegistry';
 import { reorderTabsList } from '../utils/tabOrder';
 import {
@@ -49,6 +51,14 @@ import {
   type WorkspaceGroupNode,
   type WorkspaceSplitTree,
 } from '../utils/workspaceTree';
+import { DEFAULT_SEARCH_ENGINE_URL } from '../utils/searchEngine';
+import { decodeQuickCommandPayload } from '../utils/quickCommands';
+import {
+  collectQuickFolderSubtreeIds,
+  isDescendantQuickFolder,
+  migrateLegacyQuickCommandGroups,
+} from '../utils/quickCommandTree';
+import { DEFAULT_SHORTCUTS_MAP } from '../utils/keybindings';
 export { canSplitPaneAt, collectPanes };
 import type {
   AppSettings,
@@ -57,6 +67,7 @@ import type {
   BookmarkImportResult,
   BookmarkTree,
   BroadcastMode,
+  DelayedSendProgressEvent,
   DockViewId,
   DockZone,
   DragPayload,
@@ -67,10 +78,14 @@ import type {
   ImportMode,
   LayoutState,
   MasterKeyMode,
+  ModemProtocol,
+  ModemTransferProgressEvent,
   PaneNode,
   PendingCloseState,
   PendingDeleteState,
   ProtocolType,
+  QuickCommand,
+  QuickCommandFolder,
   QuickSshModalState,
   QuickSshPromptState,
   SaveFromPaneDraft,
@@ -80,11 +95,14 @@ import type {
   SavedWorkspaceNode,
   SessionConfig,
   SessionId,
+  SettingsTabItem,
   SftpTabItem,
   SplitDirection,
   SplitNode,
   SystemFontInfo,
   TabItem,
+  TaskNotificationItem,
+  TaskProgressState,
   TerminalTabItem,
   TreeReorderRequest,
   UpdateCheckResult,
@@ -95,21 +113,33 @@ export function isSftpTab(tab: TabItem): tab is SftpTabItem {
   return tab.kind === 'sftp';
 }
 
+export function isSettingsTab(tab: TabItem): tab is SettingsTabItem {
+  return tab.kind === 'settings';
+}
+
 export function isTerminalTab(tab: TabItem): tab is TerminalTabItem {
-  return tab.kind !== 'sftp';
+  return tab.kind !== 'sftp' && tab.kind !== 'settings';
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-const ALL_DOCK_VIEWS: DockViewId[] = ['bookmarks', 'broadcast'];
+const ALL_DOCK_VIEWS: DockViewId[] = [
+  'bookmarks',
+  'quick_commands',
+  'broadcast',
+];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'tokyo-night',
   font_family: '"Cascadia Code", monospace',
+  non_ascii_font_family: '',
   font_size: 14,
   ligatures: true,
   cursor_style: 'bar',
+  cursor_color: '',
   cursor_blink: true,
+  line_height: 1.0,
+  terminal_padding: 6,
   scrollback: 10000,
   confirm_on_close: true,
   master_password_enabled: false,
@@ -117,29 +147,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
   language: 'en',
   copy_on_select: true,
   right_click_paste: true,
+  ctrl_c_v_copy_paste: true,
+  search_engine_url: DEFAULT_SEARCH_ENGINE_URL,
+  task_progress_enabled: true,
+  show_status_bar: true,
+  show_quick_command_bar: false,
+  quick_commands: [],
+  quick_command_folders: [],
   keepalive_interval_secs: 0,
   sftp_default_local_dir: '',
   custom_themes: [],
-  shortcuts: {
-    manual: 'F1',
-    close_session: 'Ctrl+W',
-    new_tab: 'Ctrl+Shift+T',
-    next_tab: 'Ctrl+Tab',
-    prev_tab: 'Ctrl+Shift+Tab',
-    quick_connect: 'Ctrl+Shift+E',
-    save_bookmark: 'Ctrl+Shift+D',
-    toggle_bookmarks: 'Ctrl+Shift+B',
-    toggle_broadcast: 'Ctrl+Shift+M',
-    open_sftp: 'Ctrl+Shift+S',
-    toggle_left_sidebar: 'Ctrl+B',
-    toggle_bottom_panel: 'Ctrl+J',
-    toggle_right_sidebar: 'Ctrl+Alt+B',
-    search_terminal: 'Ctrl+Shift+F',
-    font_size_increase: 'Ctrl+=',
-    font_size_decrease: 'Ctrl+-',
-    font_size_reset: 'Ctrl+0',
-    open_settings: 'Ctrl+,',
-  },
+  shortcuts: { ...DEFAULT_SHORTCUTS_MAP },
 };
 
 export function createLocalPtyConfig(): SessionConfig {
@@ -252,13 +270,40 @@ function normalizeSettings(
   mpEnabled: boolean,
   mode?: MasterKeyMode
 ): AppSettings {
+  const migratedQc = migrateLegacyQuickCommandGroups(
+    loaded.quick_command_folders,
+    loaded.quick_commands
+  );
+
   return {
     ...DEFAULT_SETTINGS,
     ...loaded,
     language: loaded.language === 'ko' ? 'ko' : 'en',
+    non_ascii_font_family:
+      typeof loaded.non_ascii_font_family === 'string'
+        ? loaded.non_ascii_font_family.trim()
+        : '',
+    ligatures: loaded.ligatures ?? true,
+    cursor_color:
+      typeof loaded.cursor_color === 'string' ? loaded.cursor_color.trim() : '',
+    line_height: Math.min(2.5, Math.max(1.0, Number(loaded.line_height ?? 1.0) || 1.0)),
+    terminal_padding: Math.min(
+      40,
+      Math.max(0, Math.round(Number(loaded.terminal_padding ?? 6)))
+    ),
     confirm_on_close: loaded.confirm_on_close ?? true,
     copy_on_select: true,
     right_click_paste: true,
+    ctrl_c_v_copy_paste: loaded.ctrl_c_v_copy_paste ?? true,
+    search_engine_url:
+      typeof loaded.search_engine_url === 'string' && loaded.search_engine_url.trim()
+        ? loaded.search_engine_url.trim()
+        : DEFAULT_SEARCH_ENGINE_URL,
+    task_progress_enabled: loaded.task_progress_enabled ?? true,
+    show_status_bar: loaded.show_status_bar ?? true,
+    show_quick_command_bar: loaded.show_quick_command_bar ?? false,
+    quick_commands: migratedQc.commands,
+    quick_command_folders: migratedQc.folders,
     keepalive_interval_secs: Math.max(
       0,
       Number(loaded.keepalive_interval_secs ?? 0) || 0
@@ -345,6 +390,10 @@ function normalizeLayoutState(raw?: Partial<LayoutState>): {
 
   const viewZone: Record<DockViewId, DockZone> = {
     bookmarks: validZone(raw?.view_zone?.bookmarks, 'left'),
+    quick_commands:
+      (raw?.layout_version ?? 0) < 2
+        ? 'left'
+        : validZone(raw?.view_zone?.quick_commands, 'left'),
     broadcast: validZone(raw?.view_zone?.broadcast, 'bottom'),
   };
 
@@ -581,6 +630,22 @@ interface AppState {
   bookmarkTransferModal: 'export' | 'import' | null;
   searchPaneId: string | null;
 
+  // v0.11.0 UI & transfer states
+  isFullscreen: boolean;
+  keybindCapturing: boolean;
+  quickCommandModalOpen: boolean;
+  editingQuickCommand: QuickCommand | null;
+  quickCommandDefaultFolderId: string | null;
+  delayedSendProgress: DelayedSendProgressEvent | null;
+  modemModalState: {
+    sessionId: SessionId;
+    protocol: ModemProtocol;
+    direction: 'send' | 'receive';
+    autoDetected?: boolean;
+  } | null;
+  modemProgress: ModemTransferProgressEvent | null;
+  taskNotifications: TaskNotificationItem[];
+
   // Drag state
   draggingItem: DragPayload | null;
 
@@ -646,6 +711,40 @@ interface AppState {
   ) => void;
   setPaneDetectedHostname: (paneId: string, hostname: string) => void;
   setPaneDetectedCwd: (paneId: string, cwd: string) => void;
+  setPaneDims: (paneId: string, cols: number, rows: number) => void;
+  setPaneProgress: (paneId: string, state: TaskProgressState | null) => void;
+  toggleTabProgressMonitor: (tabId: string) => void;
+  addTaskNotification: (item: Omit<TaskNotificationItem, 'id' | 'timestamp'>) => void;
+  dismissTaskNotification: (id: string) => void;
+  setKeybindCapturing: (capturing: boolean) => void;
+  toggleFullscreen: () => Promise<void>;
+  toggleStatusBar: () => Promise<void>;
+  toggleQuickCommandBar: () => Promise<void>;
+  openQuickCommandModal: (
+    cmd?: QuickCommand | null,
+    defaultFolderId?: string | null
+  ) => void;
+  closeQuickCommandModal: () => void;
+  saveQuickCommand: (cmd: QuickCommand) => Promise<void>;
+  deleteQuickCommand: (id: string) => Promise<void>;
+  saveQuickCommandFolder: (folder: QuickCommandFolder) => Promise<void>;
+  renameQuickCommandFolder: (id: string, name: string) => Promise<void>;
+  requestDeleteQuickCommandFolder: (folder: QuickCommandFolder) => void;
+  moveQuickCommand: (commandId: string, targetFolderId: string | null) => Promise<void>;
+  moveQuickCommandFolder: (folderId: string, targetParentId: string | null) => Promise<void>;
+  runQuickCommand: (cmd: QuickCommand, targetMode?: 'focused' | 'broadcast') => Promise<number>;
+  disconnectActiveSession: () => void;
+  reconnectActiveSession: () => void;
+  openSettingsTab: () => void;
+  setDelayedSendProgress: (ev: DelayedSendProgressEvent | null) => void;
+  openModemModal: (state: {
+    sessionId: SessionId;
+    protocol: ModemProtocol;
+    direction: 'send' | 'receive';
+    autoDetected?: boolean;
+  }) => void;
+  closeModemModal: () => void;
+  setModemProgress: (ev: ModemTransferProgressEvent | null) => void;
   setPaneEncoding: (paneId: string, encoding: string) => Promise<void>;
   linkPaneToBookmark: (paneId: string, bookmarkId: string) => void;
   resetSavedSessions: () => Promise<void>;
@@ -827,6 +926,7 @@ function buildWorkspaceSnapshot(state: AppState): WorkspaceState {
       bottom_active_view: state.bottomActiveView,
       bottom_height: Math.round(state.bottomHeight),
       broadcast_mode: state.broadcastMode,
+      layout_version: 2,
     },
     tabs: terminalTabs.map((t): SavedTabItem => ({
       id: t.id,
@@ -1215,6 +1315,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
 
     viewZone: {
       bookmarks: 'left',
+      quick_commands: 'left',
       broadcast: 'bottom',
     },
     leftOpen: true,
@@ -1242,6 +1343,15 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     pendingDelete: null,
     bookmarkTransferModal: null,
     searchPaneId: null,
+    isFullscreen: false,
+    keybindCapturing: false,
+    quickCommandModalOpen: false,
+    editingQuickCommand: null,
+    quickCommandDefaultFolderId: null,
+    delayedSendProgress: null,
+    modemModalState: null,
+    modemProgress: null,
+    taskNotifications: [],
     draggingItem: null,
 
     isStoreManaged: false,
@@ -1695,8 +1805,14 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       }
 
       const remaining = tabs.filter((t) => t.id !== tabId);
+      const closingSettings = Boolean(target && isSettingsTab(target));
       if (remaining.length === 0) {
-        set({ tabs: [], activeTabId: null, activePaneId: null });
+        set({
+          tabs: [],
+          activeTabId: null,
+          activePaneId: null,
+          ...(closingSettings ? { settingsOpen: false } : {}),
+        });
         scheduleSaveWorkspaceState();
         return;
       }
@@ -1710,6 +1826,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         activePaneId: isTerminalTab(nextActiveTab)
           ? firstPane(nextActiveTab.root).id
           : null,
+        ...(closingSettings ? { settingsOpen: false } : {}),
       });
       scheduleSaveWorkspaceState();
     },
@@ -1812,7 +1929,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       if (
         s.pendingClose ||
         s.pendingDelete ||
-        s.settingsOpen ||
         s.aboutOpen ||
         s.manualOpen ||
         s.quickConnectOpen ||
@@ -1996,6 +2112,311 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         ),
       }));
     },
+
+    setPaneDims: (paneId, cols, rows) => {
+      set((s) => {
+        const update = (t: TabItem) =>
+          isTerminalTab(t)
+            ? {
+                ...t,
+                root: mapPane(t.root, paneId, (p) =>
+                  p.cols === cols && p.rows === rows ? p : { ...p, cols, rows }
+                ),
+              }
+            : t;
+        return {
+          tabs: s.tabs.map(update),
+          workspaceTree: s.workspaceTree ? mapAllTabs(s.workspaceTree, update) : null,
+        };
+      });
+    },
+
+    setPaneProgress: (paneId, progressState) => {
+      set((s) => {
+        const update = (t: TabItem) =>
+          isTerminalTab(t)
+            ? {
+                ...t,
+                root: mapPane(t.root, paneId, (p) => ({ ...p, progressState })),
+              }
+            : t;
+        return {
+          tabs: s.tabs.map(update),
+          workspaceTree: s.workspaceTree ? mapAllTabs(s.workspaceTree, update) : null,
+        };
+      });
+    },
+
+    toggleTabProgressMonitor: (tabId) => {
+      set((s) => {
+        const defaultEnabled = s.settings.task_progress_enabled !== false;
+        const update = (t: TabItem) => {
+          if (t.id !== tabId || !isTerminalTab(t)) return t;
+          const pane = firstPane(t.root);
+          const current = pane.progressMonitorEnabled ?? defaultEnabled;
+          const next = !current;
+          return {
+            ...t,
+            root: mapPane(t.root, pane.id, (p) => ({
+              ...p,
+              progressMonitorEnabled: next,
+              progressState: next ? p.progressState : null,
+            })),
+          };
+        };
+        return {
+          tabs: s.tabs.map(update),
+          workspaceTree: s.workspaceTree ? mapAllTabs(s.workspaceTree, update) : null,
+        };
+      });
+    },
+
+    addTaskNotification: (item) => {
+      const id = `notif-${uid()}`;
+      set((s) => ({
+        taskNotifications: [
+          ...s.taskNotifications.slice(-4),
+          { ...item, id, timestamp: Date.now() },
+        ],
+      }));
+    },
+
+    dismissTaskNotification: (id) => {
+      set((s) => ({
+        taskNotifications: s.taskNotifications.filter((n) => n.id !== id),
+      }));
+    },
+
+    setKeybindCapturing: (capturing) => set({ keybindCapturing: capturing }),
+
+    toggleFullscreen: async () => {
+      try {
+        const next = await get().transport.toggleFullscreen();
+        set({ isFullscreen: next });
+      } catch (err) {
+        console.warn('Fullscreen toggle failed:', err);
+      }
+    },
+
+    toggleStatusBar: async () => {
+      const current = get().settings;
+      await get().updateSettings({
+        ...current,
+        show_status_bar: !current.show_status_bar,
+      });
+    },
+
+    toggleQuickCommandBar: async () => {
+      const current = get().settings;
+      await get().updateSettings({
+        ...current,
+        show_quick_command_bar: !current.show_quick_command_bar,
+      });
+    },
+
+    openQuickCommandModal: (cmd = null, defaultFolderId = null) =>
+      set({
+        quickCommandModalOpen: true,
+        editingQuickCommand: cmd,
+        quickCommandDefaultFolderId: cmd ? cmd.folder_id ?? null : defaultFolderId,
+      }),
+
+    closeQuickCommandModal: () =>
+      set({
+        quickCommandModalOpen: false,
+        editingQuickCommand: null,
+        quickCommandDefaultFolderId: null,
+      }),
+
+    saveQuickCommand: async (cmd) => {
+      const current = get().settings;
+      const list = current.quick_commands ?? [];
+      const exists = list.some((c) => c.id === cmd.id);
+      const next = exists
+        ? list.map((c) => (c.id === cmd.id ? cmd : c))
+        : [...list, cmd];
+      await get().updateSettings({ ...current, quick_commands: next });
+      set({
+        quickCommandModalOpen: false,
+        editingQuickCommand: null,
+        quickCommandDefaultFolderId: null,
+      });
+    },
+
+    deleteQuickCommand: async (id) => {
+      const current = get().settings;
+      const next = (current.quick_commands ?? []).filter((c) => c.id !== id);
+      await get().updateSettings({ ...current, quick_commands: next });
+    },
+
+    saveQuickCommandFolder: async (folder) => {
+      const current = get().settings;
+      const folders = current.quick_command_folders ?? [];
+      const exists = folders.some((f) => f.id === folder.id);
+      const nextFolders = exists
+        ? folders.map((f) => (f.id === folder.id ? folder : f))
+        : [...folders, folder];
+      await get().updateSettings({
+        ...current,
+        quick_command_folders: nextFolders,
+      });
+    },
+
+    renameQuickCommandFolder: async (id, name) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const current = get().settings;
+      const nextFolders = (current.quick_command_folders ?? []).map((f) =>
+        f.id === id ? { ...f, name: trimmed } : f
+      );
+      const nextCommands = (current.quick_commands ?? []).map((c) =>
+        c.folder_id === id ? { ...c, group: trimmed } : c
+      );
+      await get().updateSettings({
+        ...current,
+        quick_command_folders: nextFolders,
+        quick_commands: nextCommands,
+      });
+    },
+
+    requestDeleteQuickCommandFolder: (folder) => {
+      const current = get().settings;
+      const folders = current.quick_command_folders ?? [];
+      const commands = current.quick_commands ?? [];
+      const subtreeIds = collectQuickFolderSubtreeIds(folders, folder.id);
+      const childFolderCount = Math.max(0, subtreeIds.size - 1);
+      const childCmdCount = commands.filter(
+        (c) => c.folder_id && subtreeIds.has(c.folder_id)
+      ).length;
+      set({
+        pendingDelete: {
+          kind: 'quick-cmd-folder',
+          id: folder.id,
+          name: folder.name,
+          childCount: childFolderCount + childCmdCount,
+        },
+      });
+    },
+
+    moveQuickCommand: async (commandId, targetFolderId) => {
+      const current = get().settings;
+      const folders = current.quick_command_folders ?? [];
+      const targetFolder = targetFolderId
+        ? folders.find((f) => f.id === targetFolderId)
+        : null;
+      const nextCommands = (current.quick_commands ?? []).map((c) =>
+        c.id === commandId
+          ? {
+              ...c,
+              folder_id: targetFolder ? targetFolder.id : null,
+              group: targetFolder ? targetFolder.name : 'General',
+            }
+          : c
+      );
+      await get().updateSettings({ ...current, quick_commands: nextCommands });
+    },
+
+    moveQuickCommandFolder: async (folderId, targetParentId) => {
+      const current = get().settings;
+      const folders = current.quick_command_folders ?? [];
+      if (isDescendantQuickFolder(folders, folderId, targetParentId)) return;
+      const nextFolders = folders.map((f) =>
+        f.id === folderId ? { ...f, parent_id: targetParentId ?? null } : f
+      );
+      await get().updateSettings({
+        ...current,
+        quick_command_folders: nextFolders,
+      });
+    },
+
+    runQuickCommand: async (cmd, targetMode = 'focused') => {
+      const payload = decodeQuickCommandPayload(cmd.command, cmd.send_enter);
+      const encoded = new TextEncoder().encode(payload);
+      if (targetMode === 'broadcast') {
+        const ids = get().getBroadcastTargetIds();
+        if (ids.length === 0) return 0;
+        await get().transport.broadcast(ids, encoded);
+        return ids.length;
+      }
+      const pane = get().getActivePane();
+      if (!pane || pane.sessionId === null) return 0;
+      await get().transport.write(pane.sessionId, encoded);
+      focusTerminal(pane.id);
+      return 1;
+    },
+
+    disconnectActiveSession: () => {
+      const { tabs, activeTabId, getActivePane, transport } = get();
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab) return;
+      if (isSftpTab(tab)) {
+        if (tab.sessionId !== null) {
+          void transport.close(tab.sessionId).catch(() => {});
+        }
+        set((s) => ({
+          tabs: s.tabs.map((t): TabItem =>
+            t.id === tab.id && isSftpTab(t)
+              ? { ...t, sessionId: null, status: 'closed' as const }
+              : t
+          ),
+        }));
+        return;
+      }
+      const pane = getActivePane();
+      if (pane) {
+        disconnectTerminalSession(pane.id);
+      }
+    },
+
+    reconnectActiveSession: () => {
+      const { tabs, activeTabId, getActivePane, reconnectSftpTab } = get();
+      const tab = tabs.find((t) => t.id === activeTabId);
+      if (!tab) return;
+      if (isSftpTab(tab)) {
+        void reconnectSftpTab(tab.id);
+        return;
+      }
+      const pane = getActivePane();
+      if (pane) {
+        reconnectTerminalSession(pane.id);
+      }
+    },
+
+    openSettingsTab: () => {
+      const { tabs, workspaceTree } = get();
+      const existing = tabs.find(isSettingsTab);
+      if (existing) {
+        const owner = workspaceTree
+          ? findGroupContainingTab(workspaceTree, existing.id)
+          : null;
+        if (owner) {
+          get().setActiveSessionTab(owner.id, existing.id);
+        } else {
+          set({ activeTabId: existing.id, activePaneId: null });
+        }
+        set({ settingsOpen: true });
+        return;
+      }
+      const newTab: SettingsTabItem = {
+        kind: 'settings',
+        id: 'tab-settings',
+        title: 'Settings',
+      };
+      set({
+        tabs: [...tabs, newTab],
+        activeTabId: newTab.id,
+        activePaneId: null,
+        settingsOpen: true,
+      });
+    },
+
+    setDelayedSendProgress: (ev) => set({ delayedSendProgress: ev }),
+
+    openModemModal: (state) => set({ modemModalState: state }),
+
+    closeModemModal: () => set({ modemModalState: null, modemProgress: null }),
+
+    setModemProgress: (ev) => set({ modemProgress: ev }),
 
     setPaneEncoding: async (paneId, encoding) => {
       let targetSessionId: SessionId | null = null;
@@ -2568,7 +2989,18 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       return targets.length;
     },
 
-    setSettingsOpen: (open) => set({ settingsOpen: open }),
+    setSettingsOpen: (open) => {
+      if (open) {
+        get().openSettingsTab();
+      } else {
+        const existing = get().tabs.find(isSettingsTab);
+        if (existing) {
+          get().closeTab(existing.id);
+        } else {
+          set({ settingsOpen: false });
+        }
+      }
+    },
     setAboutOpen: (open) => set({ aboutOpen: open }),
     openManual: (sectionId) =>
       set((s) => ({
@@ -3124,6 +3556,19 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         await get().removeBookmark(pending.id);
       } else if (pending.kind === 'folder') {
         await get().removeFolder(pending.id);
+      } else if (pending.kind === 'quick-cmd-folder') {
+        const current = get().settings;
+        const folders = current.quick_command_folders ?? [];
+        const subtreeIds = collectQuickFolderSubtreeIds(folders, pending.id);
+        const nextFolders = folders.filter((f) => !subtreeIds.has(f.id));
+        const nextCommands = (current.quick_commands ?? []).filter(
+          (c) => !c.folder_id || !subtreeIds.has(c.folder_id)
+        );
+        await get().updateSettings({
+          ...current,
+          quick_command_folders: nextFolders,
+          quick_commands: nextCommands,
+        });
       } else if (pending.kind === 'local-fs') {
         const items = pending.items ?? [
           { path: pending.path, name: pending.name, isDir: pending.isDir },
