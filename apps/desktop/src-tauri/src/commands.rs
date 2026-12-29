@@ -9,15 +9,14 @@ use ptyloom_core::updater::{
 use ptyloom_core::local_fs::{
     get_local_fs_info, list_local_dir, local_mkdir, local_remove, local_rename,
 };
-use ptyloom_core::modem::{ModemDirection, ModemProtocol};
 use ptyloom_core::SessionManager;
 use ptyloom_protocol::{
     AppSettings, BookmarkExportBundle, BookmarkImportRequest, BookmarkImportResult, BookmarkTree,
     BookmarkUpsertRequest, DelayedSendProgressEvent, Folder, FtpConnectionConfig, LocalFsEntry,
-    LocalFsInfo, MasterKeyMode, MasterPasswordStatus, ModemAutoDetectEvent,
-    ModemTransferProgressEvent, PasteBookmarkItemsRequest, PasteBookmarkItemsResult,
-    SessionConfig, SessionId, SessionTrafficStats, SftpEntry, SftpSessionInfo, SshAuth,
-    TerminalSize, TransferProgressEvent, TreeReorderRequest, WorkspaceState,
+    LocalFsInfo, MasterKeyMode, MasterPasswordStatus, PasteBookmarkItemsRequest,
+    PasteBookmarkItemsResult, SessionConfig, SessionId, SessionTrafficStats, SftpEntry,
+    SftpSessionInfo, SshAuth, TerminalSize, TransferProgressEvent, TreeReorderRequest,
+    WorkspaceState,
 };
 use ptyloom_storage::StorageRepository;
 use serde::{Deserialize, Serialize};
@@ -80,37 +79,23 @@ fn ensure_unlocked(state: &AppState) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn create_session(
-    app: tauri::AppHandle,
     state: State<'_, AppState>,
     config: SessionConfig,
     on_data: Channel<InvokeResponseBody>,
 ) -> Result<SessionId, String> {
     ensure_unlocked(&state)?;
-    let app_for_modem = app.clone();
-    let sid_cell: Arc<std::sync::Mutex<Option<SessionId>>> = Arc::new(std::sync::Mutex::new(None));
-    let sid_cell_cb = Arc::clone(&sid_cell);
-    let sid = state
+    state
         .sessions
-        .create_session_with_modem_detect(
-            config,
-            move |chunk: Bytes| on_data.send(InvokeResponseBody::Raw(chunk.to_vec())).is_ok(),
-            move |direction: ModemDirection| {
-                if let Some(session_id) = *sid_cell_cb.lock().unwrap_or_else(|e| e.into_inner()) {
-                    let _ = app_for_modem.emit(
-                        "modem-auto-detect",
-                        ModemAutoDetectEvent {
-                            session_id,
-                            protocol: "zmodem".into(),
-                            direction: direction.as_str().into(),
-                        },
-                    );
-                }
-            },
-        )
+        .create_session(config, move |chunk: Bytes| {
+            on_data.send(InvokeResponseBody::Raw(chunk.to_vec())).is_ok()
+        })
         .await
-        .map_err(|e| e.to_string())?;
-    *sid_cell.lock().unwrap_or_else(|e| e.into_inner()) = Some(sid);
-    Ok(sid)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn close_current_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -531,104 +516,6 @@ pub async fn write_session_delayed(
 #[tauri::command]
 pub fn cancel_delayed_write(state: State<'_, AppState>, session_id: SessionId) {
     state.sessions.cancel_delayed_write(session_id);
-}
-
-#[tauri::command]
-pub async fn modem_send_files(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    session_id: SessionId,
-    protocol: ModemProtocol,
-    local_paths: Vec<String>,
-) -> Result<u64, String> {
-    let paths: Vec<PathBuf> = local_paths.into_iter().map(PathBuf::from).collect();
-    let app_handle = app.clone();
-    let proto_label = protocol.as_str().to_string();
-    let res = state
-        .sessions
-        .modem_send_files(session_id, protocol, paths, move |p| {
-            let _ = app_handle.emit(
-                "modem-transfer-progress",
-                ModemTransferProgressEvent {
-                    session_id,
-                    protocol: p.protocol.as_str().into(),
-                    direction: p.direction,
-                    file_name: p.file_name,
-                    transferred: p.transferred,
-                    total: p.total,
-                    status: p.status,
-                    error: p.error,
-                },
-            );
-        })
-        .await;
-    if let Err(ref err) = res {
-        let _ = app.emit(
-            "modem-transfer-progress",
-            ModemTransferProgressEvent {
-                session_id,
-                protocol: proto_label,
-                direction: "send".into(),
-                file_name: String::new(),
-                transferred: 0,
-                total: 0,
-                status: "error".into(),
-                error: Some(err.to_string()),
-            },
-        );
-    }
-    res.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn modem_receive_files(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    session_id: SessionId,
-    protocol: ModemProtocol,
-    target_path: String,
-) -> Result<u64, String> {
-    let app_handle = app.clone();
-    let proto_label = protocol.as_str().to_string();
-    let res = state
-        .sessions
-        .modem_receive_files(session_id, protocol, PathBuf::from(target_path), move |p| {
-            let _ = app_handle.emit(
-                "modem-transfer-progress",
-                ModemTransferProgressEvent {
-                    session_id,
-                    protocol: p.protocol.as_str().into(),
-                    direction: p.direction,
-                    file_name: p.file_name,
-                    transferred: p.transferred,
-                    total: p.total,
-                    status: p.status,
-                    error: p.error,
-                },
-            );
-        })
-        .await;
-    if let Err(ref err) = res {
-        let _ = app.emit(
-            "modem-transfer-progress",
-            ModemTransferProgressEvent {
-                session_id,
-                protocol: proto_label,
-                direction: "receive".into(),
-                file_name: String::new(),
-                transferred: 0,
-                total: 0,
-                status: "error".into(),
-                error: Some(err.to_string()),
-            },
-        );
-    }
-    res.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn modem_cancel(state: State<'_, AppState>, session_id: SessionId) {
-    state.sessions.modem_cancel(session_id);
 }
 
 #[tauri::command]

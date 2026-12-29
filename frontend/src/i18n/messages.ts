@@ -723,9 +723,6 @@ export const EN_MESSAGES = {
   ctxSearchWeb: 'Search "{query}" on Web',
   ctxColumnSelectMode: 'Column Selection Mode',
   ctxKeywordHighlights: 'Keyword Highlights...',
-  ctxModemTransfer: 'X/Y/ZMODEM File Transfer...',
-  ctxModemSend: 'Send Files',
-  ctxModemReceive: 'Receive Files',
   ctxClearTerminal: 'Clear Terminal',
 
   // v0.11.0: Toolbar & Fullscreen
@@ -746,6 +743,8 @@ export const EN_MESSAGES = {
   toolbarBtnSearch: 'Search',
   toolbarBtnEncoding: 'Encoding',
   toolbarBtnAppearance: 'Font & Theme',
+  toolbarBtnFont: 'Font Size',
+  toolbarBtnTheme: 'Color Theme',
   toolbarResetBtn: 'Reset Toolbar',
   menuFile: 'File(F)',
   menuEdit: 'Edit(E)',
@@ -821,15 +820,7 @@ export const EN_MESSAGES = {
   delayedSendBtn: 'Send with Delay',
   delayedSendCancelBtn: 'Cancel Send',
 
-  // v0.11.0: X/Y/ZMODEM & SCP Fallback
-  modemTitle: 'X/Y/ZMODEM File Transfer',
-  modemProtocolLabel: 'Protocol',
-  modemDirectionLabel: 'Direction',
-  modemSelectFilesBtn: 'Choose Files to Send',
-  modemSelectDestBtn: 'Choose Destination',
-  modemStartBtn: 'Start Transfer',
-  modemCancelBtn: 'Cancel Transfer',
-  modemAutoDetectedBanner: 'Remote ZMODEM ({direction}) signature detected. Confirm to start.',
+  // v0.11.0: SCP Fallback
   scpFallbackBanner: 'This server does not support SFTP. Automatically switched to SCP mode.',
 } as const;
 
@@ -1556,9 +1547,6 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   ctxSearchWeb: '"{query}" 웹 검색',
   ctxColumnSelectMode: '컬럼 단위 선택 모드',
   ctxKeywordHighlights: '키워드 하이라이트...',
-  ctxModemTransfer: 'X/Y/ZMODEM 파일 전송...',
-  ctxModemSend: '파일 보내기',
-  ctxModemReceive: '파일 받기',
   ctxClearTerminal: '화면 지우기',
 
   // v0.11.0: 도구 모음 및 전체 화면
@@ -1579,6 +1567,8 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   toolbarBtnSearch: '검색',
   toolbarBtnEncoding: '인코딩',
   toolbarBtnAppearance: '글꼴 및 테마',
+  toolbarBtnFont: '글꼴 크기',
+  toolbarBtnTheme: '컬러 테마',
   toolbarResetBtn: '도구 모음 초기화',
   menuFile: '파일(F)',
   menuEdit: '편집(E)',
@@ -1654,15 +1644,7 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
   delayedSendBtn: '지연 전송 실행',
   delayedSendCancelBtn: '전송 취소',
 
-  // v0.11.0: X/Y/ZMODEM 및 SCP 자동 전환
-  modemTitle: 'X/Y/ZMODEM 파일 전송',
-  modemProtocolLabel: '프로토콜',
-  modemDirectionLabel: '전송 방향',
-  modemSelectFilesBtn: '보낼 파일 선택',
-  modemSelectDestBtn: '저장 위치 선택',
-  modemStartBtn: '전송 시작',
-  modemCancelBtn: '전송 취소',
-  modemAutoDetectedBanner: '원격 ZMODEM({direction}) 신호가 감지되었습니다. 전송을 시작하세요.',
+  // v0.11.0: SCP 자동 전환
   scpFallbackBanner: '이 서버는 SFTP를 지원하지 않아 SCP 모드로 자동 전환되었습니다.',
 };
 

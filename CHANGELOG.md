@@ -15,14 +15,22 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
   - Pressing the SFTP shortcut (`Ctrl+Shift+S`) or toolbar button now opens (or retargets) the SFTP remote pane at the active terminal's current working directory using OSC 7, prompt-line parsing, or title detection with graceful fallback to last path / home directory.
 - **Folder-Scoped Duplicate Bookmark Names (Issue #33) (`db.rs`, `QuickConnectModal.tsx`, `sessionImporter.ts`)**:
   - Allowed duplicate session bookmark names across different folders while rejecting duplicates within the same folder across create/edit, drag-move (`reorder_tree`), copy/cut paste, and external import.
-- **Standalone Terminal Settings Window (`SettingsWindowApp.tsx`, `SettingsModal.tsx`, `commands.rs`, `lib.rs`, `App.tsx`)**:
-  - Opened **Terminal Settings** in a dedicated standalone OS window (`index.html?mode=settings`), matching the SFTP and Session Manager windows, instead of an in-workspace tab, with single-instance focus, `Ctrl+W`/`Cmd+W` close support, and live cross-window settings sync back to open terminals.
+- **Standalone Terminal Settings Window (`SettingsWindowApp.tsx`, `SettingsModal.tsx`, `commands.rs`, `lib.rs`, `App.tsx`, `default.json`)**:
+  - Opened **Terminal Settings** in a dedicated standalone OS window (`index.html?mode=settings`), matching the SFTP and Session Manager windows, instead of an in-workspace tab, with single-instance focus, working Close button/`Ctrl+W`/`Cmd+W` via `close_current_window` and explicit `core:window:allow-close` capability, and live cross-window settings sync back to open terminals.
+- **Separated Toolbar Font Size & Color Theme Controls (`TopBar.tsx`, `messages.ts`)**:
+  - Split the combined `Aa` dropdown into separate **Font Size (`Aa`)** and **Color Theme (`Palette`)** toolbar dropdown menus (including custom themes in the Theme dropdown).
+- **Removed XMODEM/YMODEM/ZMODEM File Transfer (`ptyloom-core`, `ptyloom-protocol`, `commands.rs`, `ModemTransferModal.tsx`, `TopBar.tsx`, `TerminalPane.tsx`)**:
+  - Removed the X/Y/ZMODEM protocol implementation, Tauri commands, auto-detect stream hook, modal UI, menu entries, and related i18n/manual/CSS definitions while keeping adaptive delayed send intact.
 
 ### Fixed
 - **Bookmark Drag-to-Split With Single Open Session (`workspaceTree.ts`, `useAppStore.ts`)**:
   - Removed the single-session split restriction for bookmark drops so dragging a bookmark onto any edge of a single open SSH/terminal session splits the workspace cleanly (including password-prompt SSH bookmarks).
 - **Legacy Shortcut Conflict When Saving Settings (`db.rs`, `keybindings.ts`, `useAppStore.ts`, `SettingsModal.tsx`, `SettingsWindowApp.tsx`)**:
   - Automatically migrated renamed legacy shortcut `toggle_sftp` → `open_sftp` and pruned obsolete removed shortcut keys (such as `toggle_open_sessions`) on load and save so orphaned keys can no longer cause hidden duplicate-shortcut errors when saving settings.
+- **Cursor Color Control Alignment (`SettingsModal.tsx`)**:
+  - Sized the Cursor Color swatch, hex input, and theme-default reset button together to match the `250px` width of the font dropdown controls above.
+- **`Ctrl+Tab` Session Switching & Immediate Terminal Focus (`workspaceTree.ts`, `useAppStore.ts`, `TerminalPane.tsx`)**:
+  - Added `resolveCycledTabTarget` so `Ctrl+Tab`/`Ctrl+Shift+Tab` properly switches active sessions across single and split workspace groups via `commitTree`, and ensured immediate keyboard focus is restored to the terminal after `Ctrl+Tab` and `Ctrl+Arrow` navigation so users can type immediately.
 - **macOS Hangul Jamo Decomposition (`hangulNfc.ts`, `unicodeEmojiProvider.ts`, `terminalRegistry.ts`, `App.tsx`, `pty.rs`, `local_fs.rs`)**:
   - Added streaming UTF-8 NFD→NFC Hangul composition for terminal output, NFC normalization for input/paste and local file listings, combining-mark width/join rules for NFD Hangul jamo, IME composition guards (`isComposing` / `keyCode 229`), and UTF-8 locale defaults (`LANG=en_US.UTF-8` / `LC_CTYPE=UTF-8`) for macOS/Unix PTY shells.
 - **macOS Font Application & Windows Proportional Korean Font Margins (`fonts.rs`, `fontUtils.ts`, `terminalRegistry.ts`, `SettingsModal.tsx`)**:

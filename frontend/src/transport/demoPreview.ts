@@ -403,13 +403,6 @@ export class DemoPreviewTransport implements AppTransport {
   }
   async writeSessionDelayed(): Promise<void> {}
   async cancelDelayedWrite(): Promise<void> {}
-  async modemSendFiles(): Promise<number> {
-    return 0;
-  }
-  async modemReceiveFiles(): Promise<number> {
-    return 0;
-  }
-  async modemCancel(): Promise<void> {}
   async getSftpLastLocalDir(sessionKey: string): Promise<string | null> {
     const key = sessionKey.trim();
     if (!key) return null;

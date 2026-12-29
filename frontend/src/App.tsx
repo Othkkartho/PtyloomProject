@@ -8,7 +8,6 @@ import { ConfirmCloseModal } from './components/ConfirmCloseModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { BottomPanel, SidePanel } from './components/DockPanels';
 import { MasterPasswordLockScreen } from './components/MasterPasswordLockScreen';
-import { ModemTransferModal } from './components/ModemTransferModal';
 import { QuickCommandBar } from './components/QuickCommandBar';
 import { QuickCommandModal } from './components/QuickCommandModal';
 import { QuickConnectModal } from './components/QuickConnectModal';
@@ -48,8 +47,6 @@ export const App: React.FC = () => {
     toggleStatusBar,
     toggleQuickCommandBar,
     toggleFullscreen,
-    openModemModal,
-    setModemProgress,
     setDelayedSendProgress,
     openSftpForActiveSession,
     adjustFontSize,
@@ -200,33 +197,10 @@ export const App: React.FC = () => {
     adjustFontSize,
   ]);
 
-  // Modem & Delayed Send backend event streams
+  // Delayed Send backend event stream
   useEffect(() => {
-    let cleanupAuto: (() => void) | undefined;
-    let cleanupModem: (() => void) | undefined;
     let cleanupDelay: (() => void) | undefined;
 
-    if (transport.onModemAutoDetect) {
-      void transport
-        .onModemAutoDetect((ev) => {
-          openModemModal({
-            sessionId: ev.session_id,
-            protocol: 'zmodem',
-            direction: ev.direction === 'send' ? 'send' : 'receive',
-            autoDetected: true,
-          });
-        })
-        .then((fn) => {
-          cleanupAuto = fn;
-        });
-    }
-    if (transport.onModemTransferProgress) {
-      void transport
-        .onModemTransferProgress((ev) => setModemProgress(ev))
-        .then((fn) => {
-          cleanupModem = fn;
-        });
-    }
     if (transport.onDelayedSendProgress) {
       void transport
         .onDelayedSendProgress((ev) => setDelayedSendProgress(ev))
@@ -236,11 +210,9 @@ export const App: React.FC = () => {
     }
 
     return () => {
-      cleanupAuto?.();
-      cleanupModem?.();
       cleanupDelay?.();
     };
-  }, [transport, openModemModal, setModemProgress, setDelayedSendProgress]);
+  }, [transport, setDelayedSendProgress]);
 
   // Cross-window bookmark, settings sync and connect requests from auxiliary windows
   useEffect(() => {
@@ -611,7 +583,6 @@ export const App: React.FC = () => {
       <ConfirmDeleteModal />
       <BookmarkTransferModal />
       <QuickCommandModal />
-      <ModemTransferModal />
       <TaskNotificationToasts />
       <UpdateNotification />
       {fontZoomBadge !== null && (

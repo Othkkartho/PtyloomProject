@@ -492,3 +492,26 @@ export function closeGroupFromWorkspace<T extends WorkspaceTabLike>(
   if (!nextSecond) return nextFirst;
   return { ...root, first: nextFirst, second: nextSecond };
 }
+
+/**
+ * Resolves the next or previous tab target across all workspace groups in tree order,
+ * wrapping around at either end.
+ */
+export function resolveCycledTabTarget<T extends WorkspaceTabLike>(
+  tree: WorkspaceSplitTree<T> | null,
+  activeTabId: string | null,
+  direction: 1 | -1
+): { groupId: string; tab: T } | null {
+  if (!tree) return null;
+  const flattened: Array<{ groupId: string; tab: T }> = [];
+  for (const group of collectGroups(tree)) {
+    for (const tab of group.tabs) {
+      flattened.push({ groupId: group.id, tab });
+    }
+  }
+  if (flattened.length <= 1) return null;
+  const curIdx = flattened.findIndex((entry) => entry.tab.id === activeTabId);
+  const startIdx = curIdx === -1 ? 0 : curIdx;
+  const nextIdx = (startIdx + direction + flattened.length) % flattened.length;
+  return flattened[nextIdx] ?? null;
+}

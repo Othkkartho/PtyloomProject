@@ -10,6 +10,7 @@ import {
   moveTabToGroup,
   removeTabFromWorkspace,
   reorderTabInGroup,
+  resolveCycledTabTarget,
   splitGroupWithNewTab,
   splitGroupWithTab,
   splitTabIntoNewGroup,
@@ -131,4 +132,62 @@ test('splitTabIntoNewGroup and closeGroupFromWorkspace manage multi-tab groups c
   const remaining = closeGroupFromWorkspace(split, groups[1].id);
   assert.equal(remaining.type, 'group');
   assert.equal(remaining.id, 'g1');
+});
+
+test('resolveCycledTabTarget cycles forward and backward across single and split groups', () => {
+  const singleGroup = {
+    type: 'group',
+    id: 'g1',
+    tabs: [
+      { id: 't1', title: 'one' },
+      { id: 't2', title: 'two' },
+      { id: 't3', title: 'three' },
+    ],
+    activeTabId: 't1',
+  };
+  assert.equal(resolveCycledTabTarget(singleGroup, 't1', 1)?.tab.id, 't2');
+  assert.equal(resolveCycledTabTarget(singleGroup, 't3', 1)?.tab.id, 't1');
+  assert.equal(resolveCycledTabTarget(singleGroup, 't1', -1)?.tab.id, 't3');
+
+  const splitTree = {
+    type: 'split',
+    id: 's1',
+    direction: 'horizontal',
+    ratio: 0.5,
+    first: {
+      type: 'group',
+      id: 'g1',
+      tabs: [
+        { id: 't1', title: 'one' },
+        { id: 't2', title: 'two' },
+      ],
+      activeTabId: 't2',
+    },
+    second: {
+      type: 'group',
+      id: 'g2',
+      tabs: [{ id: 't3', title: 'three' }],
+      activeTabId: 't3',
+    },
+  };
+  assert.deepEqual(resolveCycledTabTarget(splitTree, 't2', 1), {
+    groupId: 'g2',
+    tab: { id: 't3', title: 'three' },
+  });
+  assert.deepEqual(resolveCycledTabTarget(splitTree, 't3', 1), {
+    groupId: 'g1',
+    tab: { id: 't1', title: 'one' },
+  });
+  assert.deepEqual(resolveCycledTabTarget(splitTree, 't1', -1), {
+    groupId: 'g2',
+    tab: { id: 't3', title: 'three' },
+  });
+
+  const solo = {
+    type: 'group',
+    id: 'g1',
+    tabs: [{ id: 't1', title: 'only' }],
+    activeTabId: 't1',
+  };
+  assert.equal(resolveCycledTabTarget(solo, 't1', 1), null);
 });

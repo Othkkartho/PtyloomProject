@@ -1409,10 +1409,19 @@ export const SettingsView: React.FC<{
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">{t('fieldCursorColor')}</div>
                     </div>
-                    <div className="obsidian-setting-control" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <div
+                      className="obsidian-setting-control"
+                      style={{
+                        width: 250,
+                        display: 'flex',
+                        gap: 6,
+                        alignItems: 'center',
+                      }}
+                    >
                       <input
                         type="color"
                         className="color-swatch-input"
+                        style={{ flexShrink: 0 }}
                         value={draft.cursor_color || previewPreset.xterm.cursor || '#7aa2f7'}
                         onChange={(e) =>
                           setDraft({ ...draft, cursor_color: e.target.value })
@@ -1420,7 +1429,13 @@ export const SettingsView: React.FC<{
                       />
                       <input
                         type="text"
-                        style={{ width: 88, fontSize: 12, fontFamily: 'monospace' }}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          width: 0,
+                          fontSize: 12,
+                          fontFamily: 'monospace',
+                        }}
                         placeholder={previewPreset.xterm.cursor}
                         value={draft.cursor_color || ''}
                         onChange={(e) =>
@@ -1430,7 +1445,12 @@ export const SettingsView: React.FC<{
                       <button
                         type="button"
                         className="btn-secondary"
-                        style={{ padding: '4px 8px', fontSize: 11 }}
+                        style={{
+                          padding: '4px 8px',
+                          fontSize: 11,
+                          flexShrink: 0,
+                          whiteSpace: 'nowrap',
+                        }}
                         onClick={() => setDraft({ ...draft, cursor_color: '' })}
                       >
                         {t('fieldCursorColorReset')}

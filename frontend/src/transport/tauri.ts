@@ -20,9 +20,6 @@ import type {
   LocalUploadFile,
   MasterKeyMode,
   MasterPasswordStatus,
-  ModemAutoDetectEvent,
-  ModemProtocol,
-  ModemTransferProgressEvent,
   PasteBookmarkItemsRequest,
   PasteBookmarkItemsResult,
   SessionConfig,
@@ -81,6 +78,10 @@ export class TauriTransport implements AppTransport {
 
   async close(sessionId: SessionId): Promise<void> {
     await invoke('close_session', { sessionId });
+  }
+
+  async closeCurrentWindow(): Promise<void> {
+    await invoke('close_current_window');
   }
 
   async setSessionEncoding(sessionId: SessionId, encoding: string): Promise<void> {
@@ -213,34 +214,6 @@ export class TauriTransport implements AppTransport {
 
   async cancelDelayedWrite(sessionId: SessionId): Promise<void> {
     await invoke('cancel_delayed_write', { sessionId });
-  }
-
-  async modemSendFiles(
-    sessionId: SessionId,
-    protocol: ModemProtocol,
-    localPaths: string[]
-  ): Promise<number> {
-    return invoke<number>('modem_send_files', {
-      sessionId,
-      protocol,
-      localPaths,
-    });
-  }
-
-  async modemReceiveFiles(
-    sessionId: SessionId,
-    protocol: ModemProtocol,
-    targetPath: string
-  ): Promise<number> {
-    return invoke<number>('modem_receive_files', {
-      sessionId,
-      protocol,
-      targetPath,
-    });
-  }
-
-  async modemCancel(sessionId: SessionId): Promise<void> {
-    await invoke('modem_cancel', { sessionId });
   }
 
   async getSftpLastLocalDir(sessionKey: string): Promise<string | null> {
@@ -676,22 +649,6 @@ export class TauriTransport implements AppTransport {
     handler: (bookmarkIds: string[]) => void
   ): Promise<() => void> {
     return listen<string[]>('connect-bookmarks-requested', (ev) =>
-      handler(ev.payload)
-    );
-  }
-
-  async onModemTransferProgress(
-    handler: (event: ModemTransferProgressEvent) => void
-  ): Promise<() => void> {
-    return listen<ModemTransferProgressEvent>('modem-transfer-progress', (ev) =>
-      handler(ev.payload)
-    );
-  }
-
-  async onModemAutoDetect(
-    handler: (event: ModemAutoDetectEvent) => void
-  ): Promise<() => void> {
-    return listen<ModemAutoDetectEvent>('modem-auto-detect', (ev) =>
       handler(ev.payload)
     );
   }

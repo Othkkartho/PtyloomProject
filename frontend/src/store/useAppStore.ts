@@ -45,6 +45,7 @@ import {
   moveTabToGroup,
   removeTabFromWorkspace,
   reorderTabInGroup,
+  resolveCycledTabTarget,
   splitGroupWithNewTab,
   splitGroupWithTab,
   updateWorkspaceSplitRatio,
@@ -79,8 +80,6 @@ import type {
   ImportMode,
   LayoutState,
   MasterKeyMode,
-  ModemProtocol,
-  ModemTransferProgressEvent,
   PaneNode,
   PendingCloseState,
   PendingDeleteState,
@@ -630,13 +629,6 @@ interface AppState {
   editingQuickCommand: QuickCommand | null;
   quickCommandDefaultFolderId: string | null;
   delayedSendProgress: DelayedSendProgressEvent | null;
-  modemModalState: {
-    sessionId: SessionId;
-    protocol: ModemProtocol;
-    direction: 'send' | 'receive';
-    autoDetected?: boolean;
-  } | null;
-  modemProgress: ModemTransferProgressEvent | null;
   taskNotifications: TaskNotificationItem[];
 
   // Drag state
@@ -730,14 +722,6 @@ interface AppState {
   reconnectActiveSession: () => void;
   applyExternalSettings: (settings: AppSettings) => void;
   setDelayedSendProgress: (ev: DelayedSendProgressEvent | null) => void;
-  openModemModal: (state: {
-    sessionId: SessionId;
-    protocol: ModemProtocol;
-    direction: 'send' | 'receive';
-    autoDetected?: boolean;
-  }) => void;
-  closeModemModal: () => void;
-  setModemProgress: (ev: ModemTransferProgressEvent | null) => void;
   setPaneEncoding: (paneId: string, encoding: string) => Promise<void>;
   linkPaneToBookmark: (paneId: string, bookmarkId: string) => void;
   resetSavedSessions: () => Promise<void>;
@@ -1349,8 +1333,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     editingQuickCommand: null,
     quickCommandDefaultFolderId: null,
     delayedSendProgress: null,
-    modemModalState: null,
-    modemProgress: null,
     taskNotifications: [],
     draggingItem: null,
 
@@ -1583,7 +1565,27 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     },
 
     cycleTab: (direction) => {
-      const { tabs, activeTabId } = get();
+      const { workspaceTree, tabs, activeTabId } = get();
+      const target = resolveCycledTabTarget(workspaceTree, activeTabId, direction);
+      if (target && workspaceTree) {
+        commitTree(workspaceTree, target.groupId, target.tab.id);
+        scheduleSaveWorkspaceState();
+        if (isTerminalTab(target.tab)) {
+          const targetPaneId = firstPane(target.tab.root).id;
+          focusTerminal(targetPaneId);
+          requestAnimationFrame(() => {
+            if (get().activePaneId === targetPaneId) {
+              focusTerminal(targetPaneId);
+            }
+          });
+          window.setTimeout(() => {
+            if (get().activePaneId === targetPaneId) {
+              focusTerminal(targetPaneId);
+            }
+          }, 0);
+        }
+        return;
+      }
       if (tabs.length <= 1) return;
       const curIdx = tabs.findIndex((t) => t.id === activeTabId);
       const startIdx = curIdx === -1 ? 0 : curIdx;
@@ -1600,7 +1602,17 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         activePaneId: targetPane.id,
       });
       scheduleSaveWorkspaceState();
-      window.setTimeout(() => focusTerminal(targetPane.id), 0);
+      focusTerminal(targetPane.id);
+      requestAnimationFrame(() => {
+        if (get().activePaneId === targetPane.id) {
+          focusTerminal(targetPane.id);
+        }
+      });
+      window.setTimeout(() => {
+        if (get().activePaneId === targetPane.id) {
+          focusTerminal(targetPane.id);
+        }
+      }, 0);
     },
 
     reorderTab: (sourceTabId, targetTabId, position) => {
@@ -1644,7 +1656,13 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       commitTree(tree, groupId, tabId);
       const tab = grp.tabs.find((t) => t.id === tabId);
       if (tab && isTerminalTab(tab)) {
-        focusTerminal(firstPane(tab.root).id);
+        const targetPaneId = firstPane(tab.root).id;
+        focusTerminal(targetPaneId);
+        requestAnimationFrame(() => {
+          if (get().activePaneId === targetPaneId) {
+            focusTerminal(targetPaneId);
+          }
+        });
       }
       scheduleSaveWorkspaceState();
     },
@@ -1801,7 +1819,13 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       if (!nextTab) return false;
       commitTree(workspaceTree, nextGroupId, nextTab.id);
       if (isTerminalTab(nextTab)) {
-        focusTerminal(firstPane(nextTab.root).id);
+        const targetPaneId = firstPane(nextTab.root).id;
+        focusTerminal(targetPaneId);
+        requestAnimationFrame(() => {
+          if (get().activePaneId === targetPaneId) {
+            focusTerminal(targetPaneId);
+          }
+        });
       }
       scheduleSaveWorkspaceState();
       return true;
@@ -2409,12 +2433,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     },
 
     setDelayedSendProgress: (ev) => set({ delayedSendProgress: ev }),
-
-    openModemModal: (state) => set({ modemModalState: state }),
-
-    closeModemModal: () => set({ modemModalState: null, modemProgress: null }),
-
-    setModemProgress: (ev) => set({ modemProgress: ev }),
 
     setPaneEncoding: async (paneId, encoding) => {
       let targetSessionId: SessionId | null = null;

@@ -229,26 +229,6 @@ export interface SessionTrafficStats {
   rx_bytes: number;
 }
 
-export type ModemProtocol = 'xmodem' | 'ymodem' | 'zmodem';
-export type ModemDirection = 'send' | 'receive';
-
-export interface ModemTransferProgressEvent {
-  session_id: SessionId;
-  protocol: ModemProtocol | string;
-  direction: ModemDirection | string;
-  file_name: string;
-  transferred: number;
-  total: number;
-  status: string;
-  error?: string | null;
-}
-
-export interface ModemAutoDetectEvent {
-  session_id: SessionId;
-  protocol: string;
-  direction: ModemDirection | string;
-}
-
 export interface DelayedSendProgressEvent {
   session_id: SessionId;
   transfer_id: string;

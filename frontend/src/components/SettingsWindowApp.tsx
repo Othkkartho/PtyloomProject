@@ -62,6 +62,20 @@ export const SettingsWindowApp: React.FC = () => {
   const [ready, setReady] = useState(false);
 
   const closeWindow = useCallback(() => {
+    if (transport.closeCurrentWindow) {
+      void transport.closeCurrentWindow().catch(() => {
+        try {
+          void getCurrentWindow()
+            .close()
+            .catch(() => {
+              window.close();
+            });
+        } catch {
+          window.close();
+        }
+      });
+      return;
+    }
     try {
       void getCurrentWindow()
         .close()
@@ -71,7 +85,7 @@ export const SettingsWindowApp: React.FC = () => {
     } catch {
       window.close();
     }
-  }, []);
+  }, [transport]);
 
   useEffect(() => {
     let active = true;
