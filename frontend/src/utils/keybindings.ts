@@ -226,6 +226,17 @@ export function matchesShortcut(
 ): boolean {
   const target = normalizeShortcut(binding ?? '');
   if (!target) return false;
+  if (isMac && target.startsWith('Ctrl+')) {
+    const isCtrlTab =
+      target.toLowerCase() === 'ctrl+tab' ||
+      target.toLowerCase() === 'ctrl+shift+tab';
+    if (isCtrlTab) {
+      if (!e.ctrlKey || e.metaKey) return false;
+    } else {
+      // On macOS, Ctrl+<key> is reserved for Unix shell control sequences (e.g. Ctrl+W/B/J/O).
+      if (!e.metaKey || e.ctrlKey) return false;
+    }
+  }
   const actual = keyboardEventToShortcut(e, isMac);
   if (!actual) return false;
   return actual.toLowerCase() === target.toLowerCase();

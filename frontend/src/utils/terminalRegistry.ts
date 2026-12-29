@@ -26,12 +26,14 @@ import { computeAdaptiveSendPlan } from './delayedSend';
 import {
   buildAsciiFontFaceCss,
   buildEffectiveTerminalFontFamily,
+  clearFontCharacteristicsCache,
   extractPrimaryFontName,
   measureFontCharacteristics,
   resolveMonospaceTwin,
 } from './fontUtils';
 import { createHangulNfcStream, normalizeInputNfc } from './hangulNfc';
 import { findLigatureRanges } from './ligatureJoiner';
+import { attachMacWebKitImeHandler } from './macWebKitIme';
 import { isAppShortcutEvent, isMacPlatform } from './platform';
 import { extractCwdFromPromptLine } from './sftpInitialPath';
 import { TaskProgressDetector } from './taskProgressDetector';
@@ -94,6 +96,7 @@ interface RegistryEntry {
   columnDragging: boolean;
   lastOsc7Cwd: string | null;
   nfcFlushTimer: number | undefined;
+  fontRefreshSeq: number;
   disposed: boolean;
   disposeDataSub: () => void;
   disposeTitleSub: () => void;
@@ -103,6 +106,7 @@ interface RegistryEntry {
   disposeScrollSub: () => void;
   disposeSearchSub: () => void;
   disposeMouseListeners: () => void;
+  disposeImeHandler: () => void;
 }
 
 export interface AttachCallbacks {
@@ -159,24 +163,98 @@ function resolveTerminalFontConfig(settings: AppSettings): {
   return { fontFamily, useAsciiAlias };
 }
 
-function preloadFontFamilies(settings: AppSettings): void {
-  if (typeof document === 'undefined' || !document.fonts?.load) return;
+function preloadFontFamilies(settings: AppSettings): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts?.load) {
+    return Promise.resolve();
+  }
   const size = settings.font_size || 14;
+  const mac = isMacPlatform();
+  const candidates = new Set<string>();
   const primary = extractPrimaryFontName(settings.font_family).replace(/["'\\]/g, '');
   if (primary && primary.toLowerCase() !== 'monospace') {
-    void document.fonts.load(`${size}px "${primary}"`).catch(() => {});
+    candidates.add(primary);
   }
   const twin = resolveMonospaceTwin(primary);
   if (twin) {
-    void document.fonts.load(`${size}px "${twin}"`).catch(() => {});
+    candidates.add(twin);
   }
   const nonAscii = settings.non_ascii_font_family?.trim();
   if (nonAscii) {
     const naName = extractPrimaryFontName(nonAscii).replace(/["'\\]/g, '');
     if (naName && naName.toLowerCase() !== 'monospace') {
-      void document.fonts.load(`${size}px "${naName}"`).catch(() => {});
+      candidates.add(naName);
     }
   }
+  if (mac) {
+    candidates.add('Menlo');
+    candidates.add('Monaco');
+  } else {
+    candidates.add('Cascadia Mono');
+    candidates.add('Consolas');
+  }
+  const tasks: Array<Promise<unknown>> = [];
+  for (const name of candidates) {
+    tasks.push(document.fonts.load(`${size}px "${name}"`).catch(() => {}));
+  }
+  if (tasks.length === 0) return Promise.resolve();
+  const timeout = new Promise<void>((resolve) => {
+    window.setTimeout(resolve, 350);
+  });
+  return Promise.race([Promise.allSettled(tasks).then(() => {}), timeout]);
+}
+
+function clearAndRefreshTerminal(entry: RegistryEntry, paneId: string): void {
+  if (entry.disposed) return;
+  try {
+    entry.term.clearTextureAtlas();
+  } catch {
+    // Ignore
+  }
+  if (entry.webglAddon) {
+    try {
+      entry.webglAddon.clearTextureAtlas();
+    } catch {
+      // Ignore
+    }
+  }
+  fitAndResizeTerminal(paneId, true);
+  if (entry.term.rows > 0) {
+    try {
+      entry.term.refresh(0, entry.term.rows - 1);
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+function applyOptionsToEntry(
+  entry: RegistryEntry,
+  settings: AppSettings,
+  effectiveFont: string,
+  forceFontRemeasure = false
+): void {
+  if (entry.disposed) return;
+  const theme = buildEffectiveTheme(settings);
+  const lineHeight = Math.min(2.5, Math.max(1.0, Number(settings.line_height ?? 1.0)));
+  entry.settings = settings;
+  entry.term.options.theme = theme;
+  if (forceFontRemeasure && entry.term.options.fontFamily === effectiveFont) {
+    entry.term.options.fontFamily = 'monospace';
+  }
+  entry.term.options.fontFamily = effectiveFont;
+  entry.term.options.fontSize = settings.font_size;
+  entry.term.options.lineHeight = lineHeight;
+  entry.term.options.cursorStyle = settings.cursor_style;
+  entry.term.options.cursorBlink = settings.cursor_blink;
+  entry.term.options.scrollback = settings.scrollback;
+  entry.keepBlink = settings.cursor_blink;
+  try {
+    entry.term.unicode.activeVersion = UNICODE_EMOJI_VERSION;
+  } catch {
+    // Ignore
+  }
+  updateLigatureJoiner(entry, Boolean(settings.ligatures));
+  applyContainerAppearance(entry.containerEl, settings);
 }
 
 function syncAsciiFontFaceCss(settings: AppSettings, useAlias: boolean): void {
@@ -536,19 +614,34 @@ export function ensureAndAttachTerminal(
 ): void {
   const fontCfg = resolveTerminalFontConfig(settings);
   syncAsciiFontFaceCss(settings, fontCfg.useAsciiAlias);
-  preloadFontFamilies(settings);
+  void preloadFontFamilies(settings);
   const existing = registry.get(paneId);
   if (existing && !existing.disposed) {
     existing.config = config;
     existing.callbacks = callbacks;
-    existing.settings = settings;
     existing.containerEl = container;
-    applyContainerAppearance(container, settings);
+    const settingsChanged =
+      existing.settings.font_family !== settings.font_family ||
+      existing.settings.non_ascii_font_family !== settings.non_ascii_font_family ||
+      existing.settings.font_size !== settings.font_size ||
+      existing.settings.line_height !== settings.line_height ||
+      existing.settings.theme !== settings.theme ||
+      existing.settings.cursor_color !== settings.cursor_color ||
+      existing.settings.cursor_style !== settings.cursor_style ||
+      existing.settings.cursor_blink !== settings.cursor_blink ||
+      existing.settings.ligatures !== settings.ligatures ||
+      existing.settings.terminal_padding !== settings.terminal_padding;
+    applyOptionsToEntry(existing, settings, fontCfg.fontFamily, settingsChanged);
     if (existing.hostEl.parentElement !== container) {
       container.innerHTML = '';
       container.appendChild(existing.hostEl);
     }
-    fitAndResizeTerminal(paneId);
+    clearAndRefreshTerminal(existing, paneId);
+    requestAnimationFrame(() => {
+      if (!existing.disposed) {
+        clearAndRefreshTerminal(existing, paneId);
+      }
+    });
     return;
   }
 
@@ -597,11 +690,16 @@ export function ensureAndAttachTerminal(
   hostEl.appendChild(columnOverlayEl);
 
   let webglAddon: WebglAddon | null = null;
+  let entryRef: RegistryEntry | null = null;
   try {
     webglAddon = new WebglAddon();
+    const currentAddon = webglAddon;
     webglAddon.onContextLoss(() => {
-      webglAddon?.dispose();
+      currentAddon.dispose();
       webglAddon = null;
+      if (entryRef && entryRef.webglAddon === currentAddon) {
+        entryRef.webglAddon = null;
+      }
     });
     term.loadAddon(webglAddon);
   } catch {
@@ -644,6 +742,7 @@ export function ensureAndAttachTerminal(
     columnDragging: false,
     lastOsc7Cwd: null,
     nfcFlushTimer: undefined,
+    fontRefreshSeq: 0,
     disposed: false,
     disposeDataSub: () => {},
     disposeTitleSub: () => {},
@@ -653,7 +752,9 @@ export function ensureAndAttachTerminal(
     disposeScrollSub: () => {},
     disposeSearchSub: () => {},
     disposeMouseListeners: () => {},
+    disposeImeHandler: () => {},
   };
+  entryRef = entry;
 
   applyContainerAppearance(container, settings);
   updateLigatureJoiner(entry, Boolean(settings.ligatures));
@@ -806,7 +907,7 @@ export function ensureAndAttachTerminal(
     hostEl.removeEventListener('contextmenu', onContextMenu);
   };
 
-  const dataSub = term.onData((text) => {
+  const handleTerminalInput = (text: string) => {
     if (entry.disposed) return;
     if (shouldTriggerReconnectOnInput(entry.connectionState, text)) {
       entry.term.writeln(
@@ -820,8 +921,18 @@ export function ensureAndAttachTerminal(
       return;
     }
     void entry.transport.write(entry.sessionId, encoder.encode(normalizeInputNfc(text)));
-  });
+  };
+
+  const dataSub = term.onData(handleTerminalInput);
   entry.disposeDataSub = () => dataSub.dispose();
+
+  if (isMacPlatform()) {
+    entry.disposeImeHandler = attachMacWebKitImeHandler(
+      term,
+      hostEl,
+      handleTerminalInput
+    );
+  }
 
   const titleSub = term.onTitleChange((rawTitle) => {
     if (entry.disposed) return;
@@ -1087,69 +1198,41 @@ export function resolveTerminalCurrentCwd(
 export function applySettingsToAllTerminals(settings: AppSettings): void {
   const fontCfg = resolveTerminalFontConfig(settings);
   syncAsciiFontFaceCss(settings, fontCfg.useAsciiAlias);
-  preloadFontFamilies(settings);
-  const theme = buildEffectiveTheme(settings);
+  const loadPromise = preloadFontFamilies(settings);
   const effectiveFont = fontCfg.fontFamily;
-  const lineHeight = Math.min(2.5, Math.max(1.0, Number(settings.line_height ?? 1.0)));
 
   registry.forEach((entry, paneId) => {
     if (entry.disposed) return;
-    entry.settings = settings;
-    entry.term.options.theme = theme;
-    entry.term.options.fontFamily = effectiveFont;
-    entry.term.options.fontSize = settings.font_size;
-    entry.term.options.lineHeight = lineHeight;
-    entry.term.options.cursorStyle = settings.cursor_style;
-    entry.term.options.cursorBlink = settings.cursor_blink;
-    entry.term.options.scrollback = settings.scrollback;
-    entry.keepBlink = settings.cursor_blink;
-    try {
-      entry.term.unicode.activeVersion = UNICODE_EMOJI_VERSION;
-    } catch {
-      // Ignore
-    }
-    updateLigatureJoiner(entry, Boolean(settings.ligatures));
-    applyContainerAppearance(entry.containerEl, settings);
-    try {
-      entry.term.clearTextureAtlas();
-    } catch {
-      // Ignore
-    }
-    if (entry.webglAddon) {
-      try {
-        entry.webglAddon.clearTextureAtlas();
-      } catch {
-        // Ignore
-      }
-    }
-    if (entry.term.rows > 0) {
-      try {
-        entry.term.refresh(0, entry.term.rows - 1);
-      } catch {
-        // Ignore
-      }
-    }
+    const seq = ++entry.fontRefreshSeq;
+    applyOptionsToEntry(entry, settings, effectiveFont, true);
+    clearAndRefreshTerminal(entry, paneId);
     if (settings.cursor_blink) {
       entry.term.write('\x1b[0 q');
     }
-    fitAndResizeTerminal(paneId, true);
     requestAnimationFrame(() => {
-      if (!entry.disposed) {
-        fitAndResizeTerminal(paneId, true);
+      if (!entry.disposed && entry.fontRefreshSeq === seq) {
+        clearAndRefreshTerminal(entry, paneId);
       }
     });
-    if (typeof document !== 'undefined' && document.fonts?.ready) {
-      void document.fonts.ready.then(() => {
-        if (!entry.disposed) {
-          try {
-            entry.term.clearTextureAtlas();
-          } catch {
-            // Ignore
-          }
-          fitAndResizeTerminal(paneId, true);
+
+    const readyPromise =
+      typeof document !== 'undefined' && document.fonts?.ready
+        ? document.fonts.ready.catch(() => {})
+        : Promise.resolve();
+
+    void Promise.all([loadPromise, readyPromise]).then(() => {
+      if (entry.disposed || entry.fontRefreshSeq !== seq) return;
+      clearFontCharacteristicsCache();
+      const freshCfg = resolveTerminalFontConfig(settings);
+      syncAsciiFontFaceCss(settings, freshCfg.useAsciiAlias);
+      applyOptionsToEntry(entry, settings, freshCfg.fontFamily, true);
+      clearAndRefreshTerminal(entry, paneId);
+      requestAnimationFrame(() => {
+        if (!entry.disposed && entry.fontRefreshSeq === seq) {
+          clearAndRefreshTerminal(entry, paneId);
         }
       });
-    }
+    });
   });
 }
 
@@ -1161,6 +1244,7 @@ export function disposeTerminal(paneId: string): void {
   entry.nfcFlushTimer = undefined;
   entry.pendingSyncTimers.forEach((cancel) => cancel());
   entry.pendingSyncTimers = [];
+  entry.disposeImeHandler();
   entry.disposeDataSub();
   entry.disposeTitleSub();
   entry.disposeOsc7Sub();

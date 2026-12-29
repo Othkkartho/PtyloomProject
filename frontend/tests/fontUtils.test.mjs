@@ -8,6 +8,7 @@ import {
   classifyFontMetrics,
   extractPrimaryFontName,
   formatFontFamilyValue,
+  isKnownProportionalCjkFont,
   resolveFontDisplayName,
   resolveMonospaceTwin,
 } from '../src/utils/fontUtils.ts';
@@ -40,8 +41,21 @@ test('extractPrimaryFontName and formatFontFamilyValue preserve generic vs quote
 test('classifyFontMetrics detects proportional vs monospace fonts', () => {
   assert.equal(classifyFontMetrics({ wWidth: 14, iWidth: 5 }).isProportional, true);
   assert.equal(classifyFontMetrics({ wWidth: 11, iWidth: 10, fontSize: 14 }).isProportional, true);
-  assert.equal(classifyFontMetrics({ wWidth: 8.4, iWidth: 8.4, fontSize: 14 }).isProportional, false);
+  assert.equal(classifyFontMetrics({ wWidth: 9.8, iWidth: 9.8, zeroWidth: 8.0, fontSize: 14 }).isProportional, true);
+  assert.equal(classifyFontMetrics({ wWidth: 8.4, iWidth: 8.4, zeroWidth: 8.4, fontSize: 14 }).isProportional, false);
   assert.equal(classifyFontMetrics({ wWidth: 0, iWidth: 0 }).isProportional, false);
+});
+
+test('isKnownProportionalCjkFont detects macOS and Windows proportional Korean fonts', () => {
+  assert.equal(isKnownProportionalCjkFont('"Apple SD Gothic Neo", monospace'), true);
+  assert.equal(isKnownProportionalCjkFont('AppleGothic'), true);
+  assert.equal(isKnownProportionalCjkFont('NanumGothic'), true);
+  assert.equal(isKnownProportionalCjkFont('AppleMyungjo'), true);
+  assert.equal(isKnownProportionalCjkFont('Malgun Gothic'), true);
+  assert.equal(isKnownProportionalCjkFont('맑은 고딕'), true);
+  assert.equal(isKnownProportionalCjkFont('D2Coding'), false);
+  assert.equal(isKnownProportionalCjkFont('NanumGothicCoding'), false);
+  assert.equal(isKnownProportionalCjkFont('Menlo'), false);
 });
 
 test('resolveMonospaceTwin maps proportional CJK fonts to bundled monospace twins', () => {
@@ -125,4 +139,30 @@ test('buildAsciiFontFaceCss and buildEffectiveTerminalFontFamily support dual fo
   );
   assert.equal(malgunBoth.includes(ASCII_FONT_ALIAS), false);
   assert.ok(malgunBoth.startsWith('"Cascadia Mono", "Consolas", "Malgun Gothic"'));
+
+  // macOS proportional Korean fonts always anchor ASCII with Menlo/Monaco even without explicit flag
+  const macAppleSd = buildEffectiveTerminalFontFamily(
+    '"Apple SD Gothic Neo", monospace',
+    '',
+    true,
+    { platform: 'mac', isMac: true }
+  );
+  assert.ok(macAppleSd.startsWith('"Menlo", "Monaco", "Apple SD Gothic Neo"'));
+
+  const macNanum = buildEffectiveTerminalFontFamily(
+    '"NanumGothic", monospace',
+    'NanumGothic',
+    true,
+    { platform: 'mac', isMac: true }
+  );
+  assert.ok(macNanum.startsWith('"Menlo", "Monaco", "NanumGothic"'));
+
+  // macOS monospace Korean font stays direct without anchor
+  const macD2 = buildEffectiveTerminalFontFamily(
+    '"D2Coding", monospace',
+    '',
+    true,
+    { platform: 'mac', isMac: true }
+  );
+  assert.ok(macD2.startsWith('"D2Coding"'));
 });

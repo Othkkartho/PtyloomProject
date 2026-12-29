@@ -447,12 +447,10 @@ pub fn list_system_fonts() -> Vec<SystemFontInfo> {
     let mut found: BTreeMap<String, SystemFontInfo> = BTreeMap::new();
     let mut visited_dirs = HashSet::new();
 
-    for dir in platform_font_dirs() {
-        scan_font_dir(&dir, 0, &mut visited_dirs, &mut found);
-    }
-
     #[cfg(target_os = "macos")]
     {
+        // Seed CoreText family names FIRST so macOS WKWebView CSS family names are authoritative,
+        // then merge localized display names discovered from font files on disk.
         for family in macos_coretext_font_families() {
             found
                 .entry(family.to_lowercase())
@@ -469,6 +467,28 @@ pub fn list_system_fonts() -> Vec<SystemFontInfo> {
                     localized_names: BTreeMap::new(),
                 });
         }
+        let mut disk_fonts: BTreeMap<String, SystemFontInfo> = BTreeMap::new();
+        for dir in platform_font_dirs() {
+            scan_font_dir(&dir, 0, &mut visited_dirs, &mut disk_fonts);
+        }
+        for (key, info) in disk_fonts {
+            found
+                .entry(key)
+                .and_modify(|existing| {
+                    for (lang, loc_name) in &info.localized_names {
+                        existing
+                            .localized_names
+                            .entry(lang.clone())
+                            .or_insert_with(|| loc_name.clone());
+                    }
+                })
+                .or_insert(info);
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    for dir in platform_font_dirs() {
+        scan_font_dir(&dir, 0, &mut visited_dirs, &mut found);
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
