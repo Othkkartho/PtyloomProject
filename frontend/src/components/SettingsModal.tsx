@@ -2021,25 +2021,27 @@ export const SettingsView: React.FC<{
                           <SettingInfoTip text={t('fieldSearchEngineDesc')} />
                         </div>
                       </div>
-                      <select
-                        value={
-                          SEARCH_ENGINE_PRESETS.some((p) => p.template === draft.search_engine_url)
-                            ? draft.search_engine_url
-                            : '__custom__'
-                        }
-                        onChange={(e) => {
-                          if (e.target.value !== '__custom__') {
-                            setDraft({ ...draft, search_engine_url: e.target.value });
+                      <div className="obsidian-setting-control">
+                        <select
+                          value={
+                            SEARCH_ENGINE_PRESETS.some((p) => p.template === draft.search_engine_url)
+                              ? draft.search_engine_url
+                              : '__custom__'
                           }
-                        }}
-                      >
-                        {SEARCH_ENGINE_PRESETS.map((p) => (
-                          <option key={p.id} value={p.template}>
-                            {p.label}
-                          </option>
-                        ))}
-                        <option value="__custom__">{t('fieldSearchEngineCustom')}</option>
-                      </select>
+                          onChange={(e) => {
+                            if (e.target.value !== '__custom__') {
+                              setDraft({ ...draft, search_engine_url: e.target.value });
+                            }
+                          }}
+                        >
+                          {SEARCH_ENGINE_PRESETS.map((p) => (
+                            <option key={p.id} value={p.template}>
+                              {p.label}
+                            </option>
+                          ))}
+                          <option value="__custom__">{t('fieldSearchEngineCustom')}</option>
+                        </select>
+                      </div>
                     </div>
                     <input
                       type="text"
