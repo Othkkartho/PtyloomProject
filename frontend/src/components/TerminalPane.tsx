@@ -13,7 +13,6 @@ import {
   GripVertical,
   KeyRound,
   Search,
-  Send,
   Trash2,
   X,
 } from 'lucide-react';
@@ -91,7 +90,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     setPaneEncoding,
     openSaveBookmarkFromPane,
     openReconnectSshPrompt,
-    openModemModal,
     requestClosePane,
     toggleSearchPane,
     setDraggingItem,
@@ -240,7 +238,17 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     });
     observer.observe(container);
 
+    let focusRaf: number | undefined;
+    if (useAppStore.getState().activePaneId === pane.id) {
+      focusRaf = requestAnimationFrame(() => {
+        if (useAppStore.getState().activePaneId === pane.id) {
+          focusTerminal(pane.id);
+        }
+      });
+    }
+
     return () => {
+      if (focusRaf !== undefined) cancelAnimationFrame(focusRaf);
       window.clearTimeout(resizeTimer);
       window.clearTimeout(completedTimerRef.current);
       observer.disconnect();
@@ -261,6 +269,25 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     setPaneProgress,
     addTaskNotification,
   ]);
+
+  useEffect(() => {
+    if (!isFocused || pane.needsReconnectPrompt || isSearchOpen) return;
+    const activeEl = document.activeElement as HTMLElement | null;
+    const isFormInput =
+      activeEl &&
+      (activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'SELECT' ||
+        (activeEl.tagName === 'TEXTAREA' &&
+          !activeEl.classList.contains('xterm-helper-textarea')));
+    if (isFormInput) return;
+    focusTerminal(pane.id);
+    const raf = requestAnimationFrame(() => {
+      if (useAppStore.getState().activePaneId === pane.id) {
+        focusTerminal(pane.id);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isFocused, pane.id, pane.needsReconnectPrompt, isSearchOpen]);
 
   const runSearch = (
     query: string,
@@ -740,21 +767,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             <Columns size={13} />
             <span>{t('ctxColumnSelectMode')}</span>
           </button>
-
-          {pane.sessionId !== null && (
-            <button
-              type="button"
-              className="context-menu-item"
-              onClick={() => {
-                const sid = pane.sessionId!;
-                setCtxMenu(null);
-                openModemModal({ sessionId: sid, protocol: 'zmodem', direction: 'send' });
-              }}
-            >
-              <Send size={13} />
-              <span>{t('ctxModemTransfer')}</span>
-            </button>
-          )}
 
           <div className="context-menu-sep" />
 

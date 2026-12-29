@@ -137,6 +137,13 @@ fn parse_name_table(data: &[u8]) -> Option<SystemFontInfo> {
                 };
                 loc_map.entry(code).or_insert(text);
             }
+        } else if platform_id == 0 || (platform_id == 1 && encoding_id == 0 && language_id == 0) {
+            let loc_map = if name_id == 16 {
+                &mut loc_id16
+            } else {
+                &mut loc_id1
+            };
+            loc_map.entry("en").or_insert(text);
         }
     }
 
@@ -281,6 +288,7 @@ fn platform_font_dirs() -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         dirs.push(PathBuf::from("/System/Library/Fonts"));
+        dirs.push(PathBuf::from("/System/Library/AssetsV2"));
         dirs.push(PathBuf::from("/Library/Fonts"));
         if let Some(home) = std::env::var_os("HOME") {
             dirs.push(PathBuf::from(home).join("Library").join("Fonts"));
@@ -371,6 +379,69 @@ fn linux_fc_list_fallback(out: &mut BTreeMap<String, SystemFontInfo>) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn macos_coretext_font_families() -> Vec<String> {
+    use std::ffi::{c_char, c_void, CStr};
+
+    #[link(name = "CoreText", kind = "framework")]
+    extern "C" {
+        fn CTFontManagerCopyAvailableFontFamilyNames() -> *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFArrayGetCount(the_array: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(the_array: *const c_void, idx: isize) -> *const c_void;
+        fn CFStringGetLength(the_string: *const c_void) -> isize;
+        fn CFStringGetMaximumSizeForEncoding(length: isize, encoding: u32) -> isize;
+        fn CFStringGetCString(
+            the_string: *const c_void,
+            buffer: *mut c_char,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> u8;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    let mut names = Vec::new();
+    unsafe {
+        let array = CTFontManagerCopyAvailableFontFamilyNames();
+        if array.is_null() {
+            return names;
+        }
+        let count = CFArrayGetCount(array);
+        for i in 0..count {
+            let cf_str = CFArrayGetValueAtIndex(array, i);
+            if cf_str.is_null() {
+                continue;
+            }
+            let len = CFStringGetLength(cf_str);
+            let max_bytes = CFStringGetMaximumSizeForEncoding(len, K_CF_STRING_ENCODING_UTF8) + 1;
+            if max_bytes <= 0 {
+                continue;
+            }
+            let mut buf = vec![0u8; max_bytes as usize];
+            if CFStringGetCString(
+                cf_str,
+                buf.as_mut_ptr() as *mut c_char,
+                max_bytes,
+                K_CF_STRING_ENCODING_UTF8,
+            ) != 0
+            {
+                if let Ok(s) = CStr::from_ptr(buf.as_ptr() as *const c_char).to_str() {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() && !trimmed.starts_with('.') && !trimmed.starts_with('@')
+                    {
+                        names.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+        CFRelease(array);
+    }
+    names
+}
+
 /// Discovers installed OS system font families with optional OS-registered localized names.
 pub fn list_system_fonts() -> Vec<SystemFontInfo> {
     let mut found: BTreeMap<String, SystemFontInfo> = BTreeMap::new();
@@ -378,6 +449,26 @@ pub fn list_system_fonts() -> Vec<SystemFontInfo> {
 
     for dir in platform_font_dirs() {
         scan_font_dir(&dir, 0, &mut visited_dirs, &mut found);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        for family in macos_coretext_font_families() {
+            found
+                .entry(family.to_lowercase())
+                .or_insert_with(|| SystemFontInfo {
+                    family,
+                    localized_names: BTreeMap::new(),
+                });
+        }
+        for mac_default in ["SF Mono", "Menlo", "Monaco", "Apple SD Gothic Neo"] {
+            found
+                .entry(mac_default.to_lowercase())
+                .or_insert_with(|| SystemFontInfo {
+                    family: mac_default.to_string(),
+                    localized_names: BTreeMap::new(),
+                });
+        }
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]

@@ -229,26 +229,6 @@ export interface SessionTrafficStats {
   rx_bytes: number;
 }
 
-export type ModemProtocol = 'xmodem' | 'ymodem' | 'zmodem';
-export type ModemDirection = 'send' | 'receive';
-
-export interface ModemTransferProgressEvent {
-  session_id: SessionId;
-  protocol: ModemProtocol | string;
-  direction: ModemDirection | string;
-  file_name: string;
-  transferred: number;
-  total: number;
-  status: string;
-  error?: string | null;
-}
-
-export interface ModemAutoDetectEvent {
-  session_id: SessionId;
-  protocol: string;
-  direction: ModemDirection | string;
-}
-
 export interface DelayedSendProgressEvent {
   session_id: SessionId;
   transfer_id: string;
@@ -436,6 +416,7 @@ export interface DualSftpWindowMeta {
   host_label: string;
   session_id: SessionId | null;
   needs_password_prompt: boolean;
+  initial_cwd?: string | null;
 }
 
 export interface SftpEntry {
@@ -515,11 +496,16 @@ export interface QuickSshPromptState {
   authErrorMessage?: string;
   overwriteSavedPassword?: boolean;
   bookmark?: Bookmark;
+  initialCwd?: string | null;
   connectMode?: 'terminal' | 'sftp' | 'drop-split';
   dropTarget?: {
     targetTabId: string;
     targetPaneId: string;
     zone: DropZone;
+  };
+  dropGroupTarget?: {
+    targetGroupId: string;
+    zone: Exclude<DropZone, 'center'>;
   };
 }
 
@@ -637,6 +623,7 @@ export interface SftpTabItem {
   errorMessage?: string;
   directFtpConfig?: FtpConnectionConfig | null;
   directSftpConfig?: SessionConfig | null;
+  initialRemotePath?: string | null;
 }
 
 export interface ImportedRawFile {
@@ -644,10 +631,4 @@ export interface ImportedRawFile {
   data_base64: string;
 }
 
-export interface SettingsTabItem {
-  kind: 'settings';
-  id: string;
-  title: string;
-}
-
-export type TabItem = TerminalTabItem | SftpTabItem | SettingsTabItem;
+export type TabItem = TerminalTabItem | SftpTabItem;

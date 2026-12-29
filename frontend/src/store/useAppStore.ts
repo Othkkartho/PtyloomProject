@@ -6,6 +6,7 @@ import {
   disposeTerminal,
   focusTerminal,
   reconnectTerminalSession,
+  resolveTerminalCurrentCwd,
 } from '../utils/terminalRegistry';
 import { reorderTabsList } from '../utils/tabOrder';
 import {
@@ -44,6 +45,7 @@ import {
   moveTabToGroup,
   removeTabFromWorkspace,
   reorderTabInGroup,
+  resolveCycledTabTarget,
   splitGroupWithNewTab,
   splitGroupWithTab,
   updateWorkspaceSplitRatio,
@@ -58,7 +60,7 @@ import {
   isDescendantQuickFolder,
   migrateLegacyQuickCommandGroups,
 } from '../utils/quickCommandTree';
-import { DEFAULT_SHORTCUTS_MAP } from '../utils/keybindings';
+import { DEFAULT_SHORTCUTS_MAP, sanitizeShortcuts } from '../utils/keybindings';
 export { canSplitPaneAt, collectPanes };
 import type {
   AppSettings,
@@ -78,8 +80,6 @@ import type {
   ImportMode,
   LayoutState,
   MasterKeyMode,
-  ModemProtocol,
-  ModemTransferProgressEvent,
   PaneNode,
   PendingCloseState,
   PendingDeleteState,
@@ -95,7 +95,6 @@ import type {
   SavedWorkspaceNode,
   SessionConfig,
   SessionId,
-  SettingsTabItem,
   SftpTabItem,
   SplitDirection,
   SplitNode,
@@ -113,12 +112,8 @@ export function isSftpTab(tab: TabItem): tab is SftpTabItem {
   return tab.kind === 'sftp';
 }
 
-export function isSettingsTab(tab: TabItem): tab is SettingsTabItem {
-  return tab.kind === 'settings';
-}
-
 export function isTerminalTab(tab: TabItem): tab is TerminalTabItem {
-  return tab.kind !== 'sftp' && tab.kind !== 'settings';
+  return tab.kind !== 'sftp';
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -315,10 +310,7 @@ function normalizeSettings(
     custom_themes: Array.isArray(loaded.custom_themes)
       ? loaded.custom_themes.slice(0, 6)
       : [],
-    shortcuts: {
-      ...DEFAULT_SETTINGS.shortcuts,
-      ...(loaded.shortcuts ?? {}),
-    },
+    shortcuts: sanitizeShortcuts(loaded.shortcuts),
     master_key_mode: mode ?? loaded.master_key_mode ?? (mpEnabled ? 'vault' : 'default'),
     master_password_enabled: mpEnabled,
   };
@@ -637,13 +629,6 @@ interface AppState {
   editingQuickCommand: QuickCommand | null;
   quickCommandDefaultFolderId: string | null;
   delayedSendProgress: DelayedSendProgressEvent | null;
-  modemModalState: {
-    sessionId: SessionId;
-    protocol: ModemProtocol;
-    direction: 'send' | 'receive';
-    autoDetected?: boolean;
-  } | null;
-  modemProgress: ModemTransferProgressEvent | null;
   taskNotifications: TaskNotificationItem[];
 
   // Drag state
@@ -735,16 +720,8 @@ interface AppState {
   runQuickCommand: (cmd: QuickCommand, targetMode?: 'focused' | 'broadcast') => Promise<number>;
   disconnectActiveSession: () => void;
   reconnectActiveSession: () => void;
-  openSettingsTab: () => void;
+  applyExternalSettings: (settings: AppSettings) => void;
   setDelayedSendProgress: (ev: DelayedSendProgressEvent | null) => void;
-  openModemModal: (state: {
-    sessionId: SessionId;
-    protocol: ModemProtocol;
-    direction: 'send' | 'receive';
-    autoDetected?: boolean;
-  }) => void;
-  closeModemModal: () => void;
-  setModemProgress: (ev: ModemTransferProgressEvent | null) => void;
   setPaneEncoding: (paneId: string, encoding: string) => Promise<void>;
   linkPaneToBookmark: (paneId: string, bookmarkId: string) => void;
   resetSavedSessions: () => Promise<void>;
@@ -831,10 +808,17 @@ interface AppState {
   ) => Promise<BookmarkImportResult>;
   connectBookmark: (bookmark: Bookmark) => Promise<void>;
   connectBookmarks: (bookmarks: Bookmark[]) => Promise<void>;
-  connectBookmarkSftp: (bookmark: Bookmark) => Promise<void>;
+  connectBookmarkSftp: (
+    bookmark: Bookmark,
+    initialCwd?: string | null
+  ) => Promise<void>;
   openFtpTab: (bookmark: Bookmark, passwordOverride?: string | null) => Promise<void>;
   openFtpDirectTab: (config: FtpConnectionConfig, title?: string) => Promise<void>;
-  openSftpDirectTab: (config: SessionConfig, title?: string) => Promise<void>;
+  openSftpDirectTab: (
+    config: SessionConfig,
+    title?: string,
+    initialCwd?: string | null
+  ) => Promise<void>;
   reconnectSftpTab: (tabId: string) => Promise<void>;
   updateSettings: (settings: AppSettings) => Promise<void>;
   getActivePane: () => PaneNode | null;
@@ -1349,8 +1333,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     editingQuickCommand: null,
     quickCommandDefaultFolderId: null,
     delayedSendProgress: null,
-    modemModalState: null,
-    modemProgress: null,
     taskNotifications: [],
     draggingItem: null,
 
@@ -1509,16 +1491,17 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       const s = get();
       const pane = s.getActivePane();
       if (!pane || pane.config.protocol !== 'ssh') return;
+      const initialCwd = resolveTerminalCurrentCwd(pane.id, pane.detectedCwd);
       if (pane.bookmarkId) {
         const bm = s.bookmarkTree.bookmarks.find(
           (b) => b.id === pane.bookmarkId
         );
         if (bm && bm.protocol === 'ssh') {
-          await s.connectBookmarkSftp(bm);
+          await s.connectBookmarkSftp(bm, initialCwd);
           return;
         }
       }
-      await s.openSftpDirectTab(pane.config, pane.title);
+      await s.openSftpDirectTab(pane.config, pane.title, initialCwd);
     },
 
     loadSystemFonts: async () => {
@@ -1582,7 +1565,27 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     },
 
     cycleTab: (direction) => {
-      const { tabs, activeTabId } = get();
+      const { workspaceTree, tabs, activeTabId } = get();
+      const target = resolveCycledTabTarget(workspaceTree, activeTabId, direction);
+      if (target && workspaceTree) {
+        commitTree(workspaceTree, target.groupId, target.tab.id);
+        scheduleSaveWorkspaceState();
+        if (isTerminalTab(target.tab)) {
+          const targetPaneId = firstPane(target.tab.root).id;
+          focusTerminal(targetPaneId);
+          requestAnimationFrame(() => {
+            if (get().activePaneId === targetPaneId) {
+              focusTerminal(targetPaneId);
+            }
+          });
+          window.setTimeout(() => {
+            if (get().activePaneId === targetPaneId) {
+              focusTerminal(targetPaneId);
+            }
+          }, 0);
+        }
+        return;
+      }
       if (tabs.length <= 1) return;
       const curIdx = tabs.findIndex((t) => t.id === activeTabId);
       const startIdx = curIdx === -1 ? 0 : curIdx;
@@ -1599,7 +1602,17 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         activePaneId: targetPane.id,
       });
       scheduleSaveWorkspaceState();
-      window.setTimeout(() => focusTerminal(targetPane.id), 0);
+      focusTerminal(targetPane.id);
+      requestAnimationFrame(() => {
+        if (get().activePaneId === targetPane.id) {
+          focusTerminal(targetPane.id);
+        }
+      });
+      window.setTimeout(() => {
+        if (get().activePaneId === targetPane.id) {
+          focusTerminal(targetPane.id);
+        }
+      }, 0);
     },
 
     reorderTab: (sourceTabId, targetTabId, position) => {
@@ -1643,7 +1656,13 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       commitTree(tree, groupId, tabId);
       const tab = grp.tabs.find((t) => t.id === tabId);
       if (tab && isTerminalTab(tab)) {
-        focusTerminal(firstPane(tab.root).id);
+        const targetPaneId = firstPane(tab.root).id;
+        focusTerminal(targetPaneId);
+        requestAnimationFrame(() => {
+          if (get().activePaneId === targetPaneId) {
+            focusTerminal(targetPaneId);
+          }
+        });
       }
       scheduleSaveWorkspaceState();
     },
@@ -1720,6 +1739,23 @@ export const useAppStore = create<AppState>((rawSet, get) => {
           return;
         }
         if (bookmarkNeedsPasswordPrompt(bm)) {
+          if (zone !== 'center') {
+            const isTelnet = bm.protocol === 'telnet';
+            set({
+              quickSshModal: {
+                step: 'password',
+                target: {
+                  host: bm.host?.trim() || '127.0.0.1',
+                  port: bm.port || (isTelnet ? 23 : 22),
+                  username: bm.username?.trim() || (isTelnet ? '' : 'root'),
+                  bookmark: bm,
+                  connectMode: 'drop-split',
+                  dropGroupTarget: { targetGroupId, zone },
+                },
+              },
+            });
+            return;
+          }
           await get().connectBookmark(bm);
           return;
         }
@@ -1742,10 +1778,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
               undefined,
               newTab.id
             );
-          } else if (
-            zone === 'center' ||
-            countTotalTabs(latestTree) <= 1
-          ) {
+          } else if (zone === 'center') {
             commitTree(
               addTabToGroup(latestTree, targetGroupId, newTab, true),
               targetGroupId,
@@ -1786,7 +1819,13 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       if (!nextTab) return false;
       commitTree(workspaceTree, nextGroupId, nextTab.id);
       if (isTerminalTab(nextTab)) {
-        focusTerminal(firstPane(nextTab.root).id);
+        const targetPaneId = firstPane(nextTab.root).id;
+        focusTerminal(targetPaneId);
+        requestAnimationFrame(() => {
+          if (get().activePaneId === targetPaneId) {
+            focusTerminal(targetPaneId);
+          }
+        });
       }
       scheduleSaveWorkspaceState();
       return true;
@@ -1805,13 +1844,11 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       }
 
       const remaining = tabs.filter((t) => t.id !== tabId);
-      const closingSettings = Boolean(target && isSettingsTab(target));
       if (remaining.length === 0) {
         set({
           tabs: [],
           activeTabId: null,
           activePaneId: null,
-          ...(closingSettings ? { settingsOpen: false } : {}),
         });
         scheduleSaveWorkspaceState();
         return;
@@ -1826,7 +1863,6 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         activePaneId: isTerminalTab(nextActiveTab)
           ? firstPane(nextActiveTab.root).id
           : null,
-        ...(closingSettings ? { settingsOpen: false } : {}),
       });
       scheduleSaveWorkspaceState();
     },
@@ -2382,41 +2418,21 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       }
     },
 
-    openSettingsTab: () => {
-      const { tabs, workspaceTree } = get();
-      const existing = tabs.find(isSettingsTab);
-      if (existing) {
-        const owner = workspaceTree
-          ? findGroupContainingTab(workspaceTree, existing.id)
-          : null;
-        if (owner) {
-          get().setActiveSessionTab(owner.id, existing.id);
-        } else {
-          set({ activeTabId: existing.id, activePaneId: null });
-        }
-        set({ settingsOpen: true });
-        return;
-      }
-      const newTab: SettingsTabItem = {
-        kind: 'settings',
-        id: 'tab-settings',
-        title: 'Settings',
-      };
-      set({
-        tabs: [...tabs, newTab],
-        activeTabId: newTab.id,
-        activePaneId: null,
-        settingsOpen: true,
-      });
+    applyExternalSettings: (settings) => {
+      set({ settings });
+      applySettingsToAllTerminals(settings);
+      void get()
+        .transport.getMasterPasswordStatus()
+        .then((status) => {
+          set({
+            masterPasswordEnabled: status.enabled,
+            masterKeyMode: status.mode,
+          });
+        })
+        .catch(() => {});
     },
 
     setDelayedSendProgress: (ev) => set({ delayedSendProgress: ev }),
-
-    openModemModal: (state) => set({ modemModalState: state }),
-
-    closeModemModal: () => set({ modemModalState: null, modemProgress: null }),
-
-    setModemProgress: (ev) => set({ modemProgress: ev }),
 
     setPaneEncoding: async (paneId, encoding) => {
       let targetSessionId: SessionId | null = null;
@@ -2991,14 +3007,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
 
     setSettingsOpen: (open) => {
       if (open) {
-        get().openSettingsTab();
-      } else {
-        const existing = get().tabs.find(isSettingsTab);
-        if (existing) {
-          get().closeTab(existing.id);
-        } else {
-          set({ settingsOpen: false });
-        }
+        void get().transport.openSettingsWindow();
       }
     },
     setAboutOpen: (open) => set({ aboutOpen: open }),
@@ -3318,6 +3327,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
             hostLabel,
             sessionId: sid,
             needsPasswordPrompt: !savedSecret,
+            initialCwd: prompt.initialCwd ?? null,
           });
           set({ quickSshModal: null });
           return;
@@ -3334,6 +3344,40 @@ export const useAppStore = create<AppState>((rawSet, get) => {
             : baseCfg.protocol === 'telnet'
               ? { ...baseCfg, password }
               : baseCfg;
+
+        if (prompt.connectMode === 'drop-split' && prompt.dropGroupTarget) {
+          const { targetGroupId, zone } = prompt.dropGroupTarget;
+          const newPane = makePane(bm.name, cfg, bm.id);
+          const newTab: TabItem = makeSingleTabFromPane(newPane);
+          const latestTree = get().workspaceTree;
+          if (latestTree && findGroup(latestTree, targetGroupId)) {
+            const splitRes = splitGroupWithNewTab(
+              latestTree,
+              newTab,
+              targetGroupId,
+              zone,
+              () => `wsplit-${uid()}`,
+              () => `grp-${uid()}`
+            );
+            commitTree(splitRes.tree, splitRes.groupId, newTab.id);
+            if (
+              shouldAutoSaveBookmarkPassword(
+                bm,
+                password,
+                true,
+                overwriteExisting
+              )
+            ) {
+              pendingBookmarkPasswordSaves.set(newPane.id, {
+                bookmarkId: bm.id,
+                password,
+                overwriteExisting,
+              });
+            }
+            scheduleSaveWorkspaceState();
+            return;
+          }
+        }
 
         if (prompt.connectMode === 'drop-split' && prompt.dropTarget) {
           const { targetTabId, targetPaneId, zone } = prompt.dropTarget;
@@ -3774,7 +3818,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       }
     },
 
-    openSftpDirectTab: async (config, title) => {
+    openSftpDirectTab: async (config, title, initialCwd = null) => {
       if (config.protocol !== 'ssh') return;
       const user = config.username?.trim();
       const hostLabel = user
@@ -3793,6 +3837,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         sessionId: null,
         status: 'connecting',
         directSftpConfig: config,
+        initialRemotePath: initialCwd,
       };
       set((s) => ({
         tabs: [...s.tabs, newTab],
@@ -3913,7 +3958,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       }
     },
 
-    connectBookmarkSftp: async (bookmark) => {
+    connectBookmarkSftp: async (bookmark, initialCwd = null) => {
       if (bookmark.protocol !== 'ssh') return;
       if (bookmarkNeedsPasswordPrompt(bookmark)) {
         set({
@@ -3924,6 +3969,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
               port: bookmark.port || 22,
               username: bookmark.username?.trim() || 'root',
               bookmark,
+              initialCwd,
               connectMode: 'sftp',
             },
           },
@@ -3941,6 +3987,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         hostLabel,
         sessionId: null,
         needsPasswordPrompt: false,
+        initialCwd,
       });
     },
 

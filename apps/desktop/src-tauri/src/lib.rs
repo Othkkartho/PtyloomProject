@@ -505,7 +505,9 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
                     .webview_windows()
                     .into_iter()
                     .find(|(label, win)| {
-                        (label.starts_with("sftp-") || label == "session-manager")
+                        (label.starts_with("sftp-")
+                            || label == "session-manager"
+                            || label == "settings")
                             && win.is_focused().unwrap_or(false)
                     })
                     .map(|(_, win)| win);
@@ -524,6 +526,7 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::resize_session,
             commands::ack_session,
             commands::close_session,
+            commands::close_current_window,
             commands::set_session_encoding,
             commands::test_session_connection,
             commands::reset_saved_sessions,
@@ -536,6 +539,7 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::reorder_bookmark_tree,
             commands::paste_bookmark_items,
             commands::open_session_manager_window,
+            commands::open_settings_window,
             commands::connect_bookmarks_from_window,
             commands::export_bookmarks,
             commands::import_bookmarks,
@@ -547,9 +551,6 @@ fn run_with_context(context: tauri::Context<tauri::Wry>) {
             commands::get_session_traffic,
             commands::write_session_delayed,
             commands::cancel_delayed_write,
-            commands::modem_send_files,
-            commands::modem_receive_files,
-            commands::modem_cancel,
             commands::get_sftp_last_local_dir,
             commands::set_sftp_last_local_dir,
             commands::get_workspace_state,

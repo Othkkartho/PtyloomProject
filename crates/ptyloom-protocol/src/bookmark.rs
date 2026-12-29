@@ -257,26 +257,6 @@ pub struct SessionTrafficStats {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ModemTransferProgressEvent {
-    pub session_id: u32,
-    pub protocol: String,
-    pub direction: String,
-    pub file_name: String,
-    pub transferred: u64,
-    pub total: u64,
-    pub status: String,
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ModemAutoDetectEvent {
-    pub session_id: u32,
-    pub protocol: String,
-    pub direction: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DelayedSendProgressEvent {
     pub session_id: u32,
     pub transfer_id: String,

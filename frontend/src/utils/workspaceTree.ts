@@ -254,12 +254,8 @@ export function canDropOnGroup<T extends WorkspaceTabLike>(
     return { allowed: true };
   }
 
-  // Bookmark drop
-  if (zone === 'center') {
-    return { allowed: true };
-  }
-  // Never allow splitting when only 1 session is open (or 0)
-  return { allowed: totalTabs > 1 };
+  // Bookmark drop can always merge or split, even when only 1 session is open
+  return { allowed: true };
 }
 
 export function splitGroupWithTab<T extends WorkspaceTabLike>(
@@ -323,12 +319,6 @@ export function splitGroupWithNewTab<T extends WorkspaceTabLike>(
   makeSplitId: () => string,
   makeGroupId: () => string
 ): { tree: WorkspaceSplitTree<T>; groupId: string } {
-  if (countTotalTabs(root) <= 1) {
-    return {
-      tree: addTabToGroup(root, targetGroupId, newTab, true),
-      groupId: targetGroupId,
-    };
-  }
   const newGroupId = makeGroupId();
   const newGroup: WorkspaceGroupNode<T> = {
     type: 'group',
@@ -501,4 +491,27 @@ export function closeGroupFromWorkspace<T extends WorkspaceTabLike>(
   if (!nextFirst) return nextSecond;
   if (!nextSecond) return nextFirst;
   return { ...root, first: nextFirst, second: nextSecond };
+}
+
+/**
+ * Resolves the next or previous tab target across all workspace groups in tree order,
+ * wrapping around at either end.
+ */
+export function resolveCycledTabTarget<T extends WorkspaceTabLike>(
+  tree: WorkspaceSplitTree<T> | null,
+  activeTabId: string | null,
+  direction: 1 | -1
+): { groupId: string; tab: T } | null {
+  if (!tree) return null;
+  const flattened: Array<{ groupId: string; tab: T }> = [];
+  for (const group of collectGroups(tree)) {
+    for (const tab of group.tabs) {
+      flattened.push({ groupId: group.id, tab });
+    }
+  }
+  if (flattened.length <= 1) return null;
+  const curIdx = flattened.findIndex((entry) => entry.tab.id === activeTabId);
+  const startIdx = curIdx === -1 ? 0 : curIdx;
+  const nextIdx = (startIdx + direction + flattened.length) % flattened.length;
+  return flattened[nextIdx] ?? null;
 }

@@ -182,9 +182,10 @@ test('buildBookmarkBundleFromParsedSessions preserves unlimited folder depth and
 
   assert.equal(bundle.folders.length, 4);
   assert.equal(bundle.folders[3].name, 'L4');
+  // Per-folder duplicate checks: web01 in L4 keeps its name; root web01 collides with existing root web01
   assert.deepEqual(
     bundle.bookmarks.map((b) => b.name),
-    ['web01 (2)', 'web01 (3)'],
+    ['web01', 'web01 (2)'],
   );
 });
 
@@ -285,7 +286,8 @@ test('getDefaultImportFolderName and wrapBundleInImportFolder clamp depth and di
   assert.equal(wrapped.folders[3].name, 'L3');
   assert.equal(wrapped.folders[3].parent_id, wrapped.folders[2].id);
   assert.notEqual(wrapped.bookmarks[0].id, 'b1');
-  assert.equal(wrapped.bookmarks[0].name, 'web01 (2)');
+  // Wrapped bookmark lives inside L3 (distinct from existing root bookmark)
+  assert.equal(wrapped.bookmarks[0].name, 'web01');
   assert.equal(wrapped.bookmarks[0].folder_id, wrapped.folders[3].id);
   assert.equal(wrapped.bookmarks[1].folder_id, newRoot.id);
 

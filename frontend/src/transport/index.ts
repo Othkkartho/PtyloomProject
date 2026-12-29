@@ -18,9 +18,6 @@ import type {
   LocalUploadFile,
   MasterKeyMode,
   MasterPasswordStatus,
-  ModemAutoDetectEvent,
-  ModemProtocol,
-  ModemTransferProgressEvent,
   PasteBookmarkItemsRequest,
   PasteBookmarkItemsResult,
   SessionConfig,
@@ -67,6 +64,7 @@ export interface AppTransport {
     req: PasteBookmarkItemsRequest
   ): Promise<PasteBookmarkItemsResult>;
   openSessionManagerWindow(): Promise<void>;
+  openSettingsWindow(): Promise<void>;
   connectBookmarksFromWindow(bookmarkIds: string[]): Promise<void>;
   exportBookmarks(includeSecrets: boolean): Promise<BookmarkExportBundle>;
   importBookmarks(
@@ -89,17 +87,6 @@ export interface AppTransport {
     transferId: string
   ): Promise<void>;
   cancelDelayedWrite(sessionId: SessionId): Promise<void>;
-  modemSendFiles(
-    sessionId: SessionId,
-    protocol: ModemProtocol,
-    localPaths: string[]
-  ): Promise<number>;
-  modemReceiveFiles(
-    sessionId: SessionId,
-    protocol: ModemProtocol,
-    targetPath: string
-  ): Promise<number>;
-  modemCancel(sessionId: SessionId): Promise<void>;
   getSftpLastLocalDir(sessionKey: string): Promise<string | null>;
   setSftpLastLocalDir(sessionKey: string, path: string | null): Promise<void>;
   getWorkspaceState(): Promise<WorkspaceState>;
@@ -152,6 +139,7 @@ export interface AppTransport {
     hostLabel: string;
     sessionId?: SessionId | null;
     needsPasswordPrompt: boolean;
+    initialCwd?: string | null;
   }): Promise<void>;
   getDualSftpWindowMeta(windowId: string): Promise<DualSftpWindowMeta | null>;
   setDualSftpWindowSession(
@@ -205,6 +193,7 @@ export interface AppTransport {
   readImportFolderFiles(dirPath: string): Promise<ImportedRawFile[]>;
   readPuttyRegistrySessions(): Promise<string>;
   getAppVersion(): Promise<string>;
+  closeCurrentWindow?(): Promise<void>;
   openExternalUrl?(url: string): Promise<void>;
   isStoreManagedInstall(): Promise<boolean>;
   checkForUpdates(): Promise<UpdateCheckResult>;
@@ -223,12 +212,6 @@ export interface AppTransport {
   onBookmarksUpdated?(handler: () => void): Promise<() => void>;
   onConnectBookmarksRequested?(
     handler: (bookmarkIds: string[]) => void
-  ): Promise<() => void>;
-  onModemTransferProgress?(
-    handler: (event: ModemTransferProgressEvent) => void
-  ): Promise<() => void>;
-  onModemAutoDetect?(
-    handler: (event: ModemAutoDetectEvent) => void
   ): Promise<() => void>;
   onDelayedSendProgress?(
     handler: (event: DelayedSendProgressEvent) => void

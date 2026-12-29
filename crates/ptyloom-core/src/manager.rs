@@ -12,7 +12,6 @@ use crate::backends::{
 };
 use crate::encoding::{encode_input, resolve_encoding, StreamDecoder};
 use crate::filename_norm::normalize_remote_path_nfc;
-use crate::modem::{detect_zmodem_signature, xmodem, ymodem, zmodem, ModemChannel, ModemDirection, ModemProgress, ModemProtocol};
 use crate::net::strip_ipv6_brackets;
 use crate::stream::{run_output_pump, FlowController};
 use bytes::Bytes;
@@ -116,19 +115,6 @@ struct SessionEntry {
     uses_global_keepalive: bool,
     keepalive_task: StdMutex<Option<AbortHandle>>,
     bg_tasks: Vec<AbortHandle>,
-    modem_intercept_tx: Arc<RwLock<Option<mpsc::Sender<Bytes>>>>,
-    modem_cancel: Arc<AtomicBool>,
-}
-
-struct ModemInterceptGuard {
-    slot: Arc<RwLock<Option<mpsc::Sender<Bytes>>>>,
-}
-
-impl Drop for ModemInterceptGuard {
-    fn drop(&mut self) {
-        let mut guard = self.slot.write().unwrap_or_else(|e| e.into_inner());
-        *guard = None;
-    }
 }
 
 enum ChunkedUploadState {
@@ -293,20 +279,6 @@ impl SessionManager {
     where
         F: FnMut(Bytes) -> bool + Send + 'static,
     {
-        self.create_session_with_modem_detect(config, on_output, |_| {})
-            .await
-    }
-
-    pub async fn create_session_with_modem_detect<F, M>(
-        &self,
-        config: SessionConfig,
-        on_output: F,
-        mut on_modem_detect: M,
-    ) -> Result<SessionId, SessionError>
-    where
-        F: FnMut(Bytes) -> bool + Send + 'static,
-        M: FnMut(ModemDirection) + Send + 'static,
-    {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (raw_tx, raw_rx) = mpsc::channel::<Bytes>(128);
         let flow = FlowController::new();
@@ -351,9 +323,6 @@ impl SessionManager {
         let activity_reader = Arc::clone(&last_activity_ms);
         let first_output_notify = Arc::new(Notify::new());
         let first_output_seen = Arc::new(AtomicBool::new(false));
-        let modem_intercept_tx: Arc<RwLock<Option<mpsc::Sender<Bytes>>>> =
-            Arc::new(RwLock::new(None));
-        let modem_cancel = Arc::new(AtomicBool::new(false));
         let (_tx_counter, rx_counter) = self.ensure_traffic_pair(id);
 
         let mut bg_tasks = Vec::new();
@@ -379,7 +348,6 @@ impl SessionManager {
             None
         };
 
-        let modem_intercept_reader = Arc::clone(&modem_intercept_tx);
         self.sessions.insert(
             id,
             SessionEntry {
@@ -395,36 +363,17 @@ impl SessionManager {
                 uses_global_keepalive,
                 keepalive_task: StdMutex::new(keepalive_handle),
                 bg_tasks,
-                modem_intercept_tx,
-                modem_cancel,
             },
         );
 
         let mut decoder = StreamDecoder::new(initial_enc);
         let enc_reader = Arc::clone(&enc_state);
-        let mut last_modem_detect_ms: u64 = 0;
         tokio::spawn(async move {
             let on_output_cell = Arc::new(StdMutex::new(on_output));
             let on_output_pump = Arc::clone(&on_output_cell);
             run_output_pump(raw_rx, flow, move |chunk| {
                 rx_counter.fetch_add(chunk.len() as u64, Ordering::Relaxed);
                 activity_reader.store(now_epoch_ms(), Ordering::Release);
-                if let Some(intercept_tx) = modem_intercept_reader
-                    .read()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone()
-                {
-                    let len = chunk.len();
-                    let _ = intercept_tx.try_send(chunk);
-                    return Some(len);
-                }
-                if let Some(direction) = detect_zmodem_signature(&chunk) {
-                    let now = now_epoch_ms();
-                    if now.saturating_sub(last_modem_detect_ms) >= 3000 {
-                        last_modem_detect_ms = now;
-                        on_modem_detect(direction);
-                    }
-                }
                 let target_enc = *enc_reader.read().unwrap_or_else(|e| e.into_inner());
                 decoder.set_encoding(target_enc);
                 let decoded = decoder.decode_chunk(chunk);
@@ -484,8 +433,6 @@ impl SessionManager {
                 uses_global_keepalive: false,
                 keepalive_task: StdMutex::new(None),
                 bg_tasks: Vec::new(),
-                modem_intercept_tx: Arc::new(RwLock::new(None)),
-                modem_cancel: Arc::new(AtomicBool::new(false)),
             },
         );
         self.ensure_traffic_pair(id);
@@ -662,128 +609,6 @@ impl SessionManager {
         }
     }
 
-    pub fn modem_cancel(&self, id: SessionId) {
-        if let Some(entry) = self.sessions.get(&id) {
-            entry.modem_cancel.store(true, Ordering::Release);
-        }
-    }
-
-    pub async fn modem_send_files<F>(
-        &self,
-        id: SessionId,
-        protocol: ModemProtocol,
-        local_paths: Vec<PathBuf>,
-        mut on_progress: F,
-    ) -> Result<u64, SessionError>
-    where
-        F: FnMut(ModemProgress) + Send,
-    {
-        if local_paths.is_empty() {
-            return Err(SessionError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "No files selected for transfer",
-            )));
-        }
-        let (backend, intercept_slot, cancel_flag, tx_counter, rx_counter) = {
-            let entry = self.sessions.get(&id).ok_or(SessionError::NotFound(id))?;
-            let (tx, rx) = self.ensure_traffic_pair(id);
-            (
-                Arc::clone(&entry.backend),
-                Arc::clone(&entry.modem_intercept_tx),
-                Arc::clone(&entry.modem_cancel),
-                tx,
-                rx,
-            )
-        };
-        let _ = rx_counter;
-        cancel_flag.store(false, Ordering::Release);
-        let (rx_tx, rx_rx) = mpsc::channel::<Bytes>(256);
-        {
-            let mut slot = intercept_slot.write().unwrap_or_else(|e| e.into_inner());
-            *slot = Some(rx_tx);
-        }
-        let _guard = ModemInterceptGuard {
-            slot: intercept_slot,
-        };
-        let mut ch = ModemChannel::new(rx_rx, cancel_flag, move |bytes| {
-            let b = Arc::clone(&backend);
-            let tx_c = Arc::clone(&tx_counter);
-            Box::pin(async move {
-                let len = bytes.len() as u64;
-                b.write(bytes).await?;
-                tx_c.fetch_add(len, Ordering::Relaxed);
-                Ok(())
-            })
-        });
-
-        match protocol {
-            ModemProtocol::Xmodem => xmodem::send_file(&mut ch, &local_paths[0], &mut on_progress).await,
-            ModemProtocol::Ymodem => ymodem::send_files(&mut ch, &local_paths, &mut on_progress).await,
-            ModemProtocol::Zmodem => zmodem::send_files(&mut ch, &local_paths, &mut on_progress).await,
-        }
-    }
-
-    pub async fn modem_receive_files<F>(
-        &self,
-        id: SessionId,
-        protocol: ModemProtocol,
-        target_path: PathBuf,
-        mut on_progress: F,
-    ) -> Result<u64, SessionError>
-    where
-        F: FnMut(ModemProgress) + Send,
-    {
-        let (backend, intercept_slot, cancel_flag, tx_counter) = {
-            let entry = self.sessions.get(&id).ok_or(SessionError::NotFound(id))?;
-            let (tx, _) = self.ensure_traffic_pair(id);
-            (
-                Arc::clone(&entry.backend),
-                Arc::clone(&entry.modem_intercept_tx),
-                Arc::clone(&entry.modem_cancel),
-                tx,
-            )
-        };
-        cancel_flag.store(false, Ordering::Release);
-        let (rx_tx, rx_rx) = mpsc::channel::<Bytes>(256);
-        {
-            let mut slot = intercept_slot.write().unwrap_or_else(|e| e.into_inner());
-            *slot = Some(rx_tx);
-        }
-        let _guard = ModemInterceptGuard {
-            slot: intercept_slot,
-        };
-        let mut ch = ModemChannel::new(rx_rx, cancel_flag, move |bytes| {
-            let b = Arc::clone(&backend);
-            let tx_c = Arc::clone(&tx_counter);
-            Box::pin(async move {
-                let len = bytes.len() as u64;
-                b.write(bytes).await?;
-                tx_c.fetch_add(len, Ordering::Relaxed);
-                Ok(())
-            })
-        });
-
-        match protocol {
-            ModemProtocol::Xmodem => xmodem::receive_file(&mut ch, &target_path, &mut on_progress).await,
-            ModemProtocol::Ymodem => {
-                let files = ymodem::receive_files(&mut ch, &target_path, &mut on_progress).await?;
-                let mut total = 0u64;
-                for f in files {
-                    total += tokio::fs::metadata(f).await.map(|m| m.len()).unwrap_or(0);
-                }
-                Ok(total)
-            }
-            ModemProtocol::Zmodem => {
-                let files = zmodem::receive_files(&mut ch, &target_path, &mut on_progress).await?;
-                let mut total = 0u64;
-                for f in files {
-                    total += tokio::fs::metadata(f).await.map(|m| m.len()).unwrap_or(0);
-                }
-                Ok(total)
-            }
-        }
-    }
-
     /// Zero-copy broadcast fan-out using `Bytes::clone`
     pub async fn broadcast(&self, ids: &[SessionId], data: Bytes) {
         let now = now_epoch_ms();
@@ -844,7 +669,6 @@ impl SessionManager {
         }
 
         if let Some((_, entry)) = self.sessions.remove(&id) {
-            entry.modem_cancel.store(true, Ordering::Release);
             if let Some(handle) = entry
                 .keepalive_task
                 .lock()
@@ -1419,8 +1243,6 @@ mod tests {
                 uses_global_keepalive: uses_global,
                 keepalive_task: StdMutex::new(None),
                 bg_tasks: Vec::new(),
-                modem_intercept_tx: Arc::new(RwLock::new(None)),
-                modem_cancel: Arc::new(AtomicBool::new(false)),
             }
         };
 
@@ -1522,8 +1344,6 @@ mod tests {
                 uses_global_keepalive: false,
                 keepalive_task: StdMutex::new(None),
                 bg_tasks: Vec::new(),
-                modem_intercept_tx: Arc::new(RwLock::new(None)),
-                modem_cancel: Arc::new(AtomicBool::new(false)),
             },
         );
         let events = Arc::new(StdMutex::new(Vec::<String>::new()));

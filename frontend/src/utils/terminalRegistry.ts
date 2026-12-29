@@ -26,9 +26,14 @@ import { computeAdaptiveSendPlan } from './delayedSend';
 import {
   buildAsciiFontFaceCss,
   buildEffectiveTerminalFontFamily,
+  extractPrimaryFontName,
+  measureFontCharacteristics,
+  resolveMonospaceTwin,
 } from './fontUtils';
+import { createHangulNfcStream, normalizeInputNfc } from './hangulNfc';
 import { findLigatureRanges } from './ligatureJoiner';
 import { isAppShortcutEvent, isMacPlatform } from './platform';
+import { extractCwdFromPromptLine } from './sftpInitialPath';
 import { TaskProgressDetector } from './taskProgressDetector';
 import { classifyTerminalClipboardKey } from './terminalClipboard';
 import {
@@ -87,6 +92,8 @@ interface RegistryEntry {
   columnAnchor: ColumnCellPoint | null;
   columnRect: ColumnSelectionRect | null;
   columnDragging: boolean;
+  lastOsc7Cwd: string | null;
+  nfcFlushTimer: number | undefined;
   disposed: boolean;
   disposeDataSub: () => void;
   disposeTitleSub: () => void;
@@ -117,11 +124,65 @@ export interface AttachCallbacks {
 
 const registry = new Map<string, RegistryEntry>();
 
-function syncAsciiFontFaceCss(settings: AppSettings): void {
+function resolveTerminalFontConfig(settings: AppSettings): {
+  fontFamily: string;
+  useAsciiAlias: boolean;
+} {
+  const mac = isMacPlatform();
+  const primaryAscii = extractPrimaryFontName(settings.font_family);
+  const twin = resolveMonospaceTwin(primaryAscii);
+  const rawMetrics = measureFontCharacteristics(
+    settings.font_family,
+    settings.font_size || 14
+  );
+  const nonAsciiRaw = settings.non_ascii_font_family?.trim() ?? '';
+  const nonAsciiPrimary = extractPrimaryFontName(nonAsciiRaw);
+  const hasDistinctNonAscii =
+    Boolean(nonAsciiRaw) &&
+    nonAsciiPrimary.toLowerCase() !== 'monospace' &&
+    nonAsciiPrimary.toLowerCase() !== primaryAscii.toLowerCase() &&
+    (!twin || nonAsciiPrimary.toLowerCase() !== twin.toLowerCase());
+  const useAsciiAlias =
+    !mac &&
+    hasDistinctNonAscii &&
+    (twin ? true : rawMetrics.hasOwnHangul && !rawMetrics.isProportional);
+  const fontFamily = buildEffectiveTerminalFontFamily(
+    settings.font_family,
+    settings.non_ascii_font_family,
+    true,
+    {
+      isMac: mac,
+      asciiIsProportional: rawMetrics.isProportional,
+      useAsciiUnicodeRangeAlias: useAsciiAlias,
+    }
+  );
+  return { fontFamily, useAsciiAlias };
+}
+
+function preloadFontFamilies(settings: AppSettings): void {
+  if (typeof document === 'undefined' || !document.fonts?.load) return;
+  const size = settings.font_size || 14;
+  const primary = extractPrimaryFontName(settings.font_family).replace(/["'\\]/g, '');
+  if (primary && primary.toLowerCase() !== 'monospace') {
+    void document.fonts.load(`${size}px "${primary}"`).catch(() => {});
+  }
+  const twin = resolveMonospaceTwin(primary);
+  if (twin) {
+    void document.fonts.load(`${size}px "${twin}"`).catch(() => {});
+  }
+  const nonAscii = settings.non_ascii_font_family?.trim();
+  if (nonAscii) {
+    const naName = extractPrimaryFontName(nonAscii).replace(/["'\\]/g, '');
+    if (naName && naName.toLowerCase() !== 'monospace') {
+      void document.fonts.load(`${size}px "${naName}"`).catch(() => {});
+    }
+  }
+}
+
+function syncAsciiFontFaceCss(settings: AppSettings, useAlias: boolean): void {
   if (typeof document === 'undefined') return;
   let styleEl = document.getElementById(FONT_FACE_STYLE_ID) as HTMLStyleElement | null;
-  const hasNonAscii = Boolean(settings.non_ascii_font_family?.trim());
-  const css = hasNonAscii ? buildAsciiFontFaceCss(settings.font_family) : '';
+  const css = useAlias ? buildAsciiFontFaceCss(settings.font_family) : '';
   if (!css) {
     styleEl?.remove();
     return;
@@ -309,12 +370,13 @@ function sendPasteInternal(entry: RegistryEntry, text: string): void {
   if (!text || entry.disposed || entry.connectionState !== 'connected' || entry.sessionId === null) {
     return;
   }
-  const plan = computeAdaptiveSendPlan(text);
+  const normalized = normalizeInputNfc(text);
+  const plan = computeAdaptiveSendPlan(normalized);
   if (plan.useDelayed) {
     const transferId = `delay-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     void entry.transport.writeSessionDelayed(
       entry.sessionId,
-      text,
+      normalized,
       plan.chunkSize,
       plan.chunkDelayMs,
       plan.lineDelayMs,
@@ -322,18 +384,34 @@ function sendPasteInternal(entry: RegistryEntry, text: string): void {
     );
     return;
   }
-  entry.term.paste(text);
+  entry.term.paste(normalized);
   entry.term.focus();
 }
 
 function startSessionConnection(paneId: string, entry: RegistryEntry): void {
   entry.pendingSyncTimers.forEach((cancel) => cancel());
   entry.pendingSyncTimers = [];
+  window.clearTimeout(entry.nfcFlushTimer);
+  entry.nfcFlushTimer = undefined;
+  entry.lastOsc7Cwd = null;
 
   const seq = ++entry.connectSeq;
   let attemptExited = false;
   let ackPendingBytes = 0;
-  const textDecoder = new TextDecoder('utf-8', { fatal: false });
+  const progressDecoder = new TextDecoder('utf-8', { fatal: false });
+  const nfcStream = createHangulNfcStream();
+
+  const ackBytes = (bytes: number) => {
+    ackPendingBytes += bytes;
+    if (
+      entry.connectSeq === seq &&
+      entry.sessionId !== null &&
+      ackPendingBytes >= LOW_WATERMARK_ACK
+    ) {
+      entry.transport.ack(entry.sessionId, ackPendingBytes);
+      ackPendingBytes = 0;
+    }
+  };
 
   entry.sessionId = null;
   entry.connectionState = 'connecting';
@@ -353,40 +431,46 @@ function startSessionConnection(paneId: string, entry: RegistryEntry): void {
       (chunk: Uint8Array) => {
         if (entry.disposed || entry.connectSeq !== seq) return;
         const chunkLen = chunk.byteLength;
+        window.clearTimeout(entry.nfcFlushTimer);
+        entry.nfcFlushTimer = undefined;
         const monitorEnabled =
           entry.callbacks.getProgressMonitorEnabled?.() ??
           (entry.callbacks.getSettings?.() ?? entry.settings).task_progress_enabled !== false;
         if (monitorEnabled) {
-          entry.progressDetector.feedText(textDecoder.decode(chunk, { stream: true }));
+          entry.progressDetector.feedText(progressDecoder.decode(chunk, { stream: true }));
         }
         const filtered = entry.blinkFilter.process(chunk, entry.keepBlink);
         if (filtered.byteLength === 0) {
-          ackPendingBytes += chunkLen;
-          if (
-            entry.connectSeq === seq &&
-            entry.sessionId !== null &&
-            ackPendingBytes >= LOW_WATERMARK_ACK
-          ) {
-            entry.transport.ack(entry.sessionId, ackPendingBytes);
-            ackPendingBytes = 0;
-          }
+          ackBytes(chunkLen);
           return;
         }
-        entry.term.write(filtered, () => {
-          ackPendingBytes += chunkLen;
-          if (
-            entry.connectSeq === seq &&
-            entry.sessionId !== null &&
-            ackPendingBytes >= LOW_WATERMARK_ACK
-          ) {
-            entry.transport.ack(entry.sessionId, ackPendingBytes);
-            ackPendingBytes = 0;
-          }
+        const nfcText = nfcStream.push(filtered);
+        if (nfcStream.hasPending()) {
+          entry.nfcFlushTimer = window.setTimeout(() => {
+            if (entry.disposed || entry.connectSeq !== seq) return;
+            const flushed = nfcStream.flush();
+            if (flushed) {
+              entry.term.write(flushed);
+            }
+          }, 16);
+        }
+        if (!nfcText) {
+          ackBytes(chunkLen);
+          return;
+        }
+        entry.term.write(nfcText, () => {
+          ackBytes(chunkLen);
         });
       },
       () => {
         if (entry.disposed || entry.connectSeq !== seq || attemptExited) return;
         attemptExited = true;
+        window.clearTimeout(entry.nfcFlushTimer);
+        entry.nfcFlushTimer = undefined;
+        const flushed = nfcStream.flush();
+        if (flushed) {
+          entry.term.write(flushed);
+        }
         const closedSid = entry.sessionId;
         entry.sessionId = null;
         entry.connectionState = 'disconnected';
@@ -450,7 +534,9 @@ export function ensureAndAttachTerminal(
   settings: AppSettings,
   callbacks: AttachCallbacks
 ): void {
-  syncAsciiFontFaceCss(settings);
+  const fontCfg = resolveTerminalFontConfig(settings);
+  syncAsciiFontFaceCss(settings, fontCfg.useAsciiAlias);
+  preloadFontFamilies(settings);
   const existing = registry.get(paneId);
   if (existing && !existing.disposed) {
     existing.config = config;
@@ -478,11 +564,7 @@ export function ensureAndAttachTerminal(
   container.innerHTML = '';
   container.appendChild(hostEl);
 
-  const effectiveFont = buildEffectiveTerminalFontFamily(
-    settings.font_family,
-    settings.non_ascii_font_family,
-    true
-  );
+  const effectiveFont = fontCfg.fontFamily;
 
   const term = new Terminal({
     theme: buildEffectiveTheme(settings),
@@ -560,6 +642,8 @@ export function ensureAndAttachTerminal(
     columnAnchor: null,
     columnRect: null,
     columnDragging: false,
+    lastOsc7Cwd: null,
+    nfcFlushTimer: undefined,
     disposed: false,
     disposeDataSub: () => {},
     disposeTitleSub: () => {},
@@ -575,6 +659,9 @@ export function ensureAndAttachTerminal(
   updateLigatureJoiner(entry, Boolean(settings.ligatures));
 
   term.attachCustomKeyEventHandler((e) => {
+    if (e.isComposing || e.keyCode === 229) {
+      return true;
+    }
     const activeSettings = entry.callbacks.getSettings?.() ?? entry.settings;
     if (isAppShortcutEvent(e, activeSettings.shortcuts)) {
       return false;
@@ -732,7 +819,7 @@ export function ensureAndAttachTerminal(
     if (entry.connectionState !== 'connected' || entry.sessionId === null) {
       return;
     }
-    void entry.transport.write(entry.sessionId, encoder.encode(text));
+    void entry.transport.write(entry.sessionId, encoder.encode(normalizeInputNfc(text)));
   });
   entry.disposeDataSub = () => dataSub.dispose();
 
@@ -748,7 +835,10 @@ export function ensureAndAttachTerminal(
   const osc7Sub = term.parser.registerOscHandler(7, (data) => {
     if (!entry.disposed) {
       const cwd = parseOsc7Cwd(data);
-      if (cwd) entry.callbacks.onCwdChange?.(cwd);
+      if (cwd) {
+        entry.lastOsc7Cwd = cwd;
+        entry.callbacks.onCwdChange?.(cwd);
+      }
     }
     return false;
   });
@@ -962,14 +1052,44 @@ export function exportTerminalLog(paneId: string): string | null {
   return lines.join('\n');
 }
 
+export function resolveTerminalCurrentCwd(
+  paneId: string,
+  detectedCwd?: string
+): string | null {
+  const entry = registry.get(paneId);
+  if (entry && !entry.disposed) {
+    if (entry.lastOsc7Cwd?.trim()) {
+      return entry.lastOsc7Cwd.trim();
+    }
+    try {
+      const buf = entry.term.buffer.active;
+      const absRow = buf.baseY + buf.cursorY;
+      const curLine = buf.getLine(absRow);
+      if (curLine) {
+        let promptText = curLine.translateToString(true);
+        if (curLine.isWrapped && absRow > 0) {
+          const prevLine = buf.getLine(absRow - 1);
+          if (prevLine) {
+            promptText = prevLine.translateToString(true) + promptText;
+          }
+        }
+        const fromPrompt = extractCwdFromPromptLine(promptText);
+        if (fromPrompt) return fromPrompt;
+      }
+    } catch {
+      // Ignore buffer read failures
+    }
+  }
+  const fallback = detectedCwd?.trim();
+  return fallback || null;
+}
+
 export function applySettingsToAllTerminals(settings: AppSettings): void {
-  syncAsciiFontFaceCss(settings);
+  const fontCfg = resolveTerminalFontConfig(settings);
+  syncAsciiFontFaceCss(settings, fontCfg.useAsciiAlias);
+  preloadFontFamilies(settings);
   const theme = buildEffectiveTheme(settings);
-  const effectiveFont = buildEffectiveTerminalFontFamily(
-    settings.font_family,
-    settings.non_ascii_font_family,
-    true
-  );
+  const effectiveFont = fontCfg.fontFamily;
   const lineHeight = Math.min(2.5, Math.max(1.0, Number(settings.line_height ?? 1.0)));
 
   registry.forEach((entry, paneId) => {
@@ -990,6 +1110,11 @@ export function applySettingsToAllTerminals(settings: AppSettings): void {
     }
     updateLigatureJoiner(entry, Boolean(settings.ligatures));
     applyContainerAppearance(entry.containerEl, settings);
+    try {
+      entry.term.clearTextureAtlas();
+    } catch {
+      // Ignore
+    }
     if (entry.webglAddon) {
       try {
         entry.webglAddon.clearTextureAtlas();
@@ -997,10 +1122,34 @@ export function applySettingsToAllTerminals(settings: AppSettings): void {
         // Ignore
       }
     }
+    if (entry.term.rows > 0) {
+      try {
+        entry.term.refresh(0, entry.term.rows - 1);
+      } catch {
+        // Ignore
+      }
+    }
     if (settings.cursor_blink) {
       entry.term.write('\x1b[0 q');
     }
-    fitAndResizeTerminal(paneId);
+    fitAndResizeTerminal(paneId, true);
+    requestAnimationFrame(() => {
+      if (!entry.disposed) {
+        fitAndResizeTerminal(paneId, true);
+      }
+    });
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!entry.disposed) {
+          try {
+            entry.term.clearTextureAtlas();
+          } catch {
+            // Ignore
+          }
+          fitAndResizeTerminal(paneId, true);
+        }
+      });
+    }
   });
 }
 
@@ -1008,6 +1157,8 @@ export function disposeTerminal(paneId: string): void {
   const entry = registry.get(paneId);
   if (!entry) return;
   entry.disposed = true;
+  window.clearTimeout(entry.nfcFlushTimer);
+  entry.nfcFlushTimer = undefined;
   entry.pendingSyncTimers.forEach((cancel) => cancel());
   entry.pendingSyncTimers = [];
   entry.disposeDataSub();

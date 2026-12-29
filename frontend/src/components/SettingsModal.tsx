@@ -22,6 +22,7 @@ import {
   SHORTCUT_ACTIONS,
   findShortcutConflict,
   keyboardEventToShortcut,
+  sanitizeShortcuts,
   validateShortcutsNoDuplicates,
 } from '../utils/keybindings';
 import { isMacPlatform } from '../utils/platform';
@@ -43,8 +44,10 @@ import type {
 } from '../types';
 import {
   FONT_SIZE_PRESETS,
+  buildEffectiveTerminalFontFamily,
   extractPrimaryFontName,
   formatFontFamilyValue,
+  measureFontCharacteristics,
   resolveFontDisplayName,
 } from '../utils/fontUtils';
 import {
@@ -390,11 +393,13 @@ const SettingInfoTip: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
+export const SettingsView: React.FC<{
+  onClose?: () => void;
+  standaloneWindow?: boolean;
+}> = ({ onClose, standaloneWindow = false }) => {
   const { t } = useI18n();
   const {
     transport,
-    requestCloseTab,
     settings,
     masterPasswordEnabled,
     masterKeyMode,
@@ -421,7 +426,10 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
   const [highlightedSettingId, setHighlightedSettingId] = useState<string | null>(
     null
   );
-  const [draft, setDraft] = useState<AppSettings>(settings);
+  const [draft, setDraft] = useState<AppSettings>(() => ({
+    ...settings,
+    shortcuts: sanitizeShortcuts(settings.shortcuts),
+  }));
 
   const highlightTimerRef = useRef<number | undefined>(undefined);
   const savedTimerRef = useRef<number | undefined>(undefined);
@@ -463,14 +471,17 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
 
   useEffect(() => {
     const snapshot = useAppStore.getState();
-    setDraft(snapshot.settings);
+    setDraft({
+      ...snapshot.settings,
+      shortcuts: sanitizeShortcuts(snapshot.settings.shortcuts),
+    });
     setUpdateResult(snapshot.availableUpdate);
     setKeybindCapturing(false);
     void loadSystemFonts();
     void transport
       .getAppVersion()
       .then(setAppVersion)
-      .catch(() => setAppVersion('0.11.0'));
+      .catch(() => setAppVersion('0.11.1'));
   }, [loadSystemFonts, transport, setKeybindCapturing]);
 
   useEffect(() => {
@@ -607,6 +618,40 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
       }))
       .sort((a, b) => a.label.localeCompare(b.label, locale));
   }, [systemFonts, currentFontName, draft.language]);
+
+  const currentNonAsciiFontName = useMemo(
+    () =>
+      draft.non_ascii_font_family
+        ? extractPrimaryFontName(draft.non_ascii_font_family)
+        : '',
+    [draft.non_ascii_font_family]
+  );
+
+  const currentNonAsciiFontDisplayLabel = useMemo(() => {
+    if (!currentNonAsciiFontName) return t('fieldNonAsciiFontAuto');
+    const match = fontComboOptions.find(
+      (opt) => opt.value.toLowerCase() === currentNonAsciiFontName.toLowerCase()
+    );
+    return match?.label ?? currentNonAsciiFontName;
+  }, [fontComboOptions, currentNonAsciiFontName, t]);
+
+  const previewFontFamily = useMemo(() => {
+    const metrics = measureFontCharacteristics(
+      draft.font_family,
+      draft.font_size || 14
+    );
+    const mac = isMacPlatform();
+    return buildEffectiveTerminalFontFamily(
+      draft.font_family,
+      draft.non_ascii_font_family,
+      true,
+      {
+        isMac: mac,
+        asciiIsProportional: metrics.isProportional,
+        useAsciiUnicodeRangeAlias: false,
+      }
+    );
+  }, [draft.font_family, draft.non_ascii_font_family, draft.font_size]);
 
   const currentFontDisplayLabel = useMemo(() => {
     const match = fontComboOptions.find(
@@ -882,7 +927,8 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
   };
 
   const saveAndClose = async () => {
-    const dupCheck = validateShortcutsNoDuplicates(draft.shortcuts);
+    const cleanShortcuts = sanitizeShortcuts(draft.shortcuts);
+    const dupCheck = validateShortcutsNoDuplicates(cleanShortcuts);
     if (!dupCheck.valid) {
       setActiveTab('keybindings');
       const meta = SHORTCUT_ACTIONS.find((a) => a.id === dupCheck.duplicateA);
@@ -894,6 +940,7 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
       );
       return;
     }
+    setKeybindError(null);
     const clampedFontSize = Math.min(
       48,
       Math.max(8, Number(draft.font_size) || 14)
@@ -910,10 +957,18 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
     setKeybindCapturing(false);
     await updateSettings({
       ...draft,
+      shortcuts: cleanShortcuts,
       font_size: clampedFontSize,
       line_height: clampedLineHeight,
       terminal_padding: clampedPadding,
     });
+    setDraft((prev) => ({
+      ...prev,
+      shortcuts: cleanShortcuts,
+      font_size: clampedFontSize,
+      line_height: clampedLineHeight,
+      terminal_padding: clampedPadding,
+    }));
     setSavedNotice(true);
     window.clearTimeout(savedTimerRef.current);
     savedTimerRef.current = window.setTimeout(() => setSavedNotice(false), 2000);
@@ -924,17 +979,19 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
   return (
     <div className="settings-tab-view" aria-label={t('settingsTitle')}>
       <div className="settings-tab-card">
-        <div className="modal-header settings-tab-header">
-          <span>{t('settingsTitle')}</span>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => requestCloseTab(tabId)}
-            aria-label={t('close')}
-          >
-            <X size={16} />
-          </button>
-        </div>
+        {!standaloneWindow && (
+          <div className="modal-header settings-tab-header">
+            <span>{t('settingsTitle')}</span>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => onClose?.()}
+              aria-label={t('close')}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
 
         <div className="obsidian-settings-layout">
           <aside className="obsidian-settings-sidebar">
@@ -1277,9 +1334,7 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
                     <div
                       className="font-sample-preview"
                       style={{
-                        fontFamily: draft.non_ascii_font_family
-                          ? `"${extractPrimaryFontName(draft.font_family)}", "${extractPrimaryFontName(draft.non_ascii_font_family)}", monospace`
-                          : draft.font_family,
+                        fontFamily: previewFontFamily,
                         fontSize: Math.min(
                           22,
                           Math.max(11, draft.font_size || 14)
@@ -1308,11 +1363,7 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
                           ...fontComboOptions,
                         ]}
                         value={draft.non_ascii_font_family || ''}
-                        displayLabel={
-                          draft.non_ascii_font_family
-                            ? extractPrimaryFontName(draft.non_ascii_font_family)
-                            : t('fieldNonAsciiFontAuto')
-                        }
+                        displayLabel={currentNonAsciiFontDisplayLabel}
                         onChange={(val) =>
                           setDraft({
                             ...draft,
@@ -1358,10 +1409,19 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
                     <div className="obsidian-setting-info">
                       <div className="obsidian-setting-name">{t('fieldCursorColor')}</div>
                     </div>
-                    <div className="obsidian-setting-control" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <div
+                      className="obsidian-setting-control"
+                      style={{
+                        width: 250,
+                        display: 'flex',
+                        gap: 6,
+                        alignItems: 'center',
+                      }}
+                    >
                       <input
                         type="color"
                         className="color-swatch-input"
+                        style={{ flexShrink: 0 }}
                         value={draft.cursor_color || previewPreset.xterm.cursor || '#7aa2f7'}
                         onChange={(e) =>
                           setDraft({ ...draft, cursor_color: e.target.value })
@@ -1369,7 +1429,13 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
                       />
                       <input
                         type="text"
-                        style={{ width: 88, fontSize: 12, fontFamily: 'monospace' }}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          width: 0,
+                          fontSize: 12,
+                          fontFamily: 'monospace',
+                        }}
                         placeholder={previewPreset.xterm.cursor}
                         value={draft.cursor_color || ''}
                         onChange={(e) =>
@@ -1379,7 +1445,12 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
                       <button
                         type="button"
                         className="btn-secondary"
-                        style={{ padding: '4px 8px', fontSize: 11 }}
+                        style={{
+                          padding: '4px 8px',
+                          fontSize: 11,
+                          flexShrink: 0,
+                          whiteSpace: 'nowrap',
+                        }}
                         onClick={() => setDraft({ ...draft, cursor_color: '' })}
                       >
                         {t('fieldCursorColorReset')}
@@ -1653,7 +1724,7 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
                         background: previewPreset.xterm.background,
                         color: previewPreset.xterm.foreground,
                         borderColor: previewPreset.ui.border,
-                        fontFamily: draft.font_family,
+                        fontFamily: previewFontFamily,
                         fontSize: Math.min(
                           18,
                           Math.max(11, draft.font_size || 14)
@@ -1950,25 +2021,27 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
                           <SettingInfoTip text={t('fieldSearchEngineDesc')} />
                         </div>
                       </div>
-                      <select
-                        value={
-                          SEARCH_ENGINE_PRESETS.some((p) => p.template === draft.search_engine_url)
-                            ? draft.search_engine_url
-                            : '__custom__'
-                        }
-                        onChange={(e) => {
-                          if (e.target.value !== '__custom__') {
-                            setDraft({ ...draft, search_engine_url: e.target.value });
+                      <div className="obsidian-setting-control">
+                        <select
+                          value={
+                            SEARCH_ENGINE_PRESETS.some((p) => p.template === draft.search_engine_url)
+                              ? draft.search_engine_url
+                              : '__custom__'
                           }
-                        }}
-                      >
-                        {SEARCH_ENGINE_PRESETS.map((p) => (
-                          <option key={p.id} value={p.template}>
-                            {p.label}
-                          </option>
-                        ))}
-                        <option value="__custom__">{t('fieldSearchEngineCustom')}</option>
-                      </select>
+                          onChange={(e) => {
+                            if (e.target.value !== '__custom__') {
+                              setDraft({ ...draft, search_engine_url: e.target.value });
+                            }
+                          }}
+                        >
+                          {SEARCH_ENGINE_PRESETS.map((p) => (
+                            <option key={p.id} value={p.template}>
+                              {p.label}
+                            </option>
+                          ))}
+                          <option value="__custom__">{t('fieldSearchEngineCustom')}</option>
+                        </select>
+                      </div>
                     </div>
                     <input
                       type="text"
@@ -2393,7 +2466,7 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
                       <div className="obsidian-setting-name">
                         {t('updateCurrentVersionLabel')}: v
                         {updateResult?.current_version ??
-                          (appVersion || '0.11.0')}
+                          (appVersion || '0.11.1')}
                       </div>
                     </div>
                     <button
@@ -2514,7 +2587,7 @@ export const SettingsView: React.FC<{ tabId: string }> = ({ tabId }) => {
             <button
               type="button"
               className="btn-secondary"
-              onClick={() => requestCloseTab(tabId)}
+              onClick={() => onClose?.()}
             >
               {t('close')}
             </button>

@@ -10,6 +10,8 @@ import {
   moveTabToGroup,
   removeTabFromWorkspace,
   reorderTabInGroup,
+  resolveCycledTabTarget,
+  splitGroupWithNewTab,
   splitGroupWithTab,
   splitTabIntoNewGroup,
 } from '../src/utils/workspaceTree.ts';
@@ -18,7 +20,8 @@ let seq = 0;
 const nextSplit = () => `split-${++seq}`;
 const nextGroup = () => `grp-${++seq}`;
 
-test('single session cannot be split by dragging tab or bookmark to edge', () => {
+test('single session cannot split itself, but dragging a bookmark to edge splits into 2 groups', () => {
+  seq = 0;
   const root = {
     type: 'group',
     id: 'g1',
@@ -32,7 +35,11 @@ test('single session cannot be split by dragging tab or bookmark to edge', () =>
   );
   assert.equal(
     canDropOnGroup(root, 'g1', 'left', { kind: 'bookmark', count: 1 }).allowed,
-    false
+    true
+  );
+  assert.equal(
+    canDropOnGroup(root, 'g1', 'right', { kind: 'bookmark', count: 1 }).allowed,
+    true
   );
   assert.equal(
     canDropOnGroup(root, 'g1', 'center', { kind: 'bookmark', count: 1 }).allowed,
@@ -40,6 +47,21 @@ test('single session cannot be split by dragging tab or bookmark to edge', () =>
   );
   const unchanged = splitGroupWithTab(root, 't1', 'g1', 'right', nextSplit, nextGroup);
   assert.equal(unchanged.type, 'group');
+
+  const splitRes = splitGroupWithNewTab(
+    root,
+    { id: 't2', title: 'ssh2' },
+    'g1',
+    'right',
+    nextSplit,
+    nextGroup
+  );
+  assert.equal(splitRes.tree.type, 'split');
+  assert.equal(splitRes.tree.direction, 'horizontal');
+  assert.deepEqual(
+    collectGroups(splitRes.tree).map((g) => g.tabs.map((t) => t.title)),
+    [['test1'], ['ssh2']]
+  );
 });
 
 test('dragging test2 from | test1, test2 | to right splits into | test1 | test2 |', () => {
@@ -110,4 +132,62 @@ test('splitTabIntoNewGroup and closeGroupFromWorkspace manage multi-tab groups c
   const remaining = closeGroupFromWorkspace(split, groups[1].id);
   assert.equal(remaining.type, 'group');
   assert.equal(remaining.id, 'g1');
+});
+
+test('resolveCycledTabTarget cycles forward and backward across single and split groups', () => {
+  const singleGroup = {
+    type: 'group',
+    id: 'g1',
+    tabs: [
+      { id: 't1', title: 'one' },
+      { id: 't2', title: 'two' },
+      { id: 't3', title: 'three' },
+    ],
+    activeTabId: 't1',
+  };
+  assert.equal(resolveCycledTabTarget(singleGroup, 't1', 1)?.tab.id, 't2');
+  assert.equal(resolveCycledTabTarget(singleGroup, 't3', 1)?.tab.id, 't1');
+  assert.equal(resolveCycledTabTarget(singleGroup, 't1', -1)?.tab.id, 't3');
+
+  const splitTree = {
+    type: 'split',
+    id: 's1',
+    direction: 'horizontal',
+    ratio: 0.5,
+    first: {
+      type: 'group',
+      id: 'g1',
+      tabs: [
+        { id: 't1', title: 'one' },
+        { id: 't2', title: 'two' },
+      ],
+      activeTabId: 't2',
+    },
+    second: {
+      type: 'group',
+      id: 'g2',
+      tabs: [{ id: 't3', title: 'three' }],
+      activeTabId: 't3',
+    },
+  };
+  assert.deepEqual(resolveCycledTabTarget(splitTree, 't2', 1), {
+    groupId: 'g2',
+    tab: { id: 't3', title: 'three' },
+  });
+  assert.deepEqual(resolveCycledTabTarget(splitTree, 't3', 1), {
+    groupId: 'g1',
+    tab: { id: 't1', title: 'one' },
+  });
+  assert.deepEqual(resolveCycledTabTarget(splitTree, 't1', -1), {
+    groupId: 'g2',
+    tab: { id: 't3', title: 'three' },
+  });
+
+  const solo = {
+    type: 'group',
+    id: 'g1',
+    tabs: [{ id: 't1', title: 'only' }],
+    activeTabId: 't1',
+  };
+  assert.equal(resolveCycledTabTarget(solo, 't1', 1), null);
 });

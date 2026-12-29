@@ -311,6 +311,16 @@ export class DemoPreviewTransport implements AppTransport {
       'width=980,height=640'
     );
   }
+  async openSettingsWindow(): Promise<void> {
+    const qs = window.location.search.includes('preview=demo')
+      ? '?mode=settings&preview=demo'
+      : '?mode=settings';
+    window.open(
+      `${window.location.pathname}${qs}`,
+      'ptyloom-settings',
+      'width=940,height=680'
+    );
+  }
   async connectBookmarksFromWindow(): Promise<void> {}
   async exportBookmarks(includeSecrets: boolean): Promise<BookmarkExportBundle> {
     if (includeSecrets && this.masterKeyMode === 'vault') {
@@ -393,13 +403,6 @@ export class DemoPreviewTransport implements AppTransport {
   }
   async writeSessionDelayed(): Promise<void> {}
   async cancelDelayedWrite(): Promise<void> {}
-  async modemSendFiles(): Promise<number> {
-    return 0;
-  }
-  async modemReceiveFiles(): Promise<number> {
-    return 0;
-  }
-  async modemCancel(): Promise<void> {}
   async getSftpLastLocalDir(sessionKey: string): Promise<string | null> {
     const key = sessionKey.trim();
     if (!key) return null;
@@ -694,7 +697,7 @@ export class DemoPreviewTransport implements AppTransport {
     return '';
   }
   async getAppVersion(): Promise<string> {
-    return '0.11.0';
+    return '0.11.1';
   }
   async openExternalUrl(url: string): Promise<void> {
     window.open(url, '_blank', 'noopener,noreferrer');

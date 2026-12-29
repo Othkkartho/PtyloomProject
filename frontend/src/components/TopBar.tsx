@@ -15,10 +15,10 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  Palette,
   Plus,
   RotateCcw,
   Search,
-  Send,
   Settings,
   SquarePlus,
   Trash2,
@@ -48,7 +48,7 @@ import {
 } from '../utils/terminalRegistry';
 
 type TopMenuId = 'file' | 'edit' | 'view' | 'tools' | 'help';
-type ToolbarDropdownId = 'sessions' | 'sftp' | 'encoding' | 'appearance' | null;
+type ToolbarDropdownId = 'sessions' | 'sftp' | 'encoding' | 'font' | 'theme' | null;
 
 const LayoutLeftIcon: React.FC<{ active: boolean }> = ({ active }) => (
   <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -115,7 +115,6 @@ export const TopBar: React.FC = () => {
     openQuickSshModal,
     openSftpForActiveSession,
     openSaveBookmarkFromPane,
-    openModemModal,
     openBookmarkTransfer,
     disconnectActiveSession,
     reconnectActiveSession,
@@ -436,20 +435,6 @@ export const TopBar: React.FC = () => {
         },
         { kind: 'sep' },
         {
-          label: t('ctxModemTransfer'),
-          icon: <Send size={13} />,
-          disabled: !activePane || activePane.sessionId === null,
-          onSelect: () => {
-            if (activePane?.sessionId !== null && activePane?.sessionId !== undefined) {
-              openModemModal({
-                sessionId: activePane.sessionId,
-                protocol: 'zmodem',
-                direction: 'send',
-              });
-            }
-          },
-        },
-        {
           label: t('menuImportExportBookmarks'),
           onSelect: () => openBookmarkTransfer('export'),
         },
@@ -642,24 +627,6 @@ export const TopBar: React.FC = () => {
                 <button
                   type="button"
                   className="menubar-item"
-                  disabled={!activePane || activePane.sessionId === null}
-                  onClick={() => {
-                    setToolbarDropdown(null);
-                    if (activePane?.sessionId !== null && activePane?.sessionId !== undefined) {
-                      openModemModal({
-                        sessionId: activePane.sessionId,
-                        protocol: 'zmodem',
-                        direction: 'send',
-                      });
-                    }
-                  }}
-                >
-                  <span className="menubar-item-icon"><Send size={13} /></span>
-                  <span className="menubar-item-label">{t('ctxModemTransfer')}</span>
-                </button>
-                <button
-                  type="button"
-                  className="menubar-item"
                   disabled={!activePane}
                   onClick={() => {
                     setToolbarDropdown(null);
@@ -728,20 +695,20 @@ export const TopBar: React.FC = () => {
           </div>
         );
       }
-      case 'appearance':
+      case 'font':
         return (
           <div className="tb-split-wrap">
             <button
               type="button"
-              className={`tb-btn tb-btn-combo tb-btn-aa ${toolbarDropdown === 'appearance' ? 'is-open' : ''}`}
-              onClick={() => toggleDropdown('appearance')}
-              title={t('toolbarBtnAppearance')}
-              aria-label={t('toolbarBtnAppearance')}
+              className={`tb-btn tb-btn-combo tb-btn-aa ${toolbarDropdown === 'font' ? 'is-open' : ''}`}
+              onClick={() => toggleDropdown('font')}
+              title={t('toolbarBtnFont')}
+              aria-label={t('toolbarBtnFont')}
             >
               <span>Aa</span>
               <ChevronDown size={11} />
             </button>
-            {toolbarDropdown === 'appearance' && (
+            {toolbarDropdown === 'font' && (
               <div className="menubar-dropdown toolbar-dropdown">
                 <div className="toolbar-aa-font-row">
                   <button
@@ -771,6 +738,36 @@ export const TopBar: React.FC = () => {
                   </button>
                 </div>
                 <div className="menubar-sep" />
+                <button
+                  type="button"
+                  className="menubar-item"
+                  onClick={() => {
+                    setToolbarDropdown(null);
+                    setSettingsOpen(true);
+                  }}
+                >
+                  <span className="menubar-item-icon"><Settings size={13} /></span>
+                  <span className="menubar-item-label">{t('menuOpenAllSettings')}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      case 'theme':
+        return (
+          <div className="tb-split-wrap">
+            <button
+              type="button"
+              className={`tb-btn tb-btn-combo ${toolbarDropdown === 'theme' ? 'is-open' : ''}`}
+              onClick={() => toggleDropdown('theme')}
+              title={t('toolbarBtnTheme')}
+              aria-label={t('toolbarBtnTheme')}
+            >
+              <Palette size={15} />
+              <ChevronDown size={11} />
+            </button>
+            {toolbarDropdown === 'theme' && (
+              <div className="menubar-dropdown toolbar-dropdown">
                 {THEME_PRESETS.slice(0, 6).map((preset) => (
                   <button
                     key={preset.id}
@@ -787,6 +784,27 @@ export const TopBar: React.FC = () => {
                     <span className="menubar-item-label">{preset.name}</span>
                   </button>
                 ))}
+                {(settings.custom_themes ?? []).length > 0 && (
+                  <>
+                    <div className="menubar-sep" />
+                    {(settings.custom_themes ?? []).map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        className="menubar-item"
+                        onClick={() => {
+                          setToolbarDropdown(null);
+                          void updateSettings({ ...settings, theme: tpl.id });
+                        }}
+                      >
+                        <span className="menubar-item-icon">
+                          {settings.theme === tpl.id ? <Check size={13} /> : null}
+                        </span>
+                        <span className="menubar-item-label">{tpl.name}</span>
+                      </button>
+                    ))}
+                  </>
+                )}
                 <div className="menubar-sep" />
                 <button
                   type="button"
@@ -938,7 +956,8 @@ export const TopBar: React.FC = () => {
           <span className="toolbar-sep" aria-hidden="true" />
           {renderToolbarItem('search')}
           {renderToolbarItem('encoding')}
-          {renderToolbarItem('appearance')}
+          {renderToolbarItem('font')}
+          {renderToolbarItem('theme')}
         </div>
         <div className="app-toolbar-right">
           {renderToolbarItem('layout_toggles')}

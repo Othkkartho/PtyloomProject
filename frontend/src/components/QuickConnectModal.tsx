@@ -327,16 +327,18 @@ export const QuickConnectModal: React.FC<QuickConnectModalProps> = ({
     let savedBookmarkObj: Bookmark | null = null;
 
     if (saveToBookmarks) {
+      const targetFolderId = folderId || null;
       const isDuplicateName = bookmarkTree.bookmarks.some(
-        (b) => b.name.trim() === displayName && b.id !== editingBookmark?.id
+        (b) =>
+          (b.folder_id ?? null) === targetFolderId &&
+          b.name.trim() === displayName &&
+          b.id !== editingBookmark?.id
       );
       if (isDuplicateName) {
         setActiveSection('connection');
         setErrorMessage(t('errDuplicateSessionName', { name: displayName }));
         return;
       }
-
-      const targetFolderId = folderId || null;
       const defaultOrder =
         editingBookmark?.sort_order ??
         bookmarkTree.bookmarks.filter(

@@ -43,6 +43,22 @@ impl PtyBackend {
         let mut cmd = CommandBuilder::new(&target_shell);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        #[cfg(unix)]
+        {
+            let has_utf8_locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|key| {
+                std::env::var(key)
+                    .map(|val| {
+                        let lower = val.to_ascii_lowercase();
+                        lower.contains("utf-8") || lower.contains("utf8")
+                    })
+                    .unwrap_or(false)
+            });
+            if !has_utf8_locale {
+                cmd.env("LANG", "en_US.UTF-8");
+                #[cfg(target_os = "macos")]
+                cmd.env("LC_CTYPE", "UTF-8");
+            }
+        }
         if let Some(dir) = cwd.filter(|d| !d.trim().is_empty()) {
             cmd.cwd(dir);
         }

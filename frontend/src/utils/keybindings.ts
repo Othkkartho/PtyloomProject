@@ -28,9 +28,68 @@ export const SHORTCUT_ACTIONS: ShortcutActionMeta[] = [
   { id: 'font_size_reset', labelKey: 'shortcutFontSizeReset', defaultBinding: 'Ctrl+0' },
 ];
 
+export const KNOWN_SHORTCUT_IDS = new Set(SHORTCUT_ACTIONS.map((a) => a.id));
+
 export const DEFAULT_SHORTCUTS_MAP: Record<string, string> = Object.fromEntries(
   SHORTCUT_ACTIONS.map((a) => [a.id, a.defaultBinding])
 );
+
+/**
+ * Migrates renamed legacy shortcut IDs (e.g. `toggle_sftp` -> `open_sftp`),
+ * removes obsolete/unknown IDs (e.g. `toggle_open_sessions`), preserves
+ * explicitly cleared empty bindings (`""`), and fills missing default IDs
+ * without introducing duplicate collisions.
+ */
+export function sanitizeShortcuts(
+  raw?: Record<string, string> | null
+): Record<string, string> {
+  const source: Record<string, string> = {};
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === 'string') {
+        source[k] = v;
+      }
+    }
+  }
+
+  // Legacy rename: `toggle_sftp` -> `open_sftp`.
+  if (Object.prototype.hasOwnProperty.call(source, 'toggle_sftp')) {
+    const legacy = source.toggle_sftp;
+    const hasOpen =
+      Object.prototype.hasOwnProperty.call(source, 'open_sftp') &&
+      source.open_sftp.trim().length > 0;
+    if (!hasOpen && legacy.trim().length > 0) {
+      source.open_sftp = legacy;
+    }
+    delete source.toggle_sftp;
+  }
+
+  const out: Record<string, string> = {};
+  const used = new Set<string>();
+
+  for (const action of SHORTCUT_ACTIONS) {
+    if (Object.prototype.hasOwnProperty.call(source, action.id)) {
+      const val = source[action.id];
+      out[action.id] = val;
+      const canon = normalizeShortcut(val).toLowerCase();
+      if (canon) used.add(canon);
+    }
+  }
+
+  for (const action of SHORTCUT_ACTIONS) {
+    if (!Object.prototype.hasOwnProperty.call(out, action.id)) {
+      const canon = normalizeShortcut(action.defaultBinding).toLowerCase();
+      if (!canon || used.has(canon)) {
+        out[action.id] = '';
+      } else {
+        used.add(canon);
+        out[action.id] = action.defaultBinding;
+      }
+    }
+  }
+
+  return out;
+}
 
 const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'OS']);
 
@@ -180,7 +239,7 @@ export function findShortcutConflict(
   const canon = normalizeShortcut(candidateBinding).toLowerCase();
   if (!canon) return null;
   for (const [id, existing] of Object.entries(shortcuts)) {
-    if (id === actionId) continue;
+    if (id === actionId || !KNOWN_SHORTCUT_IDS.has(id)) continue;
     if (normalizeShortcut(existing).toLowerCase() === canon) {
       return id;
     }
