@@ -8,6 +8,16 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.11.2] - 2026-12-29
+
+### Fixed
+- **macOS WKWebView Korean IME Breakdown (`macWebKitIme.ts`, `terminalRegistry.ts`, `app.css`)**:
+  - Added a dedicated macOS WebKit Korean IME compatibility handler intercepting `insertText` / `insertReplacementText` / `composition*` / `deleteContentBackward` with a cursor-aligned preedit overlay to prevent split jamo (`ㄴㅓㅇ...`) and dropped vowels caused by WebKit Bug #274700 / xterm.js #6284.
+- **macOS Korean Font Spacing, CoreText Priority & Terminal Font Refresh (`fonts.rs`, `fontUtils.ts`, `terminalRegistry.ts`)**:
+  - Seeded macOS CoreText family discovery (`CTFontManagerCopyAvailableFontFamilyNames`) ahead of disk scanning so CSS family names are authoritative, added known proportional macOS/Windows CJK font detection (`Apple SD Gothic Neo`, `AppleGothic`, `AppleMyungjo`, `NanumGothic`, etc.) + DOM-based width measurement so English spacing is always anchored cleanly (`"Menlo", "Monaco"` / `"Cascadia Mono", "Consolas"`), forced full font preload + cache reset + `fontFamily` remeasure + WebGL/terminal texture atlas clear + `refresh()` when fonts finish loading or tabs re-attach, and cleared stale `webglAddon` references on context loss.
+- **macOS Shell `Ctrl+<key>` Conflict (`keybindings.ts`, `keybindings.test.mjs`)**:
+  - Reserved `Ctrl+<key>` (except `Ctrl+Tab` / `Ctrl+Shift+Tab`) for Unix shell control sequences on macOS by requiring `Cmd` (`metaKey`) for app shortcuts mapped from `Ctrl+...`.
+
 ## [0.11.1] - 2026-12-28
 
 ### Changed

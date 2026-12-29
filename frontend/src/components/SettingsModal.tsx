@@ -481,7 +481,7 @@ export const SettingsView: React.FC<{
     void transport
       .getAppVersion()
       .then(setAppVersion)
-      .catch(() => setAppVersion('0.11.1'));
+      .catch(() => setAppVersion('0.11.2'));
   }, [loadSystemFonts, transport, setKeybindCapturing]);
 
   useEffect(() => {
@@ -2466,7 +2466,7 @@ export const SettingsView: React.FC<{
                       <div className="obsidian-setting-name">
                         {t('updateCurrentVersionLabel')}: v
                         {updateResult?.current_version ??
-                          (appVersion || '0.11.1')}
+                          (appVersion || '0.11.2')}
                       </div>
                     </div>
                     <button

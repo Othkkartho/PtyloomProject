@@ -35,6 +35,24 @@ test('keyboardEventToShortcut and matchesShortcut handle combos on Windows and m
     matchesShortcut({ key: 'k', ctrlKey: false, metaKey: true, altKey: false, shiftKey: true }, 'Ctrl+Shift+K', true),
     true
   );
+  // On macOS, Ctrl+<letter> passes through to shell instead of matching Cmd shortcuts
+  assert.equal(
+    matchesShortcut({ key: 'w', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }, 'Ctrl+W', true),
+    false
+  );
+  assert.equal(
+    matchesShortcut({ key: 'w', ctrlKey: false, metaKey: true, altKey: false, shiftKey: false }, 'Ctrl+W', true),
+    true
+  );
+  // Ctrl+Tab remains Ctrl+Tab on macOS
+  assert.equal(
+    matchesShortcut({ key: 'Tab', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }, 'Ctrl+Tab', true),
+    true
+  );
+  assert.equal(
+    matchesShortcut({ key: 'Tab', ctrlKey: false, metaKey: true, altKey: false, shiftKey: false }, 'Ctrl+Tab', true),
+    false
+  );
 });
 
 test('findShortcutConflict and validateShortcutsNoDuplicates reject collisions and ignore blanks', () => {
