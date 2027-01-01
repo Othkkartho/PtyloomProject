@@ -15,6 +15,11 @@ on:
 permissions:
   contents: write
 
+env:
+  QT_VERSION: 6.10.3
+  # Qt WebEngine links QtPositioning, so CMake cannot find it without that module.
+  QT_MODULES: qtwebengine qtwebchannel qtpositioning
+
 jobs:
   prepare:
     name: Determine Release Version
@@ -51,22 +56,27 @@ jobs:
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
+  # There is no Windows arm64 package: aqtinstall 3.3 (behind install-qt-action) cannot install
+  # qtwebengine 6.10.3 for win64_msvc2022_arm64_cross_compiled. windows-x86_64 ships .zip and .msi.
   build-assets:
-    name: Build Portable Archives (${{ matrix.target_name }})
+    name: Build Release Packages (${{ matrix.target_name }})
     needs: prepare
     if: needs.prepare.outputs.should_release == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
             target_name: windows-x86_64
-          - os: windows-11-arm
-            target_name: windows-arm64
+            qt_arch: win64_msvc2022_64
           - os: macos-latest
             target_name: macos-universal
+            qt_arch: clang_64
+    env:
+      # Oldest macOS supported by Qt 6.10. Rust, CMake and Info.plist must agree on it.
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -87,68 +97,70 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      - name: Build release binary and MSI installer (Windows x86_64)
-        if: matrix.target_name == 'windows-x86_64'
-        working-directory: apps/desktop
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Qt (LGPLv3)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ matrix.qt_arch }}
+          modules: ${{ env.QT_MODULES }}
+
+      - name: Build Rust bridge and uninstaller (Windows)
+        if: runner.os == 'Windows'
+        run: cargo build --release -p ptyloom-bridge -p ptyloom-uninstaller
+
+      - name: Build desktop host (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          node ../../frontend/node_modules/@tauri-apps/cli/tauri.js build --bundles msi --verbose
+          # Name cl explicitly: the runner also has MinGW on PATH.
+          cmake -S apps/desktop -B build/desktop -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_CXX_COMPILER=cl `
+            "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build release binary (Windows arm64)
-        if: matrix.target_name == 'windows-arm64'
-        run: cargo build --release -p ptyloom-desktop
-
-      - name: Build uninstaller binary (Windows)
+      - name: Stage application with Qt runtime (Windows)
         if: runner.os == 'Windows'
-        run: cargo build --release -p ptyloom-uninstaller
-
-      - name: Build MSI installer (Windows arm64 via WiX v5)
-        if: matrix.target_name == 'windows-arm64'
         shell: pwsh
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET: ${{ matrix.target_name }}
         run: |
-          dotnet tool install --global wix --version 5.*
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
-          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
-          wix build scripts/windows-msi/Ptyloom.wxs `
-            -arch arm64 `
-            -d "Version=$env:VERSION.0" `
-            -d "ExePath=target/release/ptyloom-desktop.exe" `
-            -d "IconPath=apps/desktop/src-tauri/icons/icon.ico" `
-            -o "artifacts/ptyloom-v$($env:VERSION)-windows-arm64.msi"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & scripts/windows-msi/set-msi-summary.ps1 -MsiPath "artifacts/ptyloom-v$($env:VERSION)-windows-arm64.msi"
+          $stage = "staging/ptyloom-v$($env:VERSION)-$($env:TARGET)"
+          New-Item -ItemType Directory -Force -Path "$stage/resources", "artifacts" | Out-Null
+          Copy-Item "build/desktop/ptyloom-desktop.exe" "$stage/ptyloom.exe"
+          Copy-Item "target/release/uninstaller.exe" "$stage/uninstaller.exe"
+          Copy-Item "frontend/dist" "$stage/resources/dist" -Recurse
+          Copy-Item "README.md", "LICENSE", "LGPL-3.0.txt", "THIRD_PARTY_LICENSES.txt" "$stage/"
+
+          windeployqt --release --no-translations --no-compiler-runtime "$stage/ptyloom.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Add macOS Universal Rust targets
-        if: runner.os == 'macOS'
-        shell: bash
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          # windeployqt can only add the VC++ redistributable installer. Ship the runtime DLLs
+          # instead, so that the app starts on a PC without the redistributable.
+          $crt = Get-ChildItem "$env:VCToolsRedistDir/x64" -Directory -Filter "Microsoft.VC*.CRT" |
+            Select-Object -First 1
+          if (-not $crt) { throw "VC++ runtime not found under $env:VCToolsRedistDir" }
+          Copy-Item "$($crt.FullName)/*.dll" "$stage/"
 
-      - name: Build macOS Universal binaries
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          cargo build --release --target aarch64-apple-darwin -p ptyloom-desktop
-          cargo build --release --target x86_64-apple-darwin -p ptyloom-desktop
-          cargo build --release --target aarch64-apple-darwin -p ptyloom-uninstaller
-          cargo build --release --target x86_64-apple-darwin -p ptyloom-uninstaller
-          mkdir -p target/universal-release
-          lipo -create \
-            target/aarch64-apple-darwin/release/ptyloom-desktop \
-            target/x86_64-apple-darwin/release/ptyloom-desktop \
-            -output target/universal-release/ptyloom-desktop
-          lipo -create \
-            target/aarch64-apple-darwin/release/uninstaller \
-            target/x86_64-apple-darwin/release/uninstaller \
-            -output target/universal-release/uninstaller
-          lipo -info target/universal-release/ptyloom-desktop
-          lipo -info target/universal-release/uninstaller
+          $required = @(
+            "ptyloom.exe", "Qt6Core.dll", "Qt6WebEngineCore.dll", "QtWebEngineProcess.exe",
+            "platforms/qwindows.dll", "resources/icudtl.dat", "resources/qtwebengine_resources.pak",
+            "translations/qtwebengine_locales/en-US.pak", "resources/dist/index.html",
+            "msvcp140.dll", "vcruntime140.dll"
+          )
+          $missing = $required | Where-Object { -not (Test-Path "$stage/$_") }
+          if ($missing) { throw "Missing from the package: $($missing -join ', ')" }
 
-      - name: Package Windows zip and MSI assets
+      - name: Package zip and MSI (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -156,22 +168,50 @@ jobs:
           TARGET: ${{ matrix.target_name }}
         run: |
           $pkg = "ptyloom-v$($env:VERSION)-$($env:TARGET)"
-          $stage = "staging/$pkg"
-          New-Item -ItemType Directory -Force -Path $stage, "artifacts" | Out-Null
-          Copy-Item "target/release/ptyloom-desktop.exe" "$stage/ptyloom.exe"
-          Copy-Item "target/release/uninstaller.exe" "$stage/uninstaller.exe"
-          Copy-Item "README.md", "LICENSE" "$stage/"
-          Compress-Archive -Path $stage -DestinationPath "artifacts/$pkg.zip" -Force
+          Compress-Archive -Path "staging/$pkg" -DestinationPath "artifacts/$pkg.zip" -Force
 
-          if ($env:TARGET -eq 'windows-x86_64') {
-            $msi = Get-ChildItem -Path "target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
-            if (-not $msi) {
-              throw "Expected .msi installer under target/release/bundle/msi"
-            }
-            Copy-Item $msi.FullName -Destination "artifacts/$pkg.msi" -Force
-            & scripts/windows-msi/set-msi-summary.ps1 -MsiPath "artifacts/$pkg.msi"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          dotnet tool install --global wix --version 5.*
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          # WiX resolves relative <Files> paths against the .wxs file, so pass an absolute one.
+          $stage = (Resolve-Path "staging/$pkg").Path
+          wix build scripts/windows-msi/Ptyloom.wxs `
+            -arch x64 `
+            -d "Version=$env:VERSION.0" `
+            -d "StageDir=$stage" `
+            -d "IconPath=apps/desktop/icons/icon.ico" `
+            -o "artifacts/$pkg.msi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & scripts/windows-msi/set-msi-summary.ps1 -MsiPath "artifacts/$pkg.msi"
+
+      - name: Build universal Rust bridge and uninstaller (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --target "$target" -p ptyloom-bridge -p ptyloom-uninstaller
+          done
+          mkdir -p target/universal-release
+          for file in libptyloom_bridge.a uninstaller; do
+            lipo -create \
+              "target/aarch64-apple-darwin/release/$file" \
+              "target/x86_64-apple-darwin/release/$file" \
+              -output "target/universal-release/$file"
+            lipo -info "target/universal-release/$file"
+          done
+
+      - name: Build universal desktop host (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cmake -S apps/desktop -B build/desktop -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DPTYLOOM_BRIDGE_LIB_DIR="$GITHUB_WORKSPACE/target/universal-release"
+          cmake --build build/desktop
+          lipo build/desktop/ptyloom-desktop -verify_arch arm64 x86_64
 
       - name: Package macOS Universal .app DMG
         if: runner.os == 'macOS'
@@ -185,15 +225,16 @@ jobs:
           APP="${STAGE}/Ptyloom Terminal.app"
           rm -rf "${STAGE}"
           mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources" artifacts
-          cp target/universal-release/ptyloom-desktop "${APP}/Contents/MacOS/ptyloom-desktop"
+          cp build/desktop/ptyloom-desktop "${APP}/Contents/MacOS/ptyloom-desktop"
           chmod +x "${APP}/Contents/MacOS/ptyloom-desktop"
+          cp -R frontend/dist "${APP}/Contents/Resources/dist"
           cp target/universal-release/uninstaller "${STAGE}/uninstaller"
           chmod +x "${STAGE}/uninstaller"
 
           ICONSET="staging/AppIcon.iconset"
           rm -rf "${ICONSET}"
           mkdir -p "${ICONSET}"
-          SRC_ICON="apps/desktop/src-tauri/icons/icon-1024.png"
+          SRC_ICON="apps/desktop/icons/icon-1024.png"
           sips -z 16 16     "${SRC_ICON}" --out "${ICONSET}/icon_16x16.png" >/dev/null
           sips -z 32 32     "${SRC_ICON}" --out "${ICONSET}/icon_16x16@2x.png" >/dev/null
           sips -z 32 32     "${SRC_ICON}" --out "${ICONSET}/icon_32x32.png" >/dev/null
@@ -226,17 +267,50 @@ jobs:
               <string>arm64</string>
               <string>x86_64</string>
             </array>
-            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>
             <key>NSHighResolutionCapable</key><true/>
+            <key>NSPrincipalClass</key><string>NSApplication</string>
           </dict>
           </plist>
           PLIST
           printf 'APPL????' > "${APP}/Contents/PkgInfo"
-          cp README.md LICENSE "${STAGE}/"
+          cp README.md LICENSE LGPL-3.0.txt THIRD_PARTY_LICENSES.txt "${STAGE}/"
+
+          macdeployqt "${APP}" -verbose=1
+          WEBENGINE="${APP}/Contents/Frameworks/QtWebEngineCore.framework"
+          HELPER="${WEBENGINE}/Versions/A/Helpers/QtWebEngineProcess.app"
+          test -x "${HELPER}/Contents/MacOS/QtWebEngineProcess"
+          test -s "${WEBENGINE}/Versions/A/Resources/qtwebengine_resources.pak"
+          test -s "${APP}/Contents/PlugIns/platforms/libqcocoa.dylib"
+
+          # V8 needs JIT memory, and ad-hoc signatures have no team ID for library validation.
+          ENTITLEMENTS="staging/entitlements.plist"
+          cat > "${ENTITLEMENTS}" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.cs.allow-jit</key><true/>
+            <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+            <key>com.apple.security.cs.disable-library-validation</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          plutil -lint "${ENTITLEMENTS}" "${APP}/Contents/Info.plist"
+
+          # Sign from the inside out: every signature seals the code nested in its bundle.
           xattr -cr "${STAGE}"
-          codesign --force --deep --sign - --identifier "dev.ptyloom.terminal" "${APP}"
+          find "${APP}/Contents/Frameworks" "${APP}/Contents/PlugIns" -type f -name '*.dylib' \
+            -exec codesign --force --sign - {} +
+          codesign --force --sign - --entitlements "${ENTITLEMENTS}" "${HELPER}"
+          for framework in "${APP}/Contents/Frameworks/"*.framework; do
+            codesign --force --sign - "${framework}"
+          done
+          codesign --force --sign - --identifier "dev.ptyloom.terminal" \
+            --entitlements "${ENTITLEMENTS}" "${APP}"
           codesign --force --sign - "${STAGE}/uninstaller"
           codesign --verify --deep --strict --verbose=2 "${APP}"
+
           COPYFILE_DISABLE=1 tar -czf "artifacts/${PKG}.tar.gz" -C staging "${PKG}"
           ln -s /Applications "${STAGE}/Applications"
           hdiutil create \
@@ -245,7 +319,7 @@ jobs:
             -ov -format UDZO \
             "artifacts/${PKG}.dmg"
 
-      - name: Upload portable archives
+      - name: Upload release packages
         uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target_name }}
@@ -285,9 +359,14 @@ jobs:
               "---",
               "",
               "## 실행 방법",
-              "- **Windows (`x86_64`)**: 설치형 `ptyloom-" + tag + "-windows-x86_64.msi` (Microsoft Store MSIX 변환 호환) 또는 포터블 `ptyloom-" + tag + "-windows-x86_64.zip` (`ptyloom.exe`, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
-              "- **Windows (`arm64`)**: 설치형 `ptyloom-" + tag + "-windows-arm64.msi` (Microsoft Store MSIX 변환 호환) 또는 포터블 `ptyloom-" + tag + "-windows-arm64.zip` (`ptyloom.exe`, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
-              "- **macOS Universal (`arm64` + `x86_64`, Apple Silicon & Intel)**: 설치형 `ptyloom-" + tag + "-macos-universal.dmg`를 열어 `Ptyloom Terminal.app`을 Applications로 드래그하여 실행하거나, 자동 업데이트용 아카이브 `ptyloom-" + tag + "-macos-universal.tar.gz` 사용 (Ad-hoc 서명 적용 — 최초 실행 시 경고가 뜨면 **시스템 설정 → 개인정보 보호 및 보안 → \"확인 없이 열기\"**로 실행 허용, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)"
+              "- **Windows (`x86_64`)**: 설치형 `ptyloom-" + tag + "-windows-x86_64.msi` (Microsoft Store MSIX 변환 호환) 또는 포터블 `ptyloom-" + tag + "-windows-x86_64.zip` (압축을 모두 푼 뒤 `ptyloom.exe` 실행, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
+              "- **Windows (`arm64`)**: 이번 버전부터 arm64 전용 빌드를 제공하지 않습니다. Windows 11 on Arm에서는 `windows-x86_64` 패키지를 x64 에뮬레이션으로 사용하세요.",
+              "- **macOS Universal (`arm64` + `x86_64`, Apple Silicon & Intel, macOS 13 이상)**: 설치형 `ptyloom-" + tag + "-macos-universal.dmg`를 열어 `Ptyloom Terminal.app`을 Applications로 드래그하여 실행하거나, 자동 업데이트용 아카이브 `ptyloom-" + tag + "-macos-universal.tar.gz` 사용 (Ad-hoc 서명 적용 — 최초 실행 시 경고가 뜨면 **시스템 설정 → 개인정보 보호 및 보안 → \"확인 없이 열기\"**로 실행 허용, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)",
+              "",
+              "## 오픈소스 라이선스",
+              "- 모든 패키지는 **Qt " + process.env.QT_VERSION + "** 공유 라이브러리를 **LGPLv3** 조건으로 동적 링크해 포함합니다. 포함된 Qt 라이브러리는 인터페이스가 호환되는 직접 빌드한 버전으로 교체할 수 있습니다.",
+              "- 라이선스 전문과 교체 방법은 패키지의 `LGPL-3.0.txt`, `THIRD_PARTY_LICENSES.txt` 또는 앱의 **도움말 → 소프트웨어 정보 → 오픈소스 라이선스**에서 확인할 수 있습니다.",
+              "- Qt 소스 코드: https://download.qt.io/official_releases/qt/6.10/" + process.env.QT_VERSION + "/"
             ].join("\n");
             fs.writeFileSync("release-notes.md", section + "\n" + usage + "\n");
           '

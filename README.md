@@ -1,14 +1,14 @@
-# Ptyloom — Multi-Protocol Desktop Terminal Emulator & Session Manager (`v0.10.3`)
+# Ptyloom — Multi-Protocol Desktop Terminal Emulator & Session Manager (`v0.12.0`)
 
 > Language: **English (Default)** | [한국어 (Korean)](README.ko.md)
 
-Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator and session manager powered by a **Rust** core engine (`tokio`, `portable-pty`, `russh`, `russh-sftp`, `suppaftp`) and **Tauri v2** desktop shell.
+Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator and session manager powered by a **Rust** core engine (`tokio`, `portable-pty`, `russh`, `russh-sftp`, `suppaftp`) and a **Qt 6 (LGPLv3)** desktop shell that talks to the engine over **Rust FFI**.
 
 ![Ptyloom Multi-Pane Workspace and Startup Update Notification](docs/images/01-workspace-split-update.png)
 
 ---
 
-## Key Features (`v0.10.3`)
+## Key Features (`v0.12.0`)
 
 ### 1. Multi-Protocol Session Management & Credential Safety
 - **Local PTY**: Native OS shells including Windows PowerShell / CMD, macOS Zsh, and Linux Bash (`portable-pty`).
@@ -25,11 +25,13 @@ Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator a
 - **Unlimited Split Panes & Tab Reordering**: Drag tabs along the top strip to reorder, or drop tabs, pane headers, or bookmarks onto any pane edge (`left`/`right`/`top`/`bottom`) to split recursively without pane limits—or drop at the center to swap and onto the tab strip to detach.
 - **Directional Split Pane Navigation**: Switch focus across split panes freely with **`Ctrl + Up/Down/Left/Right`** on Windows/Linux (**`Cmd + Up/Down/Left/Right`** on macOS).
 - **Bottom Broadcast Input (`Ctrl+Shift+M` / `Cmd+Shift+M`)**: Zero-copy (`Bytes::clone`) broadcast across **All Sessions**, **Visible Panes Only**, or **Focused Session Only**.
+- **Input Sync**: Type in one terminal and have every keystroke sent live to all sessions on screen or to all open sessions. Toggle it from the toolbar or Tools menu; synced panes show a `SYNC` badge, and a status bar pill turns it off with one click.
 - **Workspace & Encoding Persistence**: Restores open tabs, recursive split ratios, Activity Bar dock placements, and per-bookmark locked encodings (`UTF-8`, `EUC-KR`, `Shift_JIS`, `GBK`, etc.) on relaunch, with an active-session close guard.
 
 ### 3. Dual-Pane SFTP / FTP Manager & Docked Explorer
 - **Dual-Pane File Transfer Manager**: Right-click any SSH bookmark (**Connect SFTP**) or connect via **FTP/FTPS/FTPES** to work in a FileZilla-style two-pane manager with marquee drag selection, `Shift+Click` / `Ctrl+Click` multi-selection, batch drag-and-drop upload/download, context-menu batch actions, server CHMOD capability detection, and a Queued/Failed/Completed transfer queue.
 - **Duplicate Upload Conflict Prompt**: When uploading a file that already exists at the destination path, Ptyloom prompts you to **Overwrite**, **Save with numbered suffix (`-1`, `-2`, ...)**, or **Skip**, with a checkbox to remember your choice for the active SFTP session.
+- **Terminal File Transfer (`lrzsz`)**: Drop files onto a connected SSH or Telnet terminal to upload them to the current remote directory through `rz`, or type `rz` / `sz <file>` in the shell to upload or download (ZMODEM, plus X/YMODEM through `rx`/`rb`/`sx`/`sb`). The remote Linux host needs the `lrzsz` package.
 - **Docked SFTP Panel & Pop-Out**: Opens at the terminal's detected CWD or remote home (`~`), remembers the last directory per session, and streams heavy uploads cleanly without freezing terminal I/O.
 
 ![Dual-Pane SFTP Window](docs/images/03-dual-sftp-window.png)
@@ -44,6 +46,7 @@ Ptyloom is a high-performance, cross-platform multi-protocol terminal emulator a
 ### 5. Customization, In-App Auto-Update & Startup Notification
 - **Startup Update Check & One-Click Prompt**: Automatically checks GitHub Releases on unlock and shows a clickable bottom-right badge (`Update available: vX.Y.Z`) when a release is ready—click to open the **Do you want to update?** confirmation dialog directly without entering Settings.
 - **Obsidian-Style Settings (`Ctrl+,` / `Cmd+,`)**: Searchable **General**, **Appearance**, **Terminal**, **Security**, and **Updates** categories, searchable OS font (with OS-registered localized names) and font-size comboboxes, 6 built-in themes (**GitHub Light**, **Pure White**, **Catppuccin Latte**, **Tokyo Night**, **Dracula**, **Nord**) + up to **6 Custom Color Templates**, and built-in **User Manual (`F1`)**.
+- **Open Source Licenses Viewer**: **Help -> About -> Open Source Licenses** lists Qt, Chromium, and the Rust and frontend libraries with searchable full license texts.
 
 | Startup Update Confirmation | Settings Appearance & Font Combobox |
 |---|---|
@@ -58,14 +61,16 @@ flowchart TB
     subgraph Frontend["Frontend (React + TypeScript + Zustand + xterm.js)"]
         UI["UI Layer (Tabs / Recursive SplitLayout / SftpTabView / Settings / UpdateNotification)"]
         Xterm["xterm.js (WebGL / Fit / Search / WebLinks)"]
-        Transport["TauriTransport (IPC + Binary Channel)"]
+        Transport["QtTransport (QWebChannel)"]
 
         UI --> Xterm
         Xterm <--> Transport
     end
 
     subgraph Desktop["Application Host Layer"]
-        TauriHost["apps/desktop (Tauri v2 Windows + Localized Native Menu + External Session Importers)"]
+        QtHost["apps/desktop (Qt 6 Windows + Qt WebEngine + macOS Native Menu)"]
+        Bridge["ptyloom-bridge (C ABI Rust FFI + External Session Importers)"]
+        QtHost <--> Bridge
     end
 
     subgraph Workspace["Shared Rust Core"]
@@ -74,9 +79,9 @@ flowchart TB
         Storage["ptyloom-storage (SQLite + Keyring + AES-256-GCM Vault)"]
     end
 
-    Transport <==>|"Tauri v2 Binary IPC Channel"| TauriHost
-    TauriHost --> Core
-    TauriHost --> Storage
+    Transport <==>|"QWebChannel"| QtHost
+    Bridge --> Core
+    Bridge --> Storage
     Core --> Protocol
     Storage --> Protocol
 ```
@@ -87,16 +92,17 @@ flowchart TB
 
 ```text
 PtyloomProject/
-├── Cargo.toml                  # Cargo workspace root (v0.10.0)
+├── Cargo.toml                  # Cargo workspace root (v0.12.0)
 ├── .github/workflows/          # CI tests/checks and Windows/macOS portable release packaging
 ├── scripts/                    # Desktop icon generation script
 ├── docs/                       # Architecture, streaming, security, user manual, and screenshots
 ├── crates/
 │   ├── ptyloom-protocol/       # Shared DTOs, session/bookmark/settings/workspace models
-│   ├── ptyloom-core/           # SessionManager, Coalescer, fonts, local_fs, updater, PTY/SSH/SFTP/FTP/Telnet
+│   ├── ptyloom-core/           # SessionManager, Coalescer, fonts, local_fs, updater, PTY/SSH/SFTP/FTP/Telnet, lrzsz
+│   ├── ptyloom-bridge/         # C ABI static library that connects the Qt host to the Rust crates
 │   └── ptyloom-storage/        # SQLite bookmarks/settings/workspace/known_hosts + Keyring AES-256-GCM Vault
 ├── apps/
-│   ├── desktop/                # Tauri v2 desktop host (main window, standalone SFTP windows, native menu)
+│   ├── desktop/                # Qt 6 (C++20, CMake) desktop host (main window, standalone windows, native menu)
 │   └── uninstaller/            # Cross-platform clean uninstaller (uninstaller / uninstaller.exe)
 └── frontend/                   # React + TypeScript + Zustand + xterm.js UI
 ```
@@ -107,8 +113,8 @@ PtyloomProject/
 
 ### Option 1. Download Release Archive (Recommended)
 Download the portable package for your OS from GitHub [Releases](../../releases):
-- **Windows (`x86_64` & `arm64`)**: Install using the `.msi` installer (compatible with MSIX Packaging Tool / Microsoft Store conversion) or extract `.zip` and run `ptyloom.exe` (update via startup notification or Settings -> Updates; remove via `uninstaller.exe` or Windows Settings).
-- **macOS Universal (`arm64` + `x86_64`)**: Open `.dmg` and drag `Ptyloom Terminal.app` to Applications (Ad-hoc signed; if Gatekeeper prompts on first launch, allow via **System Settings -> Privacy & Security -> Open Anyway**; update via startup notification or Settings -> Updates; remove via `./uninstaller`).
+- **Windows (`x86_64`)**: Install using the `.msi` installer (compatible with MSIX Packaging Tool / Microsoft Store conversion) or extract the whole `.zip` and run `ptyloom.exe` from the extracted folder (update via startup notification or Settings -> Updates; remove via `uninstaller.exe` or Windows Settings). There is no native `arm64` package since `v0.12.0`; Windows 11 on Arm can use the `x86_64` package through emulation.
+- **macOS Universal (`arm64` + `x86_64`, macOS 13 or later)**: Open `.dmg` and drag `Ptyloom Terminal.app` to Applications (Ad-hoc signed; if Gatekeeper prompts on first launch, allow via **System Settings -> Privacy & Security -> Open Anyway**; update via startup notification or Settings -> Updates; remove via `./uninstaller`).
 - **Linux**: Prebuilt release assets are planned for a future release; Linux users can build from source below.
 
 ### Option 2. Build & Run from Source
@@ -116,10 +122,12 @@ Download the portable package for your OS from GitHub [Releases](../../releases)
 #### Prerequisites
 - **Rust**: 1.80+ (`rustup`, `cargo`)
 - **Node.js**: 26 LTS (`npm`)
-- **OS-specific Tauri v2 dependencies**:
-  - Windows: WebView2 Runtime, Visual Studio Build Tools (C++)
+- **CMake** 3.21+ and **Ninja**
+- **Qt 6.10.3** with the `qtwebengine`, `qtwebchannel`, and `qtpositioning` modules
+- **C++20 compiler**:
+  - Windows: Visual Studio 2022 Build Tools (C++); run the commands from an *x64 Native Tools* prompt
   - macOS: Xcode Command Line Tools
-  - Linux: `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `libsecret-1-dev`, `libudev-dev`
+  - Linux: GCC or Clang
 
 ```bash
 node scripts/generate-icons.mjs
@@ -127,18 +135,25 @@ cd frontend
 npm install
 npm run build
 cd ..
-cargo run -p ptyloom-desktop
+cargo build --release -p ptyloom-bridge
+cmake -S apps/desktop -B build/desktop -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<Qt directory, e.g. C:/Qt/6.10.3/msvc2022_64>
+cmake --build build/desktop
 ```
 
-Build a Windows `.msi` installer locally (for MSIX / Microsoft Store packaging):
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build-msi.ps1
-```
+Then run `build/desktop/ptyloom-desktop`. On Windows, add the `bin` folder of Qt to `PATH` first, or deploy the Qt DLLs next to the executable with `windeployqt`.
+
+The `.zip`, `.msi` (WiX v5), and `.dmg` packages are built by [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 Run tests:
 ```bash
 npm --prefix frontend test
 cargo test --workspace
+
+# Browser E2E (letter spacing & Korean IME)
+cd frontend
+npx playwright install chromium webkit
+npm run build
+npm run test:e2e
 ```
 
 ---
@@ -174,4 +189,6 @@ On **macOS**, primary shortcuts automatically map **`Ctrl`** to **`Cmd`**, while
 
 ## License
 
-[MIT License](LICENSE)
+Ptyloom is released under the [MIT License](LICENSE).
+
+It uses **Qt 6.10.3** under the **GNU LGPL v3**. Only LGPLv3 Qt modules are used; they are unmodified and dynamically linked, so you can replace the bundled Qt libraries with your own interface-compatible build. See [LGPL-3.0.txt](LGPL-3.0.txt) for the license, [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) for all third-party notices and replacement instructions, and [download.qt.io](https://download.qt.io/official_releases/qt/6.10/6.10.3/) for the Qt source code.

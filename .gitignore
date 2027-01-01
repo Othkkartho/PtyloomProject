@@ -11,10 +11,6 @@ frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
 
-# Tauri
-apps/desktop/src-tauri/target/
-apps/desktop/src-tauri/gen/schemas/
-
 # Local databases & secrets
 *.db
 *.db-shm

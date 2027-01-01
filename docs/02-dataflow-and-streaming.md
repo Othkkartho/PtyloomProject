@@ -1,4 +1,4 @@
-# 02. 초저지연 스트리밍, PTY 동기화 및 SFTP 전송 흐름 (`v0.8.3`)
+# 02. 초저지연 스트리밍, PTY 동기화 및 SFTP 전송 흐름 (`v0.12.0`)
 
 ## 1. 터미널 I/O의 핵심 과제
 
@@ -16,7 +16,7 @@ sequenceDiagram
     participant Target as PTY / SSH / Serial / Telnet
     participant Pump as Backend Reader Task
     participant Coal as Adaptive Coalescer & FlowController
-    participant Wire as Tauri Binary Channel
+    participant Wire as ptyloom-bridge (Rust FFI) + QWebChannel
     participant Term as xterm.js (WebGL)
 
     Note over Term: 1. WebglAddon 로드 후 fitAddon.fit() 실행
@@ -24,10 +24,10 @@ sequenceDiagram
     Target-->>Term: sessionId 반환
     Term->>Target: fitAndResizeTerminal(paneId, force=true) + rAF/150ms/fonts.ready sync
     Target->>Pump: Raw bytes (4KB ~ 16KB)
-    Pump->>Coal: Bounded mpsc::Sender<Bytes> (cap: 128)
-    Note over Coal: Idle: 즉시 Flush (< 1ms) / Burst: 64KB or 4ms 병합 / >= 512KB 대기
-    Coal->>Wire: Raw Binary (InvokeResponseBody::Raw, No JSON/Base64)
-    Wire->>Term: Uint8Array -> term.write(chunk, cb)
+    Pump->>Coal: Bounded mpsc::Sender<Bytes> (cap: 32)
+    Note over Coal: Idle: 즉시 Flush (< 1ms) / Burst: 32KB or 4ms 병합 / >= 512KB 대기
+    Coal->>Wire: FFI 스트림 콜백 (raw bytes) -> sessionStream 시그널 (Base64)
+    Wire->>Term: Base64 디코딩 Uint8Array -> term.write(chunk, cb)
     Term-->>Wire: 누적 64KB 도달 시 ack(bytes)
     Wire-->>Coal: FlowController.ack() -> notify_waiters()
 ```
@@ -44,7 +44,7 @@ sequenceDiagram
   3. 설정(폰트/크기) 변경 시에도 `applySettingsToAllTerminals`가 `fitAndResizeTerminal(paneId)`를 호출해 백엔드 PTY 크기를 함께 갱신합니다.
 
 ### 3.2 블로킹 PTY I/O 격리 & 적응형 출력 병합
-- `PtyBackend::spawn()`은 Reader/Writer를 전용 OS 스레드에 격리하고, `Adaptive Coalescer`는 Idle 첫 패킷을 즉시 flush하며 폭주 구간에서는 최대 `64KB` 또는 `4ms` 윈도우로 병합합니다.
+- `PtyBackend::spawn()`은 Reader/Writer를 전용 OS 스레드에 격리하고, `Adaptive Coalescer`는 Idle 첫 패킷을 즉시 flush하며 폭주 구간에서는 최대 `32KB` 또는 `4ms` 윈도우로 병합합니다.
 - `FlowController`가 `in_flight` 미확인 바이트를 추적하여 `HIGH_WATERMARK (512KB)`에서 백프레셔를 걸고, 프론트엔드 `term.write` 콜백이 `LOW_WATERMARK (64KB)` 단위로 `ack()`를 돌려 파이프라인을 재개합니다.
 - 입력/제어 루프(`tokio::select! { biased; ... }`)에서 `Write`/`Resize`/`Close`를 항상 출력 수신보다 우선 처리해 대량 출력 중에도 `Ctrl+C`와 리사이즈가 즉시 전달됩니다.
 

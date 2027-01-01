@@ -11,6 +11,11 @@ on:
       - '.github/pull_request_template.md'
   workflow_dispatch:
 
+env:
+  QT_VERSION: 6.10.3
+  # Qt WebEngine links QtPositioning, so CMake cannot find it without that module.
+  QT_MODULES: qtwebengine qtwebchannel qtpositioning
+
 jobs:
   frontend:
     name: Frontend Typecheck & Build
@@ -29,6 +34,34 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  typography-ime-e2e:
+    name: Typography & Korean IME E2E (${{ matrix.os }})
+    needs: frontend
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm install
+      - run: npm run build
+      - name: Install Playwright browsers (Linux)
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium webkit
+      - name: Install Playwright browsers (macOS)
+        if: runner.os == 'macOS'
+        run: npx playwright install chromium webkit
+      - run: npm run test:e2e
+
   rust:
     name: Rust Workspace Test & Check
     needs: frontend
@@ -42,19 +75,95 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 26
-          package-manager-cache: false
-      - name: Generate desktop icons for Tauri context
-        run: node scripts/generate-icons.mjs
-      - name: Install frontend dependencies for Tauri context
-        working-directory: frontend
-        run: npm install
-      - name: Build frontend for Tauri context
-        working-directory: frontend
-        run: npm run build
       - name: Run workspace unit tests
         run: cargo test --workspace
       - name: Check entire workspace
         run: cargo check --workspace
+
+  # There is no Windows arm64 desktop build: aqtinstall 3.3 (behind install-qt-action) cannot
+  # install qtwebengine 6.10.3 for win64_msvc2022_arm64_cross_compiled. windows-11-arm runs the
+  # Rust workspace tests above, and the Windows desktop binary is built for x86_64 only.
+  qt-desktop-build:
+    name: Qt Desktop Build (${{ matrix.os }})
+    needs: frontend
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            qt_arch: win64_msvc2022_64
+          - os: macos-latest
+            qt_arch: clang_64
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install Qt (LGPLv3)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ matrix.qt_arch }}
+          modules: ${{ env.QT_MODULES }}
+          cache: true
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+      - name: Build Rust bridge
+        run: cargo build -p ptyloom-bridge
+
+      - name: Configure and build desktop host (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Name cl explicitly: the runner also has MinGW on PATH.
+          cmake -S apps/desktop -B build/desktop -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_CXX_COMPILER=cl `
+            -DPTYLOOM_RUST_PROFILE=debug `
+            "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure and build desktop host (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cmake -S apps/desktop -B build/desktop -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPTYLOOM_RUST_PROFILE=debug \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+          cmake --build build/desktop
+
+      - name: Verify that only LGPLv3 Qt modules are linked
+        shell: bash
+        run: |
+          # The seven modules in CMakeLists.txt and the LGPLv3 modules these link publicly.
+          allowed='Core|Gui|Widgets|Network|WebChannel|WebEngineCore|WebEngineWidgets'
+          allowed+='|DBus|OpenGL|Positioning|PrintSupport|Qml|QmlMeta|QmlModels|QmlWorkerScript|Quick'
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            deps=$(MSYS2_ARG_CONV_EXCL='*' dumpbin /nologo /dependents 'build\desktop\ptyloom-desktop.exe')
+            modules=$(grep -oE 'Qt6[A-Za-z0-9]+\.dll' <<< "$deps" | sed -E 's/^Qt6(.*)\.dll$/\1/' | sort -u)
+          else
+            deps=$(otool -L build/desktop/ptyloom-desktop)
+            modules=$(grep -oE 'Qt[A-Za-z0-9]+\.framework' <<< "$deps" | sed -E 's/^Qt(.*)\.framework$/\1/' | sort -u)
+          fi
+          echo "Linked Qt modules:" $modules
+          # Also fails if Qt were linked statically, because Core would then be missing.
+          grep -qx Core <<< "$modules"
+          if grep -vxE "$allowed" <<< "$modules"; then
+            echo "::error::The Qt modules above are not on the LGPLv3 allowlist"
+            exit 1
+          fi

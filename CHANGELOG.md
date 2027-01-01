@@ -8,6 +8,36 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.12.0] - 2027-01-01
+
+### Added
+- **입력 동기화 (`inputSync.ts`, `TopBar.tsx`, `StatusBar.tsx`, `TerminalPane.tsx`, `useAppStore.ts`)**:
+  - 터미널에 입력하는 모든 키와 붙여넣기를 **현재 화면 세션** 또는 **전체 세션**에 실시간으로 전송합니다. 도구 모음 버튼과 도구 메뉴로 전환하며, 패인 `SYNC` 배지와 상태 표시줄 표시로 상태를 보여 줍니다. 커서 위치 응답, 포커스·마우스 보고 같은 터미널 자동 응답은 다른 세션에 전송하지 않습니다.
+- **Linux `lrzsz` 터미널 파일 전송 (`ptyloom-core/src/modem`, `ssh.rs`, `telnet.rs`, `App.tsx`)**:
+  - SSH·Telnet 터미널에 파일을 드래그 앤 드롭하면 `rz`로 업로드하고, 셸에서 입력한 `rz`/`sz`(ZMODEM), `rb`/`sb`(YMODEM), `rx`/`sx`(XMODEM)를 자동 감지해 파일·폴더 선택 창을 엽니다.
+  - SSH에서는 별도 채널로 원격의 `lrzsz` 설치 여부를 확인해 설치 방법을 안내하고, 전송 중 키 입력과 Keep-Alive를 차단하며, 취소·오류 시 원격 셸을 복구합니다. 받은 파일은 기존 파일을 덮어쓰지 않고 이름을 UTF-8 NFC로 정규화합니다.
+- **오픈소스 라이선스 보기 및 LGPLv3 준수 (`OpenSourceLicensesModal.tsx`, `openSourceLicenses.ts`, `LGPL-3.0.txt`, `THIRD_PARTY_LICENSES.txt`)**:
+  - **도움말 → 소프트웨어 정보 → 오픈소스 라이선스**에서 Qt, Chromium, Rust·프론트엔드 라이브러리의 라이선스 전문을 검색·확인할 수 있으며, 모든 배포 패키지에 LGPLv3 전문과 서드파티 고지(Qt 교체 방법, 소스 코드 링크)를 포함합니다.
+- **`Ctrl+Insert` / `Shift+Insert` 복사·붙여넣기 (`terminalClipboard.ts`, `PtyloomWebView.cpp`)**: 모든 플랫폼의 터미널에서 지원하며, macOS에서는 Insert 키(Help 키)를 호스트에서 처리합니다.
+- **글꼴 간격·한글 IME E2E 테스트 (`frontend/e2e/typography-and-ime.mjs`)**: Playwright Chromium·WebKit으로 글자 간격과 한글 조합 입력을 검증하며, CI에서 Linux·macOS로 실행합니다.
+
+### Changed
+- **데스크톱 호스트를 Tauri v2에서 Qt 6 (LGPLv3) + Rust FFI로 전환 (`apps/desktop`, `crates/ptyloom-bridge`, `transport/qt.ts`)**:
+  - Qt 6.10.3 WebEngine 기반 C++ 호스트가 C ABI 정적 라이브러리 `ptyloom-bridge`로 Rust 코어를 호출하고, 프론트엔드와는 `QWebChannel`로 통신합니다. 모든 플랫폼이 같은 Chromium 엔진을 사용하며 WebView2·WKWebView에 더 이상 의존하지 않습니다.
+  - LGPLv3 Qt 모듈만 동적 링크하고, CI에서 링크된 모듈을 허용 목록과 대조합니다.
+- **메모리 사용량 절감 (`webglPool.ts`, `terminalRegistry.ts`, `stream.rs`, `pty.rs`)**:
+  - WebGL 렌더러를 최근 사용한 4개 패인으로 제한하고 검색 애드온을 처음 검색할 때 생성하며, 출력 병합 버퍼와 PTY 스레드 스택 크기를 줄였습니다.
+- **배포 패키지 (`release.yml`, `ci.yml`, `Ptyloom.wxs`)**:
+  - Windows `.zip`·`.msi`(WiX v5)와 macOS `.dmg`·`.tar.gz`에 Qt 런타임을 포함합니다.
+  - Windows `arm64` 전용 패키지 제공을 중단했습니다. Windows 11 on Arm에서는 `x86_64` 패키지를 에뮬레이션으로 사용할 수 있습니다.
+  - macOS 최소 지원 버전이 11에서 **13**으로 올라갔습니다.
+
+### Fixed
+- **macOS WebKit 한글 중복 입력 및 Enter 순서 (`macWebKitIme.ts`)**:
+  - IME 이벤트 리스너를 `textarea`가 아닌 상위 요소의 캡처 단계에 등록해 xterm.js보다 먼저 처리되도록 했습니다. 한글이 두 번 입력되거나 Enter가 마지막 음절보다 먼저 전송되던 문제를 해결합니다.
+  - 분해된(NFD) 한글 입력을 NFC로 정규화해 자모가 분리되지 않도록 했고, WebKit 전용 처리기는 macOS WebKit에서만 동작합니다.
+- **Telnet 바이너리 데이터 손상 (`telnet.rs`)**: 전송 데이터의 `0xFF` 바이트를 RFC 854에 따라 이스케이프합니다.
+
 ## [0.11.2] - 2026-12-29
 
 ### Fixed
