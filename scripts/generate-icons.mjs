@@ -45,7 +45,7 @@ function makePng(size) {
   return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]);
 }
 
-const dir = 'apps/desktop/src-tauri/icons';
+const dir = 'apps/desktop/icons';
 const force = process.argv.includes('--force');
 const requiredFiles = ['32x32.png', '128x128.png', '128x128@2x.png', 'icon.png', 'icon.ico'];
 if (!force && requiredFiles.every((file) => fs.existsSync(path.join(dir, file)))) {

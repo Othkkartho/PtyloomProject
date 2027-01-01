@@ -1,0 +1,2 @@
+// Qt uses IDI_ICON1 as the default window icon.
+IDI_ICON1 ICON "../icons/icon.ico"
