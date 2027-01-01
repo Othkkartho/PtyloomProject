@@ -697,7 +697,7 @@ export class DemoPreviewTransport implements AppTransport {
     return '';
   }
   async getAppVersion(): Promise<string> {
-    return '0.11.2';
+    return '0.12.0';
   }
   async openExternalUrl(url: string): Promise<void> {
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -719,7 +719,25 @@ export class DemoPreviewTransport implements AppTransport {
     };
   }
   async installAppUpdate(): Promise<void> {}
+  async checkSessionLrzsz(): Promise<boolean> {
+    return false;
+  }
+  async modemSendFiles(): Promise<void> {}
+  async modemReceiveFiles(): Promise<void> {}
+  async modemCancel(): Promise<void> {}
   async onHostMenuEvent(): Promise<() => void> {
+    return () => {};
+  }
+  async onNativeFileDrop(): Promise<() => void> {
+    return () => {};
+  }
+  async onModemTrigger(): Promise<() => void> {
+    return () => {};
+  }
+  async onModemProgress(): Promise<() => void> {
+    return () => {};
+  }
+  async onClipboardShortcut(): Promise<() => void> {
     return () => {};
   }
 }

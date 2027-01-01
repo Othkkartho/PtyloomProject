@@ -18,6 +18,8 @@ import type {
   LocalUploadFile,
   MasterKeyMode,
   MasterPasswordStatus,
+  ModemProgressEvent,
+  ModemTriggerEvent,
   PasteBookmarkItemsRequest,
   PasteBookmarkItemsResult,
   SessionConfig,
@@ -178,6 +180,20 @@ export interface AppTransport {
   localFsRename(fromPath: string, toPath: string): Promise<void>;
   localFsRemove(path: string, isDir: boolean): Promise<void>;
 
+  // Modem (lrzsz) Transfers
+  checkSessionLrzsz(sessionId: SessionId): Promise<boolean>;
+  modemSendFiles(
+    sessionId: SessionId,
+    protocol: string,
+    localPaths: string[]
+  ): Promise<void>;
+  modemReceiveFiles(
+    sessionId: SessionId,
+    protocol: string,
+    saveDir: string
+  ): Promise<void>;
+  modemCancel(sessionId: SessionId): Promise<void>;
+
   // Native File Dialogs & In-App Updater
   saveFileWithDialog(
     defaultFileName: string,
@@ -215,5 +231,18 @@ export interface AppTransport {
   ): Promise<() => void>;
   onDelayedSendProgress?(
     handler: (event: DelayedSendProgressEvent) => void
+  ): Promise<() => void>;
+  /** Files dropped from the OS; `x` and `y` are viewport coordinates. */
+  onNativeFileDrop?(
+    handler: (paths: string[], x: number, y: number) => void
+  ): Promise<() => void>;
+  onModemTrigger?(
+    handler: (event: ModemTriggerEvent) => void
+  ): Promise<() => void>;
+  onModemProgress?(
+    handler: (event: ModemProgressEvent) => void
+  ): Promise<() => void>;
+  onClipboardShortcut?(
+    handler: (action: 'copy' | 'paste') => void
   ): Promise<() => void>;
 }

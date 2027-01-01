@@ -822,6 +822,48 @@ export const EN_MESSAGES = {
 
   // v0.11.0: SCP Fallback
   scpFallbackBanner: 'This server does not support SFTP. Automatically switched to SCP mode.',
+
+  // v0.12.0: input sync, lrzsz & open source licenses
+  aboutLicensesLabel: 'Open Source Licenses',
+  aboutLicensesHint: 'Qt (LGPLv3), Chromium, Rust and frontend libraries',
+  licensesSearchPlaceholder: 'Search by name, license or copyright...',
+  licensesCategoryAll: 'All',
+  licensesCategoryQt: 'Qt (LGPLv3)',
+  licensesCategoryRuntime: 'Runtime',
+  licensesCategoryRust: 'Rust',
+  licensesCategoryFrontend: 'Frontend',
+  licensesLgplTitle: 'Qt 6 is used under the GNU LGPL v3',
+  licensesLgplBody:
+    'Ptyloom links the Qt 6.10.3 modules dynamically and does not modify them. You may replace the bundled Qt libraries with your own interface-compatible build, and reverse engineer the app to debug such changes. The Qt source code is available from the links below.',
+  licensesQtSource: 'Qt 6.10.3 source code',
+  licensesQtRepos: 'Qt repositories',
+  licensesRepoLink: 'Open repository',
+  licensesEmpty: 'No matching components.',
+  inputSyncTitle: 'Input Sync',
+  inputSyncTooltip: 'Input Sync: send every keystroke to multiple sessions',
+  inputSyncSelect: 'Choose input sync range',
+  inputSyncOff: 'Off',
+  inputSyncVisible: 'Current Screen Sessions',
+  inputSyncAll: 'All Sessions',
+  inputSyncPillVisible: 'SYNC: Screen ({count})',
+  inputSyncPillAll: 'SYNC: All ({count})',
+  inputSyncPillTooltip: 'Keystrokes go to all synced sessions. Click to turn off.',
+  inputSyncPaneTooltip: 'This session receives synchronized input',
+  modemUploadTitle: 'Terminal Upload (rz)',
+  modemDownloadTitle: 'Terminal Download (sz)',
+  modemErrorTitle: 'Terminal Transfer Failed',
+  modemStarted: 'Transferring {name}...',
+  modemCompleted: '{name} transferred.',
+  modemCompletedCount: '{count} files transferred.',
+  modemSkipped: 'The remote skipped {count} file(s).',
+  modemCancelled: 'Transfer cancelled.',
+  modemBusy: 'Another terminal transfer is already in progress in this session.',
+  modemFoldersUnsupported:
+    'Folders cannot be sent with rz. Only files are uploaded; use SFTP for folders.',
+  modemLrzszMissing:
+    'lrzsz is not installed on the remote server. Install it with: apt install lrzsz / yum install lrzsz / dnf install lrzsz',
+  modemNoResponse:
+    'The remote did not answer rz. Check that the shell prompt is ready and lrzsz is installed.',
 } as const;
 
 export type MessageKey = keyof typeof EN_MESSAGES;
@@ -1646,6 +1688,46 @@ export const KO_MESSAGES: Record<MessageKey, string> = {
 
   // v0.11.0: SCP 자동 전환
   scpFallbackBanner: '이 서버는 SFTP를 지원하지 않아 SCP 모드로 자동 전환되었습니다.',
+
+  // v0.12.0: input sync, lrzsz & open source licenses
+  aboutLicensesLabel: '오픈소스 라이선스',
+  aboutLicensesHint: 'Qt(LGPLv3), Chromium, Rust 및 프론트엔드 라이브러리',
+  licensesSearchPlaceholder: '이름, 라이선스, 저작권으로 검색...',
+  licensesCategoryAll: '전체',
+  licensesCategoryQt: 'Qt (LGPLv3)',
+  licensesCategoryRuntime: '런타임',
+  licensesCategoryRust: 'Rust',
+  licensesCategoryFrontend: '프론트엔드',
+  licensesLgplTitle: 'Qt 6는 GNU LGPL v3 조건으로 사용됩니다',
+  licensesLgplBody:
+    'Ptyloom은 Qt 6.10.3 모듈을 수정하지 않고 동적으로 링크합니다. 포함된 Qt 라이브러리를 인터페이스가 호환되는 직접 빌드한 버전으로 교체할 수 있으며, 그 변경 사항을 디버깅하기 위한 리버스 엔지니어링도 허용됩니다. Qt 소스 코드는 아래 링크에서 받을 수 있습니다.',
+  licensesQtSource: 'Qt 6.10.3 소스 코드',
+  licensesQtRepos: 'Qt 저장소',
+  licensesRepoLink: '저장소 열기',
+  licensesEmpty: '일치하는 구성 요소가 없습니다.',
+  inputSyncTitle: '입력 동기화',
+  inputSyncTooltip: '입력 동기화: 모든 키 입력을 여러 세션에 동시에 전송',
+  inputSyncSelect: '입력 동기화 범위 선택',
+  inputSyncOff: '끄기',
+  inputSyncVisible: '현재 화면 세션',
+  inputSyncAll: '전체 세션',
+  inputSyncPillVisible: '동기화: 화면 ({count})',
+  inputSyncPillAll: '동기화: 전체 ({count})',
+  inputSyncPillTooltip: '키 입력이 동기화된 모든 세션에 전송됩니다. 클릭하면 꺼집니다.',
+  inputSyncPaneTooltip: '이 세션은 동기화된 입력을 받습니다',
+  modemUploadTitle: '터미널 업로드 (rz)',
+  modemDownloadTitle: '터미널 다운로드 (sz)',
+  modemErrorTitle: '터미널 파일 전송 실패',
+  modemStarted: '{name} 전송 중...',
+  modemCompleted: '{name} 전송을 완료했습니다.',
+  modemCompletedCount: '파일 {count}개 전송을 완료했습니다.',
+  modemSkipped: '원격에서 파일 {count}개를 건너뛰었습니다.',
+  modemCancelled: '전송이 취소되었습니다.',
+  modemBusy: '이 세션에서 이미 다른 터미널 전송이 진행 중입니다.',
+  modemFoldersUnsupported: 'rz로는 폴더를 보낼 수 없어 파일만 업로드합니다. 폴더는 SFTP를 사용해 주세요.',
+  modemLrzszMissing:
+    '원격 서버에 lrzsz가 설치되어 있지 않습니다. 설치: apt install lrzsz / yum install lrzsz / dnf install lrzsz',
+  modemNoResponse: '원격이 rz에 응답하지 않았습니다. 셸 프롬프트 상태와 lrzsz 설치 여부를 확인해 주세요.',
 };
 
 export function translate(

@@ -25,6 +25,7 @@ import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import type {
   LocalFsEntry,
+  LocalUploadFile,
   RemoteOsKind,
   SessionId,
   SftpEntry,
@@ -727,7 +728,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
   };
 
   const enqueueUploads = useCallback(
-    (entries: LocalFsEntry[], targetRemoteDir?: string) => {
+    (entries: LocalUploadFile[], targetRemoteDir?: string) => {
       if (
         entries.length === 0 ||
         tab.sessionId === null ||
@@ -782,6 +783,38 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     },
     [tab.sessionId, tab.status]
   );
+
+  // The host handles OS file drops itself, so they never arrive as DOM drop events.
+  useEffect(() => {
+    if (tab.status !== 'connected' || !transport.onNativeFileDrop) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void transport
+      .onNativeFileDrop((paths, x, y) => {
+        const target = document.elementFromPoint(x, y);
+        if (!target || !rightPaneRef.current?.contains(target)) return;
+        const destDir =
+          target.closest<HTMLElement>('[data-remote-dir]')?.dataset.remoteDir ??
+          remotePathRef.current;
+        void Promise.all(
+          paths.map((p) => transport.getLocalPathMeta(p).catch(() => null))
+        ).then((metas) => {
+          if (disposed) return;
+          enqueueUploads(
+            metas.filter((m): m is LocalUploadFile => m !== null),
+            destDir
+          );
+        });
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [tab.status, transport, enqueueUploads]);
 
   const enqueueDownloads = useCallback(
     (entries: SftpEntry[], targetLocalDir?: string) => {
@@ -1451,6 +1484,7 @@ export const SftpTabView: React.FC<SftpTabViewProps> = ({ tab, onReconnect }) =>
     return (
       <div key={nodePath}>
         <div
+          data-remote-dir={nodePath}
           className={`sftp-tree-row ${selected ? 'selected' : ''} ${
             isDropTarget ? 'drop-target' : ''
           }`}

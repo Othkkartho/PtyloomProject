@@ -4,6 +4,7 @@ export function classifyTerminalClipboardKey(
   e: {
     type?: string;
     key: string;
+    code?: string;
     ctrlKey: boolean;
     metaKey: boolean;
     altKey: boolean;
@@ -15,6 +16,15 @@ export function classifyTerminalClipboardKey(
 ): TerminalClipboardAction {
   if (e.type && e.type !== 'keydown') return 'passthrough';
   if (e.altKey) return 'passthrough';
+
+  // Ctrl+Insert / Shift+Insert on every platform. Mac keyboards report Insert as Help.
+  if (e.key === 'Insert' || e.key === 'Help' || e.code === 'Insert') {
+    if (e.ctrlKey && !e.shiftKey && !e.metaKey) {
+      return hasSelection ? 'copy' : 'passthrough';
+    }
+    if (e.shiftKey && !e.ctrlKey && !e.metaKey) return 'paste';
+    return 'passthrough';
+  }
 
   const lower = e.key.toLowerCase();
 

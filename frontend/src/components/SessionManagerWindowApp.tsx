@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   ArrowDown,
   ArrowUp,
@@ -190,9 +189,6 @@ export const SessionManagerWindowApp: React.FC = () => {
             ? 'Ptyloom — 세션 관리'
             : 'Ptyloom — Session Manager';
         document.title = title;
-        void getCurrentWindow()
-          .setTitle(title)
-          .catch(() => {});
       } catch (err) {
         console.error('SessionManager bootstrap failed:', err);
       } finally {
@@ -212,9 +208,6 @@ export const SessionManagerWindowApp: React.FC = () => {
               ? 'Ptyloom — 세션 관리'
               : 'Ptyloom — Session Manager';
           document.title = title;
-          void getCurrentWindow()
-            .setTitle(title)
-            .catch(() => {});
         })
         .then((fn) => {
           cleanupSettings = fn;

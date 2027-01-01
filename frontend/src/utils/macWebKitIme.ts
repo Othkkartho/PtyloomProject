@@ -97,7 +97,9 @@ export function createMacWebKitImeEngine(
     }
   };
 
-  const syncTail = (textareaValue: string) => {
+  // Tail lengths count syllables only for NFC text; NFD uses several code units for each.
+  const syncTail = (rawTextareaValue: string) => {
+    const textareaValue = normalizeInputNfc(rawTextareaValue);
     let tail: string;
     if (textareaValue.startsWith(committedPrefix)) {
       tail = textareaValue.slice(committedPrefix.length);
@@ -130,11 +132,11 @@ export function createMacWebKitImeEngine(
       if (!inNativeComposition) {
         inNativeComposition = true;
       }
-      setPreedit(data ?? '');
+      setPreedit(normalizeInputNfc(data ?? ''));
     },
 
     handleCompositionEnd(data: string) {
-      const toCommit = data || pending;
+      const toCommit = normalizeInputNfc(data || pending);
       inNativeComposition = false;
       committedPrefix = '';
       setPreedit('');
@@ -145,9 +147,11 @@ export function createMacWebKitImeEngine(
 
     handleBeforeOrInput(
       inputType: string,
-      data: string | null,
-      textareaValue: string
+      rawData: string | null,
+      rawTextareaValue: string
     ): MacImeInputResult {
+      const data = rawData === null ? null : normalizeInputNfc(rawData);
+      const textareaValue = normalizeInputNfc(rawTextareaValue);
       if (inNativeComposition) {
         if (inputType === 'insertCompositionText' && typeof data === 'string') {
           setPreedit(data);
@@ -344,17 +348,20 @@ export function attachMacWebKitImeHandler(
   };
 
   const onCompositionStart = (e: Event) => {
+    if (e.target !== textarea) return;
     e.stopImmediatePropagation();
     engine.handleCompositionStart();
   };
 
   const onCompositionUpdate = (e: Event) => {
+    if (e.target !== textarea) return;
     const ce = e as CompositionEvent;
     e.stopImmediatePropagation();
     engine.handleCompositionUpdate(ce.data ?? '');
   };
 
   const onCompositionEnd = (e: Event) => {
+    if (e.target !== textarea) return;
     const ce = e as CompositionEvent;
     e.stopImmediatePropagation();
     const fallback = ce.data || textarea.value;
@@ -363,6 +370,7 @@ export function attachMacWebKitImeHandler(
   };
 
   const onInput = (e: Event) => {
+    if (e.target !== textarea) return;
     const ie = e as InputEvent;
     const res = engine.handleBeforeOrInput(
       ie.inputType || '',
@@ -378,6 +386,7 @@ export function attachMacWebKitImeHandler(
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.target !== textarea) return;
     const decision = engine.handleKeyDown({
       key: e.key,
       keyCode: e.keyCode,
@@ -402,19 +411,21 @@ export function attachMacWebKitImeHandler(
     }
   };
 
-  textarea.addEventListener('compositionstart', onCompositionStart, true);
-  textarea.addEventListener('compositionupdate', onCompositionUpdate, true);
-  textarea.addEventListener('compositionend', onCompositionEnd, true);
-  textarea.addEventListener('input', onInput, true);
-  textarea.addEventListener('keydown', onKeyDown, true);
+  // xterm.js registered its own listeners on the textarea first, and listeners on the target run
+  // in registration order. Capturing on an ancestor is what puts these ahead of them.
+  hostEl.addEventListener('compositionstart', onCompositionStart, true);
+  hostEl.addEventListener('compositionupdate', onCompositionUpdate, true);
+  hostEl.addEventListener('compositionend', onCompositionEnd, true);
+  hostEl.addEventListener('input', onInput, true);
+  hostEl.addEventListener('keydown', onKeyDown, true);
   textarea.addEventListener('blur', onBlur);
 
   return () => {
-    textarea.removeEventListener('compositionstart', onCompositionStart, true);
-    textarea.removeEventListener('compositionupdate', onCompositionUpdate, true);
-    textarea.removeEventListener('compositionend', onCompositionEnd, true);
-    textarea.removeEventListener('input', onInput, true);
-    textarea.removeEventListener('keydown', onKeyDown, true);
+    hostEl.removeEventListener('compositionstart', onCompositionStart, true);
+    hostEl.removeEventListener('compositionupdate', onCompositionUpdate, true);
+    hostEl.removeEventListener('compositionend', onCompositionEnd, true);
+    hostEl.removeEventListener('input', onInput, true);
+    hostEl.removeEventListener('keydown', onKeyDown, true);
     textarea.removeEventListener('blur', onBlur);
     overlay.remove();
   };

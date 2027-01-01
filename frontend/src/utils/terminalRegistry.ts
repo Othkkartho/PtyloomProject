@@ -32,9 +32,10 @@ import {
   resolveMonospaceTwin,
 } from './fontUtils';
 import { createHangulNfcStream, normalizeInputNfc } from './hangulNfc';
+import { isTerminalReport } from './inputSync';
 import { findLigatureRanges } from './ligatureJoiner';
 import { attachMacWebKitImeHandler } from './macWebKitIme';
-import { isAppShortcutEvent, isMacPlatform } from './platform';
+import { isAppShortcutEvent, isMacPlatform, isMacWebKit } from './platform';
 import { extractCwdFromPromptLine } from './sftpInitialPath';
 import { TaskProgressDetector } from './taskProgressDetector';
 import { classifyTerminalClipboardKey } from './terminalClipboard';
@@ -54,9 +55,11 @@ import {
   UNICODE_EMOJI_VERSION,
   UnicodeEmojiProvider,
 } from './unicodeEmojiProvider';
+import { WebglLruPool } from './webglPool';
 
 const LOW_WATERMARK_ACK = 64 * 1024;
 const FONT_FACE_STYLE_ID = 'ptyloom-font-faces';
+const textEncoder = new TextEncoder();
 
 export interface SearchTerminalOptions {
   regex?: boolean;
@@ -72,7 +75,8 @@ export interface SearchResultsInfo {
 interface RegistryEntry {
   term: Terminal;
   fitAddon: FitAddon;
-  searchAddon: SearchAddon;
+  /** Created by the first search. */
+  searchAddon: SearchAddon | null;
   webglAddon: WebglAddon | null;
   hostEl: HTMLDivElement;
   containerEl: HTMLDivElement;
@@ -104,7 +108,6 @@ interface RegistryEntry {
   disposeOsc9Sub: () => void;
   disposeOsc133Sub: () => void;
   disposeScrollSub: () => void;
-  disposeSearchSub: () => void;
   disposeMouseListeners: () => void;
   disposeImeHandler: () => void;
 }
@@ -117,6 +120,8 @@ export interface AttachCallbacks {
   getLatestConfig?: () => SessionConfig | null;
   getSettings?: () => AppSettings;
   getProgressMonitorEnabled?: () => boolean;
+  /** Sessions that share this session's input, itself included; empty when sync is off. */
+  getInputSyncTargets?: (originSessionId: SessionId) => SessionId[];
   onTitleChange?: (hostname: string) => void;
   onCwdChange?: (cwd: string) => void;
   onResizeDims?: (cols: number, rows: number) => void;
@@ -127,6 +132,100 @@ export interface AttachCallbacks {
 }
 
 const registry = new Map<string, RegistryEntry>();
+const webglPool = new WebglLruPool();
+
+/** Falls back to the DOM renderer. The glyph atlas is freed with its last terminal. */
+function releaseWebgl(entry: RegistryEntry): void {
+  const addon = entry.webglAddon;
+  if (!addon) return;
+  entry.webglAddon = null;
+  const canvases = [...entry.hostEl.querySelectorAll('canvas')];
+  try {
+    addon.dispose();
+  } catch {
+    // Ignore
+  }
+  // Browsers limit live contexts, so do not leave them to the garbage collector.
+  for (const canvas of canvases) {
+    if (canvas.isConnected) continue;
+    canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}
+
+/** Marks an attached pane as most recently used and gives it a WebGL renderer. */
+function activateWebgl(paneId: string, entry: RegistryEntry): void {
+  for (const evictedId of webglPool.touch(paneId)) {
+    const evicted = registry.get(evictedId);
+    if (!evicted) continue;
+    releaseWebgl(evicted);
+    fitAndResizeTerminal(evictedId);
+  }
+  if (entry.webglAddon) return;
+  let addon: WebglAddon | null = null;
+  try {
+    const created = new WebglAddon();
+    addon = created;
+    created.onContextLoss(() => {
+      if (entry.webglAddon !== created) return;
+      entry.webglAddon = null;
+      webglPool.remove(paneId);
+      created.dispose();
+    });
+    entry.term.loadAddon(created);
+    entry.webglAddon = created;
+  } catch {
+    webglPool.remove(paneId);
+    try {
+      addon?.dispose();
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+function copySelection(entry: RegistryEntry): void {
+  const text = getSelectedTextForEntry(entry);
+  if (!text) return;
+  void copyTextToClipboard(entry.transport, text);
+  if (entry.columnRect) {
+    clearColumnSelection(entry);
+  } else {
+    entry.term.clearSelection();
+  }
+}
+
+function pasteFromClipboard(entry: RegistryEntry): void {
+  void entry.transport
+    .readClipboardText()
+    .then((text) => {
+      if (text && !entry.disposed) {
+        sendPasteInternal(entry, text);
+      }
+    })
+    .catch(() => {});
+}
+
+/** Runs a clipboard shortcut caught by the host on the terminal that has keyboard focus. */
+export function handleActiveTerminalClipboardShortcut(action: 'copy' | 'paste'): void {
+  const focused = document.activeElement;
+  for (const entry of registry.values()) {
+    if (entry.disposed || !entry.hostEl.contains(focused)) continue;
+    if (action === 'copy') {
+      copySelection(entry);
+    } else {
+      pasteFromClipboard(entry);
+    }
+    return;
+  }
+}
+
+let clipboardShortcutTransport: AppTransport | null = null;
+
+function subscribeClipboardShortcut(transport: AppTransport): void {
+  if (clipboardShortcutTransport === transport) return;
+  clipboardShortcutTransport = transport;
+  void transport.onClipboardShortcut?.(handleActiveTerminalClipboardShortcut);
+}
 
 function resolveTerminalFontConfig(settings: AppSettings): {
   fontFamily: string;
@@ -444,6 +543,18 @@ function buildEffectiveTheme(settings: AppSettings) {
   };
 }
 
+function sendInput(entry: RegistryEntry, sessionId: SessionId, text: string): void {
+  const bytes = textEncoder.encode(normalizeInputNfc(text));
+  const targets = isTerminalReport(text)
+    ? []
+    : entry.callbacks.getInputSyncTargets?.(sessionId) ?? [];
+  if (targets.length > 1) {
+    void entry.transport.broadcast(targets, bytes);
+  } else {
+    void entry.transport.write(sessionId, bytes);
+  }
+}
+
 function sendPasteInternal(entry: RegistryEntry, text: string): void {
   if (!text || entry.disposed || entry.connectionState !== 'connected' || entry.sessionId === null) {
     return;
@@ -452,14 +563,20 @@ function sendPasteInternal(entry: RegistryEntry, text: string): void {
   const plan = computeAdaptiveSendPlan(normalized);
   if (plan.useDelayed) {
     const transferId = `delay-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    void entry.transport.writeSessionDelayed(
-      entry.sessionId,
-      normalized,
-      plan.chunkSize,
-      plan.chunkDelayMs,
-      plan.lineDelayMs,
-      transferId
-    );
+    const synced = entry.callbacks.getInputSyncTargets?.(entry.sessionId) ?? [];
+    const targets = synced.length > 1 ? synced : [entry.sessionId];
+    for (const sessionId of targets) {
+      void entry.transport
+        .writeSessionDelayed(
+          sessionId,
+          normalized,
+          plan.chunkSize,
+          plan.chunkDelayMs,
+          plan.lineDelayMs,
+          targets.length > 1 ? `${transferId}-${sessionId}` : transferId
+        )
+        .catch((err) => console.warn('Delayed paste failed:', err));
+    }
     return;
   }
   entry.term.paste(normalized);
@@ -612,6 +729,7 @@ export function ensureAndAttachTerminal(
   settings: AppSettings,
   callbacks: AttachCallbacks
 ): void {
+  subscribeClipboardShortcut(transport);
   const fontCfg = resolveTerminalFontConfig(settings);
   syncAsciiFontFaceCss(settings, fontCfg.useAsciiAlias);
   void preloadFontFamilies(settings);
@@ -636,6 +754,7 @@ export function ensureAndAttachTerminal(
       container.innerHTML = '';
       container.appendChild(existing.hostEl);
     }
+    activateWebgl(paneId, existing);
     clearAndRefreshTerminal(existing, paneId);
     requestAnimationFrame(() => {
       if (!existing.disposed) {
@@ -680,31 +799,12 @@ export function ensureAndAttachTerminal(
   }
 
   const fitAddon = new FitAddon();
-  const searchAddon = new SearchAddon({ highlightLimit: 1000 });
   const webLinksAddon = new WebLinksAddon();
 
   term.loadAddon(fitAddon);
-  term.loadAddon(searchAddon);
   term.loadAddon(webLinksAddon);
   term.open(hostEl);
   hostEl.appendChild(columnOverlayEl);
-
-  let webglAddon: WebglAddon | null = null;
-  let entryRef: RegistryEntry | null = null;
-  try {
-    webglAddon = new WebglAddon();
-    const currentAddon = webglAddon;
-    webglAddon.onContextLoss(() => {
-      currentAddon.dispose();
-      webglAddon = null;
-      if (entryRef && entryRef.webglAddon === currentAddon) {
-        entryRef.webglAddon = null;
-      }
-    });
-    term.loadAddon(webglAddon);
-  } catch {
-    webglAddon = null;
-  }
 
   const progressDetector = new TaskProgressDetector({
     onProgress: (state) => {
@@ -718,8 +818,8 @@ export function ensureAndAttachTerminal(
   const entry: RegistryEntry = {
     term,
     fitAddon,
-    searchAddon,
-    webglAddon,
+    searchAddon: null,
+    webglAddon: null,
     hostEl,
     containerEl: container,
     columnOverlayEl,
@@ -750,11 +850,10 @@ export function ensureAndAttachTerminal(
     disposeOsc9Sub: () => {},
     disposeOsc133Sub: () => {},
     disposeScrollSub: () => {},
-    disposeSearchSub: () => {},
     disposeMouseListeners: () => {},
     disposeImeHandler: () => {},
   };
-  entryRef = entry;
+  activateWebgl(paneId, entry);
 
   applyContainerAppearance(container, settings);
   updateLigatureJoiner(entry, Boolean(settings.ligatures));
@@ -776,24 +875,12 @@ export function ensureAndAttachTerminal(
     );
     if (action === 'copy') {
       e.preventDefault();
-      void copyTextToClipboard(transport, selectedText);
-      if (entry.columnRect) {
-        clearColumnSelection(entry);
-      } else {
-        term.clearSelection();
-      }
+      copySelection(entry);
       return false;
     }
     if (action === 'paste') {
       e.preventDefault();
-      void transport
-        .readClipboardText()
-        .then((text) => {
-          if (text && !entry.disposed) {
-            sendPasteInternal(entry, text);
-          }
-        })
-        .catch(() => {});
+      pasteFromClipboard(entry);
       return false;
     }
     if (e.type === 'keydown' && e.key === 'Escape' && entry.columnRect) {
@@ -806,8 +893,6 @@ export function ensureAndAttachTerminal(
   if (canFitContainer(hostEl)) {
     fitAddon.fit();
   }
-
-  const encoder = new TextEncoder();
 
   const onMouseDown = (e: MouseEvent) => {
     if (entry.disposed || e.button !== 0) return;
@@ -832,9 +917,17 @@ export function ensureAndAttachTerminal(
       entry.columnRect = normalizeColumnRect(pt, pt);
       entry.columnDragging = true;
       updateColumnOverlay(entry);
+      window.addEventListener('mousemove', onMouseMove);
     } else if (entry.columnRect) {
       clearColumnSelection(entry);
     }
+    // The button may be released outside the terminal.
+    window.addEventListener('mouseup', onMouseUp);
+  };
+
+  const removeDragListeners = () => {
+    window.removeEventListener('mousemove', onMouseMove);
+    window.removeEventListener('mouseup', onMouseUp);
   };
 
   const onMouseMove = (e: MouseEvent) => {
@@ -857,6 +950,7 @@ export function ensureAndAttachTerminal(
   };
 
   const onMouseUp = () => {
+    removeDragListeners();
     if (entry.disposed) return;
     if (entry.columnDragging) {
       entry.columnDragging = false;
@@ -886,24 +980,14 @@ export function ensureAndAttachTerminal(
       entry.callbacks.onContextMenu(e.clientX, e.clientY, selectedText);
       return;
     }
-    void entry.transport
-      .readClipboardText()
-      .then((text) => {
-        if (text && !entry.disposed) {
-          sendPasteInternal(entry, text);
-        }
-      })
-      .catch(() => {});
+    pasteFromClipboard(entry);
   };
 
   hostEl.addEventListener('mousedown', onMouseDown, true);
-  window.addEventListener('mousemove', onMouseMove);
-  window.addEventListener('mouseup', onMouseUp);
   hostEl.addEventListener('contextmenu', onContextMenu);
   entry.disposeMouseListeners = () => {
     hostEl.removeEventListener('mousedown', onMouseDown, true);
-    window.removeEventListener('mousemove', onMouseMove);
-    window.removeEventListener('mouseup', onMouseUp);
+    removeDragListeners();
     hostEl.removeEventListener('contextmenu', onContextMenu);
   };
 
@@ -920,13 +1004,14 @@ export function ensureAndAttachTerminal(
     if (entry.connectionState !== 'connected' || entry.sessionId === null) {
       return;
     }
-    void entry.transport.write(entry.sessionId, encoder.encode(normalizeInputNfc(text)));
+    sendInput(entry, entry.sessionId, text);
   };
 
   const dataSub = term.onData(handleTerminalInput);
   entry.disposeDataSub = () => dataSub.dispose();
 
-  if (isMacPlatform()) {
+  // Blink (Qt WebEngine) works with xterm.js's own CompositionHelper.
+  if (isMacWebKit()) {
     entry.disposeImeHandler = attachMacWebKitImeHandler(
       term,
       hostEl,
@@ -986,16 +1071,6 @@ export function ensureAndAttachTerminal(
   });
   entry.disposeScrollSub = () => scSub.dispose();
 
-  const searchSub = searchAddon.onDidChangeResults((ev) => {
-    if (!entry.disposed) {
-      entry.callbacks.onSearchResultsChange?.({
-        resultIndex: ev.resultIndex,
-        resultCount: ev.resultCount,
-      });
-    }
-  });
-  entry.disposeSearchSub = () => searchSub.dispose();
-
   registry.set(paneId, entry);
   startSessionConnection(paneId, entry);
 }
@@ -1003,6 +1078,8 @@ export function ensureAndAttachTerminal(
 export function detachTerminal(paneId: string): void {
   const entry = registry.get(paneId);
   if (!entry) return;
+  webglPool.remove(paneId);
+  releaseWebgl(entry);
   if (entry.hostEl.parentElement) {
     entry.hostEl.parentElement.removeChild(entry.hostEl);
   }
@@ -1024,6 +1101,11 @@ export function fitAndResizeTerminal(paneId: string, force = false): void {
 export function focusTerminal(paneId: string): void {
   const entry = registry.get(paneId);
   if (!entry || entry.disposed) return;
+  if (entry.hostEl.isConnected) {
+    const hadWebgl = entry.webglAddon !== null;
+    activateWebgl(paneId, entry);
+    if (!hadWebgl && entry.webglAddon) fitAndResizeTerminal(paneId);
+  }
   entry.term.focus();
 }
 
@@ -1092,14 +1174,29 @@ export function pasteTextToTerminal(paneId: string, text: string): void {
 export function sendRawToTerminal(paneId: string, text: string): void {
   const entry = registry.get(paneId);
   if (!entry || entry.disposed || entry.sessionId === null) return;
-  const encoder = new TextEncoder();
-  void entry.transport.write(entry.sessionId, encoder.encode(text));
+  void entry.transport.write(entry.sessionId, textEncoder.encode(text));
 }
 
 export function clearTerminalSearch(paneId: string): void {
   const entry = registry.get(paneId);
   if (!entry || entry.disposed) return;
-  entry.searchAddon.clearDecorations();
+  entry.searchAddon?.clearDecorations();
+}
+
+function getSearchAddon(entry: RegistryEntry): SearchAddon {
+  if (!entry.searchAddon) {
+    const addon = new SearchAddon({ highlightLimit: 1000 });
+    entry.term.loadAddon(addon);
+    addon.onDidChangeResults((ev) => {
+      if (entry.disposed) return;
+      entry.callbacks.onSearchResultsChange?.({
+        resultIndex: ev.resultIndex,
+        resultCount: ev.resultCount,
+      });
+    });
+    entry.searchAddon = addon;
+  }
+  return entry.searchAddon;
 }
 
 export function searchTerminal(
@@ -1111,7 +1208,7 @@ export function searchTerminal(
   const entry = registry.get(paneId);
   if (!entry || entry.disposed) return { valid: true, found: false };
   if (!query) {
-    entry.searchAddon.clearDecorations();
+    entry.searchAddon?.clearDecorations();
     return { valid: true, found: false };
   }
   if (options?.regex) {
@@ -1135,10 +1232,11 @@ export function searchTerminal(
       activeMatchColorOverviewRuler: '#facc15',
     },
   };
+  const searchAddon = getSearchAddon(entry);
   const found =
     direction === 'prev'
-      ? entry.searchAddon.findPrevious(query, searchOpts)
-      : entry.searchAddon.findNext(query, searchOpts);
+      ? searchAddon.findPrevious(query, searchOpts)
+      : searchAddon.findNext(query, searchOpts);
   return { valid: true, found };
 }
 
@@ -1251,8 +1349,11 @@ export function disposeTerminal(paneId: string): void {
   entry.disposeOsc9Sub();
   entry.disposeOsc133Sub();
   entry.disposeScrollSub();
-  entry.disposeSearchSub();
   entry.disposeMouseListeners();
+  entry.searchAddon?.dispose();
+  entry.searchAddon = null;
+  webglPool.remove(paneId);
+  releaseWebgl(entry);
   if (entry.ligatureJoinerId !== null) {
     try {
       entry.term.deregisterCharacterJoiner(entry.ligatureJoinerId);

@@ -18,12 +18,12 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
     title: '1. Getting Started (Ptyloom Desktop)',
     badge: 'Overview',
     summary:
-      'Ptyloom is a cross-platform multi-protocol desktop terminal built on a Rust core engine and Tauri v2.',
+      'Ptyloom is a cross-platform multi-protocol desktop terminal built on a Rust core engine and Qt 6 (LGPLv3).',
     blocks: [
       {
         heading: 'Native Desktop Architecture & Session Restoration',
         body: [
-          'Communicates directly with OS APIs over Tauri v2 Binary IPC Channels while keeping your encryption master key safely in the OS keyring.',
+          'The Qt 6 (LGPLv3) desktop host talks to the Rust engine directly through Rust FFI, while keeping your encryption master key safely in the OS keyring.',
           'Your workspace layout (SFTP/Bookmarks/Broadcast dock zones and sizes) and open tabs/split panes are automatically persisted and restored on restart. Saved bookmarks reconnect automatically; ad-hoc SSH password sessions prompt for your password without storing plaintext credentials.',
           'Open this manual anytime from Help -> User Manual or by pressing F1.',
         ],
@@ -208,6 +208,39 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
       },
     ],
   },
+  {
+    id: 'v0120-features',
+    title: '8. Input Sync, rz/sz & Licenses (v0.12.0)',
+    badge: 'New',
+    summary:
+      'Type into several sessions at once, transfer files inside the terminal with lrzsz, and view open source licenses.',
+    blocks: [
+      {
+        heading: 'Input Sync',
+        body: [
+          'Click the keyboard icon in the toolbar (or use the Tools menu) to send every keystroke to multiple sessions live. Choose Current Screen Sessions or All Sessions from the arrow next to it.',
+          'Synced panes show a SYNC badge. Click the SYNC pill in the status bar to turn it off. Input Sync is always off when the app starts.',
+        ],
+      },
+      {
+        heading: 'Terminal File Transfer (drag and drop, rz, sz)',
+        body: [
+          'Upload: Drop files onto a connected SSH or Telnet terminal that is at a shell prompt. Ptyloom runs rz and uploads them to the current remote directory. You can also type rz and pick the files.',
+          'Download: Type `sz filename` and choose the folder to save to.',
+        ],
+        tips: [
+          'The remote Linux host needs the lrzsz package (apt install lrzsz / dnf install lrzsz). Folders are not supported; use SFTP for them.',
+        ],
+      },
+      {
+        heading: 'Open Source Licenses',
+        body: [
+          'Help -> About -> Open Source Licenses lists all third-party components with their full license texts.',
+          'Ptyloom uses Qt 6 under the GNU LGPL v3. Qt is linked dynamically, so you may replace the bundled Qt libraries with your own interface-compatible build.',
+        ],
+      },
+    ],
+  },
 ];
 
 export const KO_MANUAL_SECTIONS: ManualSection[] = [
@@ -216,12 +249,12 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
     title: '1. 시작하기 (Ptyloom Desktop)',
     badge: '개요',
     summary:
-      'Ptyloom은 Rust 코어 엔진과 Tauri v2 기반으로 동작하는 크로스 플랫폼 멀티 프로토콜 데스크톱 터미널입니다.',
+      'Ptyloom은 Rust 코어 엔진과 Qt 6 (LGPLv3) 기반으로 동작하는 크로스 플랫폼 멀티 프로토콜 데스크톱 터미널입니다.',
     blocks: [
       {
         heading: '네이티브 데스크톱 아키텍처 & 세션 복원',
         body: [
-          'Tauri v2 Binary IPC Channel을 통해 OS와 직접 통신하며, 자격 증명 마스터 키는 OS 키체인에 안전하게 보관됩니다.',
+          'Qt 6 (LGPLv3) 데스크톱 호스트가 Rust FFI로 코어 엔진과 직접 통신하며, 자격 증명 마스터 키는 OS 키체인에 안전하게 보관됩니다.',
           '앱 종료 시 SFTP/북마크/Broadcast 패널 위치(좌/우/하단), 너비/높이 및 열려 있던 탭·분할 화면 상태가 자동 저장됩니다. 재시작 시 북마크 세션은 자동 재연결되며, 일반 간편 SSH 세션은 보안을 위해 평문 비밀번호 저장 없이 재입력 안내를 표시합니다.',
           '상단 메뉴 [도움말 → 사용자 매뉴얼] 또는 F1 키로 언제든 이 매뉴얼을 열 수 있습니다.',
         ],
@@ -393,6 +426,39 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
           'IPv6: SSH, SFTP, SCP, FTP/FTPS/FTPES(EPSV 자동 사용), Telnet에서 IPv6 주소를 지원합니다.',
           'SCP 자동 전환: SFTP를 지원하지 않는 서버 연결 시 자동으로 SCP 모드로 전환됩니다.',
           '자동 지연 전송: 대량 문자열 유실을 방지하기 위해 자동으로 페이싱 전송을 수행합니다.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'v0120-features',
+    title: '8. 입력 동기화 · rz/sz · 라이선스 (v0.12.0)',
+    badge: 'New',
+    summary:
+      '여러 세션에 동시에 입력하고, lrzsz로 터미널에서 바로 파일을 주고받으며, 오픈소스 라이선스를 확인합니다.',
+    blocks: [
+      {
+        heading: '입력 동기화',
+        body: [
+          '도구 모음의 키보드 아이콘(또는 도구 메뉴)을 누르면 터미널에 입력하는 모든 키가 여러 세션에 실시간으로 전송됩니다. 옆의 화살표에서 현재 화면 세션 또는 전체 세션을 선택할 수 있습니다.',
+          '동기화된 패인에는 SYNC 배지가 표시되며, 상태 표시줄의 동기화 표시를 클릭하면 꺼집니다. 앱을 시작할 때는 항상 꺼져 있습니다.',
+        ],
+      },
+      {
+        heading: '터미널 파일 전송 (드래그 앤 드롭, rz, sz)',
+        body: [
+          '업로드: 셸 프롬프트 상태의 SSH·Telnet 터미널에 파일을 놓으면 rz가 자동 실행되어 현재 원격 디렉터리로 업로드됩니다. 직접 rz를 입력하고 파일을 선택해도 됩니다.',
+          '다운로드: `sz 파일명`을 입력하고 저장할 폴더를 선택합니다.',
+        ],
+        tips: [
+          '원격 Linux 서버에 lrzsz 패키지가 필요합니다(apt install lrzsz / dnf install lrzsz). 폴더는 지원하지 않으므로 SFTP를 사용하세요.',
+        ],
+      },
+      {
+        heading: '오픈소스 라이선스',
+        body: [
+          '도움말 → 소프트웨어 정보 → 오픈소스 라이선스에서 모든 서드파티 구성 요소와 라이선스 전문을 확인할 수 있습니다.',
+          'Ptyloom은 Qt 6를 GNU LGPL v3 조건으로 사용합니다. Qt는 동적으로 링크되므로 포함된 Qt 라이브러리를 인터페이스가 호환되는 직접 빌드한 버전으로 교체할 수 있습니다.',
         ],
       },
     ],

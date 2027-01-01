@@ -9,6 +9,17 @@ export function isMacPlatform(platformStr?: string): boolean {
   return /mac|iphone|ipad|ipod/i.test(raw);
 }
 
+/** True only for WebKit on macOS (Safari, WKWebView), not for Blink such as Qt WebEngine. */
+export function isMacWebKit(userAgent?: string): boolean {
+  const ua =
+    userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent || '' : '');
+  return (
+    /Macintosh/.test(ua) &&
+    /AppleWebKit/.test(ua) &&
+    !/Chrome|Chromium|CriOS|Edg|OPR|QtWebEngine/.test(ua)
+  );
+}
+
 export function isPrimaryModifier(
   e: { ctrlKey: boolean; metaKey: boolean },
   isMac = isMacPlatform()

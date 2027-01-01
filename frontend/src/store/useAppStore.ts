@@ -60,6 +60,7 @@ import {
   isDescendantQuickFolder,
   migrateLegacyQuickCommandGroups,
 } from '../utils/quickCommandTree';
+import { resolveInputSyncTargets } from '../utils/inputSync';
 import { DEFAULT_SHORTCUTS_MAP, sanitizeShortcuts } from '../utils/keybindings';
 export { canSplitPaneAt, collectPanes };
 import type {
@@ -78,6 +79,7 @@ import type {
   FtpConnectionConfig,
   FtpTlsMode,
   ImportMode,
+  InputSyncMode,
   LayoutState,
   MasterKeyMode,
   PaneNode,
@@ -607,6 +609,9 @@ interface AppState {
   // Broadcast drawer state
   broadcastMode: BroadcastMode;
 
+  /** Never persisted, so the app always starts with sync off. */
+  inputSyncMode: InputSyncMode;
+
   // Modals, password prompt, close confirmation & search
   settingsOpen: boolean;
   aboutOpen: boolean;
@@ -749,6 +754,10 @@ interface AppState {
   getBroadcastTargetIds: () => SessionId[];
   sendBroadcastInput: (text: string, appendCr?: boolean) => Promise<number>;
   sendBroadcastCtrlC: () => Promise<number>;
+
+  // Interactive input sync
+  setInputSyncMode: (mode: InputSyncMode) => void;
+  getInputSyncTargetIds: (originSessionId: SessionId) => SessionId[];
 
   // Modals & SSH Quick Password Prompt
   setSettingsOpen: (open: boolean) => void;
@@ -1313,6 +1322,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     bottomHeight: 195,
 
     broadcastMode: 'visible',
+    inputSyncMode: 'off',
 
     settingsOpen: false,
     aboutOpen: false,
@@ -3003,6 +3013,19 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       if (targets.length === 0) return 0;
       await get().transport.broadcast(targets, new Uint8Array([0x03]));
       return targets.length;
+    },
+
+    setInputSyncMode: (mode) => set({ inputSyncMode: mode }),
+
+    getInputSyncTargetIds: (originSessionId) => {
+      const { inputSyncMode, getVisibleConnectedPanes, getAllConnectedPanes } = get();
+      if (inputSyncMode === 'off') return [];
+      return resolveInputSyncTargets(
+        inputSyncMode,
+        originSessionId,
+        getVisibleConnectedPanes().map((p) => p.sessionId!),
+        getAllConnectedPanes().map((e) => e.pane.sessionId!)
+      );
     },
 
     setSettingsOpen: (open) => {

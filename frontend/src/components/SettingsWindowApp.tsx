@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import iconDark from '../assets/icon-dark.png';
 import iconLight from '../assets/icon-light.png';
 import { useAppStore } from '../store/useAppStore';
@@ -42,19 +41,11 @@ function applyThemeCssVars(settings: AppSettings): void {
   iconLink.href = preset.isLight ? iconLight : iconDark;
 }
 
-function setWindowTitleSafe(settings: AppSettings): void {
-  const title =
+function setWindowTitle(settings: AppSettings): void {
+  document.title =
     settings.language === 'ko'
       ? 'Ptyloom — 터미널 설정'
       : 'Ptyloom — Terminal Settings';
-  document.title = title;
-  try {
-    void getCurrentWindow()
-      .setTitle(title)
-      .catch(() => {});
-  } catch {
-    // Non-Tauri browser preview environment
-  }
 }
 
 export const SettingsWindowApp: React.FC = () => {
@@ -63,26 +54,8 @@ export const SettingsWindowApp: React.FC = () => {
 
   const closeWindow = useCallback(() => {
     if (transport.closeCurrentWindow) {
-      void transport.closeCurrentWindow().catch(() => {
-        try {
-          void getCurrentWindow()
-            .close()
-            .catch(() => {
-              window.close();
-            });
-        } catch {
-          window.close();
-        }
-      });
-      return;
-    }
-    try {
-      void getCurrentWindow()
-        .close()
-        .catch(() => {
-          window.close();
-        });
-    } catch {
+      void transport.closeCurrentWindow().catch(() => window.close());
+    } else {
       window.close();
     }
   }, [transport]);
@@ -110,7 +83,7 @@ export const SettingsWindowApp: React.FC = () => {
           isStoreManaged: storeManaged,
         });
         applyThemeCssVars(sanitizedSettings);
-        setWindowTitleSafe(sanitizedSettings);
+        setWindowTitle(sanitizedSettings);
       } catch (err) {
         console.error('SettingsWindow bootstrap failed:', err);
       } finally {
@@ -129,7 +102,7 @@ export const SettingsWindowApp: React.FC = () => {
           };
           useAppStore.setState({ settings: sanitizedNext });
           applyThemeCssVars(sanitizedNext);
-          setWindowTitleSafe(sanitizedNext);
+          setWindowTitle(sanitizedNext);
           void transport
             .getMasterPasswordStatus()
             .then((mpStatus) => {
@@ -153,7 +126,7 @@ export const SettingsWindowApp: React.FC = () => {
 
   useEffect(() => {
     applyThemeCssVars(settings);
-    setWindowTitleSafe(settings);
+    setWindowTitle(settings);
   }, [settings]);
 
   useEffect(() => {

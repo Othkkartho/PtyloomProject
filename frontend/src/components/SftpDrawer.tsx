@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
   ArrowDown,
   ArrowUp,
@@ -539,38 +538,36 @@ export const SftpDrawer: React.FC<SftpDrawerProps> = ({
     }
   };
 
+  const uploadLocalFilesRef = useRef(uploadLocalFiles);
+  uploadLocalFilesRef.current = uploadLocalFiles;
+
+  // The host handles OS file drops itself, so they never arrive as DOM drop events.
   useEffect(() => {
-    if (!isStandaloneWindow || sshSessionId === null) return;
+    if (sshSessionId === null || !transport.onNativeFileDrop) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
-    void getCurrentWebview()
-      .onDragDropEvent((event) => {
-        const payload = event.payload;
-        if (payload.type === 'enter' || payload.type === 'over') {
-          setDragging(true);
-        } else if (payload.type === 'leave') {
-          setDragging(false);
-        } else if (payload.type === 'drop') {
-          setDragging(false);
-          const paths = payload.paths;
-          if (paths.length === 0) return;
-          void Promise.all(
-            paths.map((p) => transport.getLocalPathMeta(p).catch(() => null))
-          ).then((metas) => {
-            const valid = metas.filter(
-              (m): m is LocalUploadFile => m !== null
-            );
-            if (valid.length > 0) {
-              void uploadLocalFiles(valid);
-            }
-          });
-        }
+    void transport
+      .onNativeFileDrop((paths, x, y) => {
+        const target = document.elementFromPoint(x, y);
+        if (!target || !rootRef.current?.contains(target)) return;
+        void Promise.all(
+          paths.map((p) => transport.getLocalPathMeta(p).catch(() => null))
+        ).then((metas) => {
+          const valid = metas.filter((m): m is LocalUploadFile => m !== null);
+          if (!disposed && valid.length > 0) {
+            void uploadLocalFilesRef.current(valid);
+          }
+        });
       })
       .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(() => {});
-    return () => unlisten?.();
-  }, [isStandaloneWindow, sshSessionId, transport, uploadLocalFiles]);
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [sshSessionId, transport]);
 
   const handleDownloadEntry = async (entry: SftpEntry) => {
     if (sshSessionId === null) return;

@@ -237,11 +237,34 @@ export interface DelayedSendProgressEvent {
   status: string;
 }
 
+export type ModemProtocol = 'zmodem' | 'ymodem' | 'xmodem';
+/** `send` is local to remote. */
+export type ModemDirection = 'send' | 'receive';
+
+export interface ModemTriggerEvent {
+  session_id: SessionId;
+  protocol: ModemProtocol;
+  direction: ModemDirection;
+}
+
+export interface ModemProgressEvent {
+  session_id: SessionId;
+  protocol: ModemProtocol;
+  direction: ModemDirection;
+  file_name: string;
+  transferred: number;
+  total: number;
+  status: 'running' | 'completed' | 'skipped' | 'cancelled' | 'error';
+  error: string | null;
+}
+
 export interface TaskProgressState {
   state: 'normal' | 'indeterminate' | 'error' | 'paused' | 'completed';
   percent: number;
   label?: string;
 }
+
+export type TaskNotificationVariant = 'success' | 'error' | 'info';
 
 export interface TaskNotificationItem {
   id: string;
@@ -249,6 +272,8 @@ export interface TaskNotificationItem {
   paneId: string;
   title: string;
   message: string;
+  /** Defaults to 'success'. */
+  variant?: TaskNotificationVariant;
   timestamp: number;
 }
 
@@ -469,6 +494,8 @@ export interface UpdateCheckResult {
 export type SplitDirection = 'horizontal' | 'vertical';
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
 export type BroadcastMode = 'all' | 'visible' | 'selected';
+/** Live keystroke sync between sessions, independent of the broadcast drawer. */
+export type InputSyncMode = 'off' | 'visible' | 'all';
 export type DockZone = 'left' | 'right' | 'bottom';
 export type DockViewId =
   | 'bookmarks'

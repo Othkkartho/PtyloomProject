@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import iconDark from './assets/icon-dark.png';
 import iconLight from './assets/icon-light.png';
 import { AboutModal } from './components/AboutModal';
@@ -18,15 +18,50 @@ import { TopBar } from './components/TopBar';
 import { UpdateNotification } from './components/UpdateNotification';
 import { UserManualModal } from './components/UserManualModal';
 import { WorkspaceSplitLayout } from './components/WorkspaceSplitLayout';
-import { useI18n } from './i18n';
-import { useAppStore } from './store/useAppStore';
+import { useI18n, type MessageKey } from './i18n';
+import { collectPanes, isTerminalTab, useAppStore } from './store/useAppStore';
 import { getThemePreset } from './themes/presets';
+import type {
+  ModemTriggerEvent,
+  PaneNode,
+  SessionId,
+  TaskNotificationVariant,
+} from './types';
 import { classifyFontZoomKeyEvent } from './utils/fontZoom';
 import { matchesShortcut } from './utils/keybindings';
 import { formatShortcutLabel, isMacPlatform, isPrimaryModifier } from './utils/platform';
 
+/** How long a dropped upload waits for the remote `rz` to start. */
+const MODEM_TRIGGER_TIMEOUT_MS = 5000;
+
+interface PendingModemUpload {
+  paths: string[];
+  timerId: number;
+}
+
+interface ModemTransferState {
+  started: boolean;
+  failed: boolean;
+  completed: string[];
+  skipped: number;
+}
+
+function findTerminalPane(
+  match: (pane: PaneNode) => boolean
+): { tabId: string; pane: PaneNode } | null {
+  for (const tab of useAppStore.getState().tabs) {
+    if (!isTerminalTab(tab)) continue;
+    const pane = collectPanes(tab.root).find(match);
+    if (pane) return { tabId: tab.id, pane };
+  }
+  return null;
+}
+
 export const App: React.FC = () => {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const pendingModemUploadsRef = useRef(new Map<SessionId, PendingModemUpload>());
   const {
     transport,
     workspaceTree,
@@ -213,6 +248,203 @@ export const App: React.FC = () => {
       cleanupDelay?.();
     };
   }, [transport, setDelayedSendProgress]);
+
+  // lrzsz transfers: files dropped on a terminal, and rz/sz typed in the shell
+  useEffect(() => {
+    let disposed = false;
+    const cleanups: Array<() => void> = [];
+    const pendingUploads = pendingModemUploadsRef.current;
+    const probing = new Set<SessionId>();
+    const transfers = new Map<SessionId, ModemTransferState>();
+
+    const track = (subscription: Promise<() => void> | undefined) => {
+      void subscription?.then((unsubscribe) => {
+        if (disposed) unsubscribe();
+        else cleanups.push(unsubscribe);
+      });
+    };
+    const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+    const notify = (
+      sessionId: SessionId,
+      titleKey: MessageKey,
+      message: string,
+      variant: TaskNotificationVariant
+    ) => {
+      const found = findTerminalPane((p) => p.sessionId === sessionId);
+      if (disposed || !found) return;
+      useAppStore.getState().addTaskNotification({
+        tabId: found.tabId,
+        paneId: found.pane.id,
+        title: tRef.current(titleKey),
+        message,
+        variant,
+      });
+    };
+    const notifyError = (sessionId: SessionId, message: string) =>
+      notify(sessionId, 'modemErrorTitle', message, 'error');
+    const takePendingUpload = (sessionId: SessionId): string[] | null => {
+      const pending = pendingUploads.get(sessionId);
+      if (!pending) return null;
+      window.clearTimeout(pending.timerId);
+      pendingUploads.delete(sessionId);
+      return pending.paths;
+    };
+
+    const handleDrop = async (sessionId: SessionId, droppedPaths: string[]) => {
+      if (
+        probing.has(sessionId) ||
+        pendingUploads.has(sessionId) ||
+        transfers.has(sessionId)
+      ) {
+        notifyError(sessionId, tRef.current('modemBusy'));
+        return;
+      }
+      probing.add(sessionId);
+      try {
+        const metas = await Promise.all(
+          droppedPaths.map((path) => transport.getLocalPathMeta(path))
+        );
+        const paths = metas.filter((m) => !m.is_dir).map((m) => m.path);
+        if (paths.length < metas.length) {
+          notifyError(sessionId, tRef.current('modemFoldersUnsupported'));
+        }
+        if (paths.length === 0) return;
+        if (!(await transport.checkSessionLrzsz(sessionId))) {
+          notifyError(sessionId, tRef.current('modemLrzszMissing'));
+          return;
+        }
+        // A transfer typed by the user may have started during the probe.
+        if (disposed || transfers.has(sessionId)) return;
+        const timerId = window.setTimeout(() => {
+          pendingUploads.delete(sessionId);
+          notifyError(sessionId, tRef.current('modemNoResponse'));
+        }, MODEM_TRIGGER_TIMEOUT_MS);
+        pendingUploads.set(sessionId, { paths, timerId });
+        await transport.write(sessionId, new TextEncoder().encode('rz -be\r'));
+      } catch (err) {
+        takePendingUpload(sessionId);
+        notifyError(sessionId, errorText(err));
+      } finally {
+        probing.delete(sessionId);
+      }
+    };
+
+    const handleTrigger = async (event: ModemTriggerEvent) => {
+      const { session_id: sessionId, protocol, direction } = event;
+      const titleKey = direction === 'send' ? 'modemUploadTitle' : 'modemDownloadTitle';
+      const state: ModemTransferState = {
+        started: false,
+        failed: false,
+        completed: [],
+        skipped: 0,
+      };
+      transfers.set(sessionId, state);
+      try {
+        if (direction === 'send') {
+          const paths =
+            takePendingUpload(sessionId) ??
+            (await transport.pickUploadFiles()).map((f) => f.path);
+          if (paths.length === 0) {
+            await transport.modemCancel(sessionId);
+            return;
+          }
+          await transport.modemSendFiles(sessionId, protocol, paths);
+        } else {
+          // The backend names the files itself, so every protocol takes a folder.
+          const saveDir = await transport.pickFolderPath();
+          if (!saveDir) {
+            await transport.modemCancel(sessionId);
+            return;
+          }
+          await transport.modemReceiveFiles(sessionId, protocol, saveDir);
+        }
+        const { completed, skipped } = state;
+        if (completed.length > 0) {
+          notify(
+            sessionId,
+            titleKey,
+            completed.length === 1
+              ? tRef.current('modemCompleted', { name: completed[0] })
+              : tRef.current('modemCompletedCount', { count: completed.length }),
+            'success'
+          );
+        }
+        if (skipped > 0) {
+          notify(
+            sessionId,
+            titleKey,
+            tRef.current('modemSkipped', { count: skipped }),
+            'info'
+          );
+        }
+      } catch (err) {
+        // Failures before the transfer starts emit no progress event and leave the remote waiting.
+        if (!state.failed) notifyError(sessionId, errorText(err));
+        void transport.modemCancel(sessionId).catch(() => {});
+      } finally {
+        if (transfers.get(sessionId) === state) transfers.delete(sessionId);
+      }
+    };
+
+    track(
+      transport.onNativeFileDrop?.((paths, x, y) => {
+        const target = document.elementFromPoint(x, y);
+        const paneEl = target?.closest<HTMLElement>('.pane-wrapper[data-pane-id]');
+        if (!paneEl || target?.closest('.sftp-drawer, .sftp-dual-root')) return;
+        const pane = findTerminalPane((p) => p.id === paneEl.dataset.paneId)?.pane;
+        if (!pane || pane.status !== 'connected' || pane.sessionId === null) return;
+        const { protocol } = pane.config;
+        if (paths.length === 0 || (protocol !== 'ssh' && protocol !== 'telnet')) return;
+        void handleDrop(pane.sessionId, paths);
+      })
+    );
+    track(transport.onModemTrigger?.((event) => void handleTrigger(event)));
+    track(
+      transport.onModemProgress?.((event) => {
+        const state = transfers.get(event.session_id);
+        if (!state) return;
+        switch (event.status) {
+          case 'running':
+            if (state.started || !event.file_name) return;
+            state.started = true;
+            notify(
+              event.session_id,
+              event.direction === 'send' ? 'modemUploadTitle' : 'modemDownloadTitle',
+              tRef.current('modemStarted', { name: event.file_name }),
+              'info'
+            );
+            break;
+          case 'completed':
+            // Reported once for the whole batch when the transfer ends.
+            state.completed.push(event.file_name);
+            break;
+          case 'skipped':
+            state.skipped += 1;
+            break;
+          case 'cancelled':
+            state.failed = true;
+            notify(
+              event.session_id,
+              event.direction === 'send' ? 'modemUploadTitle' : 'modemDownloadTitle',
+              tRef.current('modemCancelled'),
+              'info'
+            );
+            break;
+          case 'error':
+            state.failed = true;
+            notifyError(event.session_id, event.error || tRef.current('modemCancelled'));
+            break;
+        }
+      })
+    );
+
+    return () => {
+      disposed = true;
+      cleanups.forEach((cleanup) => cleanup());
+      pendingUploads.forEach(({ timerId }) => window.clearTimeout(timerId));
+      pendingUploads.clear();
+    };
+  }, [transport]);
 
   // Cross-window bookmark, settings sync and connect requests from auxiliary windows
   useEffect(() => {

@@ -11,6 +11,7 @@ import {
   Globe,
   HardDrive,
   Info,
+  Keyboard,
   Link2,
   Maximize2,
   Minimize2,
@@ -25,16 +26,16 @@ import {
   Unlink2,
   Zap,
 } from 'lucide-react';
-import iconDark from '../assets/icon-dark.png';
-import iconLight from '../assets/icon-light.png';
 import {
   DEFAULT_ENCODING,
   ENCODING_OPTIONS,
   getEncodingLabel,
 } from '../constants/encodings';
 import { useI18n } from '../i18n';
+import type { MessageKey } from '../i18n';
 import { isSftpTab, isTerminalTab, useAppStore } from '../store/useAppStore';
-import { THEME_PRESETS, getThemePreset } from '../themes/presets';
+import { THEME_PRESETS } from '../themes/presets';
+import type { InputSyncMode } from '../types';
 import { formatShortcutLabel } from '../utils/platform';
 import { firstPane } from '../utils/splitTree';
 import {
@@ -48,7 +49,20 @@ import {
 } from '../utils/terminalRegistry';
 
 type TopMenuId = 'file' | 'edit' | 'view' | 'tools' | 'help';
-type ToolbarDropdownId = 'sessions' | 'sftp' | 'encoding' | 'font' | 'theme' | null;
+type ToolbarDropdownId =
+  | 'sessions'
+  | 'sftp'
+  | 'input_sync'
+  | 'encoding'
+  | 'font'
+  | 'theme'
+  | null;
+
+const INPUT_SYNC_OPTIONS: ReadonlyArray<{ mode: InputSyncMode; labelKey: MessageKey }> = [
+  { mode: 'off', labelKey: 'inputSyncOff' },
+  { mode: 'visible', labelKey: 'inputSyncVisible' },
+  { mode: 'all', labelKey: 'inputSyncAll' },
+];
 
 const LayoutLeftIcon: React.FC<{ active: boolean }> = ({ active }) => (
   <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -133,6 +147,8 @@ export const TopBar: React.FC = () => {
     setAboutOpen,
     openManual,
     connectBookmark,
+    inputSyncMode,
+    setInputSyncMode,
   } = useAppStore();
 
   const [openMenu, setOpenMenu] = useState<TopMenuId | null>(null);
@@ -181,9 +197,6 @@ export const TopBar: React.FC = () => {
   const fmtSc = (key: string, fallback: string) =>
     formatShortcutLabel(sc[key] ?? fallback);
 
-  const isLightTheme = getThemePreset(settings.theme, settings.custom_themes).isLight;
-  const appIconSrc = isLightTheme ? iconDark : iconLight;
-
   const handleExportLog = async () => {
     if (!activePane) return;
     const content = exportTerminalLog(activePane.id);
@@ -224,6 +237,12 @@ export const TopBar: React.FC = () => {
         if (text) pasteTextToTerminal(activePane.id, text);
       })
       .catch(() => {});
+  };
+
+  const selectInputSync = (mode: InputSyncMode) => {
+    setToolbarDropdown(null);
+    setInputSyncMode(mode);
+    if (activePane) focusTerminal(activePane.id);
   };
 
   const colModeActive = activePane ? getTerminalColumnMode(activePane.id) : false;
@@ -434,6 +453,13 @@ export const TopBar: React.FC = () => {
           onSelect: () => setSettingsOpen(true),
         },
         { kind: 'sep' },
+        ...INPUT_SYNC_OPTIONS.map(({ mode, labelKey }) => ({
+          label: `${t('inputSyncTitle')}: ${t(labelKey)}`,
+          icon: mode === 'off' ? <Keyboard size={13} /> : undefined,
+          checked: inputSyncMode === mode,
+          onSelect: () => selectInputSync(mode),
+        })),
+        { kind: 'sep' },
         {
           label: t('menuImportExportBookmarks'),
           onSelect: () => openBookmarkTransfer('export'),
@@ -640,6 +666,51 @@ export const TopBar: React.FC = () => {
             )}
           </div>
         );
+      case 'input_sync': {
+        const active = inputSyncMode !== 'off';
+        const activeClass = active ? 'is-sync-active' : '';
+        return (
+          <div className="tb-split-wrap">
+            <button
+              type="button"
+              className={`tb-btn tb-btn-split-main ${activeClass}`}
+              onClick={() => selectInputSync(active ? 'off' : 'visible')}
+              title={t('inputSyncTooltip')}
+              aria-label={t('inputSyncTitle')}
+              aria-pressed={active}
+            >
+              <Keyboard size={15} />
+            </button>
+            <button
+              type="button"
+              className={`tb-btn tb-btn-split-caret ${activeClass} ${
+                toolbarDropdown === 'input_sync' ? 'is-open' : ''
+              }`}
+              onClick={() => toggleDropdown('input_sync')}
+              aria-label={t('inputSyncSelect')}
+            >
+              <ChevronDown size={11} />
+            </button>
+            {toolbarDropdown === 'input_sync' && (
+              <div className="menubar-dropdown toolbar-dropdown">
+                {INPUT_SYNC_OPTIONS.map(({ mode, labelKey }) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className="menubar-item"
+                    onClick={() => selectInputSync(mode)}
+                  >
+                    <span className="menubar-item-icon">
+                      {inputSyncMode === mode ? <Check size={13} /> : null}
+                    </span>
+                    <span className="menubar-item-label">{t(labelKey)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }
       case 'search':
         return (
           <button
@@ -885,7 +956,6 @@ export const TopBar: React.FC = () => {
     <header ref={shellRef} className="topbar-shell">
       <div className="app-menubar" role="menubar">
         <span className="bar-grip" aria-hidden="true" />
-        <img src={appIconSrc} alt="Ptyloom" className="menubar-app-icon" />
         {menuOrder.map((menuId) => {
           const def = menus[menuId];
           const isOpen = openMenu === menuId;
@@ -953,6 +1023,7 @@ export const TopBar: React.FC = () => {
           {renderToolbarItem('reconnect')}
           <span className="toolbar-sep" aria-hidden="true" />
           {renderToolbarItem('open_sftp')}
+          {renderToolbarItem('input_sync')}
           <span className="toolbar-sep" aria-hidden="true" />
           {renderToolbarItem('search')}
           {renderToolbarItem('encoding')}
