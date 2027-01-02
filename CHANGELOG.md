@@ -8,6 +8,62 @@ and commit messages follow [Conventional Commits v1.0.0](https://www.conventiona
 
 > **Versioning Policy**: Initial development begins at `0.1.0`. Major version increments (e.g., `1.0.0`) occur only upon explicit project owner approval.
 
+## [0.12.1] - 2027-01-02
+
+<!-- lang:ko -->
+
+### Added
+- **세부 단축키 지정 (`keybindings.ts`, `SettingsModal.tsx`, `App.tsx`)**: 세션 복제·다시 연결·연결 끊기, 터미널 복사·붙여넣기·지우기, 컬럼 선택, 로그 내보내기, 키 입력 동기화, 창 이동에도 단축키를 지정할 수 있으며 단축키 설정을 분류별로 보여 줍니다.
+- **사용자 지정 키 시퀀스 매핑 (`keybindings.ts`, `terminalRegistry.ts`)**: 원하는 키 조합으로 `\e[A`, `\x03`, `ls -la\r` 같은 문자열과 제어 시퀀스를 보냅니다. 키 입력 동기화 대상 세션에도 함께 전송합니다.
+- **X/Y/ZMODEM 전송 메뉴 (`ModemTransferMenu.tsx`)**: 세션 탭 우클릭 메뉴에서 프로토콜을 골라 파일을 보내거나 받고, 멈춘 전송에 취소 코드를 보낼 수 있습니다.
+- **우클릭 붙여넣기 설정 (`SettingsModal.tsx`, `terminalRegistry.ts`)**: 끄면 우클릭할 때 X/Y/ZMODEM을 포함한 터미널 메뉴가 열립니다.
+- **세션 복제와 다중 창 전체 화면 (`TabGroupView.tsx`, `useAppStore.ts`)**: 탭 우클릭 메뉴에서 세션을 복제하고, `Alt+Shift+Enter`로 분할 화면 전체를 전체 화면으로 봅니다.
+- **시작 튜토리얼 (`OnboardingTutorial.tsx`)**: 첫 실행 때 말풍선으로 주요 기능을 안내하며, 도움말 메뉴에서 다시 볼 수 있습니다.
+- **세션 정보 패널 (`SessionInfoPanel.tsx`)**: 북마크나 세션 관리에서 세션을 선택하면 연결 정보를 요약해 보여 줍니다.
+
+### Changed
+- **키 입력 동기화 범위 (`inputSync.ts`, `TopBar.tsx`, `StatusBar.tsx`)**: 이름을 키 입력 동기화로 바꾸고 현재 세션, 연결된 세션, 현재 세션 그룹 중에서 범위를 고를 수 있습니다.
+- **글꼴과 인코딩 선택 (`TopBar.tsx`, `encodings.ts`)**: 도구 모음에서 글꼴과 글자 크기를 바로 바꾸고, 인코딩은 자주 쓰는 항목을 먼저 보여 준 뒤 나머지는 자세히에 모았습니다.
+- **업데이트 내용 표시 (`releaseNotesFormatter.ts`, `UpdateNotification.tsx`, `release.yml`)**: 앱 언어에 맞춘 짧은 목록으로 보여 주고, 원문은 펼쳐서 볼 수 있습니다.
+- **탭 제목 (`tabTitles.ts`)**: 이름이 같은 세션 탭을 번호로 구분합니다.
+
+### Fixed
+- **ZMODEM 업로드 실패 (`zmodem.rs`)**: `rz -e`, `rz -be`처럼 수신 측이 제어 문자 이스케이프(`ESCCTL`)를 요구하면 모든 제어 문자를 이스케이프하고, CRC-32를 지원하지 않는 수신 측에는 CRC-16을 사용합니다. 특정 배포판이 아니라 이 옵션을 쓰는 모든 서버에 해당하는 문제였습니다.
+- **터미널 화면 깨짐 (`terminalRegistry.ts`, `webglPool.ts`)**: 탭이나 창을 전환한 뒤 글자가 깨지거나 빈 화면이 나오던 문제를 수정하고, WebGL 렌더러를 최대 6개 패인까지 유지합니다.
+- **지운 단축키가 터미널에 전달되지 않던 문제 (`platform.ts`)**: 기본 단축키를 지우거나 바꾸면 `Ctrl+B` 같은 키가 셸로 전달됩니다.
+- **동기화 배지 (`TerminalPane.tsx`)**: 현재 세션 범위에서는 실제로 입력을 받는 패인에만 `SYNC` 배지를 표시합니다.
+
+### Removed
+- **웹 검색 엔진 설정 (`SettingsModal.tsx`)**: 더 이상 사용하지 않는 설정을 제거했습니다.
+
+<!-- lang:en -->
+
+### Added
+- **Granular shortcuts**: Bind keys to duplicate, reconnect, or disconnect a session, copy, paste, or clear the terminal, select columns, export the log, toggle Key Input Sync, and move between panes. Shortcuts are grouped by category.
+- **Custom key-to-sequence mapping**: Send text or control sequences such as `\e[A`, `\x03`, or `ls -la\r` with your own key combination, including to synced sessions.
+- **X/Y/ZMODEM transfer menu**: Right-click a session tab to send or receive files with a specific protocol, or to send a cancel code to a stuck transfer.
+- **Right-Click Paste setting**: Turn it off to open the terminal menu, which includes X/Y/ZMODEM, on right-click.
+- **Session duplication and multi-pane fullscreen**: Duplicate a session from its tab menu, and press `Alt+Shift+Enter` to view all split panes in fullscreen.
+- **Onboarding tutorial**: Speech bubbles introduce the main features on first launch. Replay it from the Help menu.
+- **Session info panel**: Select a session in the bookmarks or Session Manager to see a summary of its connection details.
+
+### Changed
+- **Key Input Sync scopes**: Input Sync is now called Key Input Sync and can target the current session, connected sessions, or the current session group.
+- **Font and encoding pickers**: Change the font and its size from the toolbar. Common encodings come first, with the others under More.
+- **Update notes**: Updates are described in a short list in the app language, with the original notes one click away.
+- **Tab titles**: Tabs of sessions with the same name are numbered.
+
+### Fixed
+- **Failed ZMODEM uploads**: All control characters are escaped when the receiver asks for it (`ESCCTL`), as `rz -e` and `rz -be` do, and CRC-16 is used for receivers without CRC-32. This affected any server using these options, not one distribution.
+- **Garbled terminal display**: Text no longer breaks or disappears after switching tabs or windows, and up to six panes keep a WebGL renderer.
+- **Cleared shortcuts**: Keys such as `Ctrl+B` reach the shell once their default shortcut is cleared or changed.
+- **Sync badge**: With the current session scope, only the pane that receives input shows the `SYNC` badge.
+
+### Removed
+- **Web search engine setting**: Removed a setting that was no longer used.
+
+<!-- /lang -->
+
 ## [0.12.0] - 2027-01-01
 
 ### Added

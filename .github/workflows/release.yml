@@ -353,20 +353,42 @@ jobs:
             const escaped = version.replace(/\./g, "\\.");
             const re = new RegExp(`## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|$)`);
             const m = changelog.match(re);
-            const section = m ? m[1].trim() : `Ptyloom ${tag} release.`;
+            // The app shows these notes, so keep only headings and top-level bullets, without
+            // source file lists and commit hashes. The lang markers select the language there.
+            const dropFileList = (match, list) =>
+              /\.[a-z]{1,5}`|\w\/\w/i.test(list) ? "" : match;
+            const commitRef = /\s*\(?\[?\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b\]?(?:\([^)]*\))?\)?/g;
+            const section = (m ? m[1] : `Ptyloom ${tag} release.`)
+              .replace(/\r/g, "")
+              .split("\n")
+              .filter((line) => !/^\s+\S/.test(line))
+              .map((line) =>
+                line
+                  .replace(/\s*\((`[^`]+`(?:,\s*`[^`]+`)*)\)/g, dropFileList)
+                  .replace(commitRef, "")
+                  .trimEnd()
+              )
+              .join("\n")
+              .replace(/\n{3,}/g, "\n\n")
+              .trim();
             const usage = [
               "",
               "---",
               "",
               "## 실행 방법",
-              "- **Windows (`x86_64`)**: 설치형 `ptyloom-" + tag + "-windows-x86_64.msi` (Microsoft Store MSIX 변환 호환) 또는 포터블 `ptyloom-" + tag + "-windows-x86_64.zip` (압축을 모두 푼 뒤 `ptyloom.exe` 실행, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `uninstaller.exe`)",
-              "- **Windows (`arm64`)**: 이번 버전부터 arm64 전용 빌드를 제공하지 않습니다. Windows 11 on Arm에서는 `windows-x86_64` 패키지를 x64 에뮬레이션으로 사용하세요.",
-              "- **macOS Universal (`arm64` + `x86_64`, Apple Silicon & Intel, macOS 13 이상)**: 설치형 `ptyloom-" + tag + "-macos-universal.dmg`를 열어 `Ptyloom Terminal.app`을 Applications로 드래그하여 실행하거나, 자동 업데이트용 아카이브 `ptyloom-" + tag + "-macos-universal.tar.gz` 사용 (Ad-hoc 서명 적용 — 최초 실행 시 경고가 뜨면 **시스템 설정 → 개인정보 보호 및 보안 → \"확인 없이 열기\"**로 실행 허용, 업데이트: 앱 내 설정 -> 업데이트 탭, 제거: `./uninstaller`)",
+              "- **Windows (`x86_64`)**: `ptyloom-" + tag + "-windows-x86_64.msi`를 설치하거나, `ptyloom-" + tag + "-windows-x86_64.zip`의 압축을 모두 풀고 `ptyloom.exe`를 실행하세요. Windows 11 on Arm에서도 이 패키지를 사용합니다.",
+              "- **macOS 13 이상 (Apple Silicon & Intel)**: `ptyloom-" + tag + "-macos-universal.dmg`를 열어 앱을 Applications로 옮기세요. 처음 실행할 때 경고가 뜨면 **시스템 설정 → 개인정보 보호 및 보안 → \"확인 없이 열기\"**를 누르세요.",
+              "- **업데이트**: 앱의 설정 → 업데이트 탭 / **제거**: 포함된 `uninstaller` 실행",
               "",
-              "## 오픈소스 라이선스",
-              "- 모든 패키지는 **Qt " + process.env.QT_VERSION + "** 공유 라이브러리를 **LGPLv3** 조건으로 동적 링크해 포함합니다. 포함된 Qt 라이브러리는 인터페이스가 호환되는 직접 빌드한 버전으로 교체할 수 있습니다.",
-              "- 라이선스 전문과 교체 방법은 패키지의 `LGPL-3.0.txt`, `THIRD_PARTY_LICENSES.txt` 또는 앱의 **도움말 → 소프트웨어 정보 → 오픈소스 라이선스**에서 확인할 수 있습니다.",
-              "- Qt 소스 코드: https://download.qt.io/official_releases/qt/6.10/" + process.env.QT_VERSION + "/"
+              "## How to Run",
+              "- **Windows (`x86_64`)**: Install the `.msi`, or extract the whole `.zip` and run `ptyloom.exe`. Use the same package on Windows 11 on Arm.",
+              "- **macOS 13 or later (Apple Silicon & Intel)**: Open the `.dmg` and move the app to Applications. If macOS blocks the first launch, choose **System Settings → Privacy & Security → Open Anyway**.",
+              "- **Update**: Settings → Updates in the app / **Uninstall**: run the included `uninstaller`",
+              "",
+              "## 오픈소스 라이선스 / Open Source Licenses",
+              "- **Qt " + process.env.QT_VERSION + "** 공유 라이브러리를 **LGPLv3** 조건으로 동적 링크해 포함하며, 인터페이스가 호환되는 직접 빌드한 버전으로 교체할 수 있습니다. / Includes dynamically linked **Qt " + process.env.QT_VERSION + "** libraries under the **LGPLv3**, which you may replace with your own interface-compatible build.",
+              "- 라이선스 전문과 교체 방법 / License texts and replacement steps: `LGPL-3.0.txt`, `THIRD_PARTY_LICENSES.txt`",
+              "- Qt 소스 코드 / source code: https://download.qt.io/official_releases/qt/6.10/" + process.env.QT_VERSION + "/"
             ].join("\n");
             fs.writeFileSync("release-notes.md", section + "\n" + usage + "\n");
           '
