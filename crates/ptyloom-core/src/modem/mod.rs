@@ -59,11 +59,11 @@ pub(crate) fn safe_file_name(raw: &str) -> String {
     }
 }
 
-/// Inserts ` (index)` before the extension, e.g. `report (1).txt`.
+/// Inserts `-index` before the extension, e.g. `report-1.txt`.
 pub(crate) fn numbered_file_name(name: &str, index: usize) -> String {
     match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() => format!("{stem} ({index}).{ext}"),
-        _ => format!("{name} ({index})"),
+        Some((stem, ext)) if !stem.is_empty() => format!("{stem}-{index}.{ext}"),
+        _ => format!("{name}-{index}"),
     }
 }
 
@@ -401,17 +401,17 @@ mod tests {
 
     #[test]
     fn numbers_go_before_the_extension() {
-        assert_eq!(numbered_file_name("a.txt", 1), "a (1).txt");
-        assert_eq!(numbered_file_name("a.tar.gz", 2), "a.tar (2).gz");
-        assert_eq!(numbered_file_name("Makefile", 3), "Makefile (3)");
-        assert_eq!(numbered_file_name(".bashrc", 4), ".bashrc (4)");
+        assert_eq!(numbered_file_name("a.txt", 1), "a-1.txt");
+        assert_eq!(numbered_file_name("a.tar.gz", 2), "a.tar-2.gz");
+        assert_eq!(numbered_file_name("Makefile", 3), "Makefile-3");
+        assert_eq!(numbered_file_name(".bashrc", 4), ".bashrc-4");
     }
 
     #[test]
     fn save_path_never_overwrites_existing_files() {
         let dir = temp_dir("unique");
         std::fs::write(dir.join("a.txt"), b"keep").unwrap();
-        assert_eq!(resolve_save_path(&dir, "a.txt").1, "a (1).txt");
+        assert_eq!(resolve_save_path(&dir, "a.txt").1, "a-1.txt");
         assert_eq!(resolve_save_path(&dir, "b.txt").1, "b.txt");
         let _ = std::fs::remove_dir_all(&dir);
     }

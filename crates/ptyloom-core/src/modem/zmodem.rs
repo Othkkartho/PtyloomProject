@@ -424,8 +424,8 @@ async fn send_file_offer(
 
 /// Sends one file. Returns the bytes sent, or `None` if the receiver skipped it.
 ///
-/// `rz` skips names that already exist, so a skipped file is offered again as `name (1)`,
-/// `name (2)`, and so on.
+/// `rz` skips names that already exist, so a skipped file is offered again as `name-1`,
+/// `name-2`, and so on.
 async fn send_file<F>(
     ch: &mut ModemChannel,
     wire: WireFormat,
@@ -882,7 +882,7 @@ mod tests {
         assert_eq!(total, 10);
         assert_eq!(
             statuses,
-            vec![("a (999)".into(), "skipped".into()), ("b".into(), "completed".into())]
+            vec![("a-999".into(), "skipped".into()), ("b".into(), "completed".into())]
         );
         let tail = zdata(4, b"456789");
         let written = written.lock().unwrap();
@@ -907,8 +907,8 @@ mod tests {
             };
             for (expected, reply) in [
                 (offer("foo.txt"), ZSKIP),
-                (offer("foo (1).txt"), ZSKIP),
-                (offer("foo (2).txt"), ZRPOS),
+                (offer("foo-1.txt"), ZSKIP),
+                (offer("foo-2.txt"), ZRPOS),
                 (build_zhex_header(ZEOF, pos_to_flags(5)), ZRINIT),
                 (build_zhex_header(ZFIN, [0; 4]), ZFIN),
             ] {
@@ -929,7 +929,7 @@ mod tests {
         receiver.await.unwrap();
 
         assert_eq!(total, 5);
-        assert!(events.iter().all(|(name, _)| name == "foo (2).txt"));
+        assert!(events.iter().all(|(name, _)| name == "foo-2.txt"));
         assert_eq!(events.last().unwrap().1, "completed");
         assert!(events.iter().all(|(_, status)| status != "skipped"));
         let _ = std::fs::remove_dir_all(&dir);
