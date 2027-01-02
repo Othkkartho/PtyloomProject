@@ -166,3 +166,39 @@ test('buildAsciiFontFaceCss and buildEffectiveTerminalFontFamily support dual fo
   );
   assert.ok(macD2.startsWith('"D2Coding"'));
 });
+
+test('buildEffectiveTerminalFontFamily lists monospace before every emoji font', () => {
+  const emojiFonts = ['"Apple Color Emoji"', '"Segoe UI Emoji"', '"Noto Color Emoji"'];
+  const fontPairs = [
+    ['"Cascadia Code", monospace', ''],
+    ['"Cascadia Code", monospace', 'D2Coding'],
+    ['"Malgun Gothic", monospace', ''],
+    ['"Gulim", monospace', ''],
+    ['monospace', ''],
+  ];
+  for (const platform of ['mac', 'win', 'linux']) {
+    for (const useAsciiUnicodeRangeAlias of [false, true]) {
+      for (const [ascii, nonAscii] of fontPairs) {
+        const stack = buildEffectiveTerminalFontFamily(ascii, nonAscii, true, {
+          platform,
+          useAsciiUnicodeRangeAlias,
+        });
+        const families = stack.split(', ');
+        const monospaceIndex = families.indexOf('monospace');
+        assert.notEqual(monospaceIndex, -1, `${platform}: no monospace in ${stack}`);
+        assert.equal(families.lastIndexOf('monospace'), monospaceIndex);
+        for (const emoji of emojiFonts) {
+          assert.ok(
+            families.indexOf(emoji) > monospaceIndex,
+            `${platform}: ${emoji} must follow monospace in ${stack}`
+          );
+        }
+      }
+    }
+  }
+
+  assert.equal(
+    buildEffectiveTerminalFontFamily('"Cascadia Code", monospace', '', true, { platform: 'linux' }),
+    '"Cascadia Code", monospace, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"'
+  );
+});
