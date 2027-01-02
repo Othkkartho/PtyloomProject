@@ -15,8 +15,8 @@ export function hasDuplicateEntryName(
 }
 
 /**
- * Generates a unique filename by appending `-1`, `-2`, ... before the extension
- * (e.g. `report.txt` -> `report-1.txt`, `README` -> `README-1`, `.env` -> `.env-1`).
+ * Generates a unique filename by appending ` (1)`, ` (2)`, ... before the extension
+ * (e.g. `report.txt` -> `report (1).txt`, `README` -> `README (1)`, `.env` -> `.env (1)`).
  */
 export function generateUniqueFileName(
   originalName: string,
@@ -30,7 +30,7 @@ export function generateUniqueFileName(
 
   let counter = 1;
   while (true) {
-    const candidate = `${stem}-${counter}${ext}`;
+    const candidate = `${stem} (${counter})${ext}`;
     if (!existingNames.has(candidate)) {
       return candidate;
     }

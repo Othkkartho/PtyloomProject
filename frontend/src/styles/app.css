@@ -4580,6 +4580,19 @@ textarea:focus {
   gap: 1px;
 }
 
+.menubar-dropdown.has-submenu {
+  max-height: none;
+  overflow: visible;
+}
+
+.context-submenu-anchor.is-open > .menubar-item {
+  background: var(--bg-elevated);
+}
+
+.context-menu.context-submenu.menubar-submenu {
+  background: var(--bg-surface);
+}
+
 .toolbar-dropdown {
   min-width: 196px;
 }
@@ -4727,27 +4740,41 @@ textarea:focus {
   gap: 3px;
 }
 
-.font-toolbar {
+.tb-btn-aa {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Visible overflow lets the nested lists extend past the popover. */
+.tb-font-popover {
+  width: 290px;
+  max-height: none;
+  overflow: visible;
+}
+
+.tb-font-row {
   display: flex;
   align-items: center;
-  gap: 3px;
-  min-width: 0;
-  margin: 0 3px;
+  gap: 6px;
+  padding: 4px;
 }
 
 .tb-font-family {
-  min-width: 48px;
+  flex: 1;
+  min-width: 0;
+}
+
+.tb-font-size {
+  flex: 0 0 64px;
 }
 
 .tb-font-btn {
-  height: 24px;
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
-  padding: 0 4px 0 7px;
+  padding: 0 6px 0 8px;
   gap: 4px;
-  flex-shrink: 1;
   border-color: var(--border-color);
-  background: var(--bg-surface);
+  background: var(--bg-base);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -4757,17 +4784,12 @@ textarea:focus {
 }
 
 .tb-font-label {
+  flex: 1;
   min-width: 0;
-  max-width: 130px;
   overflow: hidden;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-@media (max-width: 900px) {
-  .tb-font-label {
-    max-width: 84px;
-  }
 }
 
 .tb-font-menu {

@@ -59,16 +59,21 @@ pub(crate) fn safe_file_name(raw: &str) -> String {
     }
 }
 
+/// Inserts ` (index)` before the extension, e.g. `report (1).txt`.
+pub(crate) fn numbered_file_name(name: &str, index: usize) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => format!("{stem} ({index}).{ext}"),
+        _ => format!("{name} ({index})"),
+    }
+}
+
 /// Picks a path in `dir` for a received file without overwriting an existing one.
 pub(crate) fn resolve_save_path(dir: &Path, raw_name: &str) -> (PathBuf, String) {
     let name = safe_file_name(raw_name);
     let mut candidate = name.clone();
     let mut index = 1;
     while dir.join(&candidate).exists() {
-        candidate = match name.rsplit_once('.') {
-            Some((stem, ext)) if !stem.is_empty() => format!("{stem} ({index}).{ext}"),
-            _ => format!("{name} ({index})"),
-        };
+        candidate = numbered_file_name(&name, index);
         index += 1;
     }
     (dir.join(&candidate), candidate)
@@ -392,6 +397,14 @@ mod tests {
         assert_eq!(safe_file_name("../.."), "received.bin");
         assert_eq!(safe_file_name(""), "received.bin");
         assert_eq!(wire_file_name(Path::new(nfd)), "한글.txt");
+    }
+
+    #[test]
+    fn numbers_go_before_the_extension() {
+        assert_eq!(numbered_file_name("a.txt", 1), "a (1).txt");
+        assert_eq!(numbered_file_name("a.tar.gz", 2), "a.tar (2).gz");
+        assert_eq!(numbered_file_name("Makefile", 3), "Makefile (3)");
+        assert_eq!(numbered_file_name(".bashrc", 4), ".bashrc (4)");
     }
 
     #[test]

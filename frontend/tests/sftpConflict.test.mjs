@@ -11,28 +11,28 @@ test('hasDuplicateEntryName checks exact entry name presence', () => {
   assert.equal(hasDuplicateEntryName('other.txt', existing), false);
 });
 
-test('generateUniqueFileName appends -1, -2, ... before extension or at end for extensionless/dotfiles', () => {
+test('generateUniqueFileName appends (1), (2), ... before extension or at end for extensionless/dotfiles', () => {
   assert.equal(
     generateUniqueFileName('report.txt', new Set(['report.txt'])),
-    'report-1.txt'
+    'report (1).txt'
   );
   assert.equal(
     generateUniqueFileName(
       'report.txt',
-      new Set(['report.txt', 'report-1.txt', 'report-2.txt'])
+      new Set(['report.txt', 'report (1).txt', 'report (2).txt'])
     ),
-    'report-3.txt'
+    'report (3).txt'
   );
   assert.equal(
-    generateUniqueFileName('README', new Set(['README', 'README-1'])),
-    'README-2'
+    generateUniqueFileName('README', new Set(['README', 'README (1)'])),
+    'README (2)'
   );
   assert.equal(
     generateUniqueFileName('.env', new Set(['.env'])),
-    '.env-1'
+    '.env (1)'
   );
   assert.equal(
     generateUniqueFileName('archive.tar.gz', new Set(['archive.tar.gz'])),
-    'archive.tar-1.gz'
+    'archive.tar (1).gz'
   );
 });

@@ -29,6 +29,7 @@ import {
   type WorkspaceGroupNode,
 } from '../utils/workspaceTree';
 import type { TabItem } from '../types';
+import { KeyInputSyncMenu } from './KeyInputSyncMenu';
 import { ModemTransferMenu } from './ModemTransferMenu';
 import { SftpTabView } from './SftpTabView';
 import { TerminalPane } from './TerminalPane';
@@ -637,6 +638,9 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
               disabled={menuPane.status !== 'connected'}
               onDone={() => setTabMenu(null)}
             />
+          )}
+          {isTerminalTab(tabMenu.tab) && (
+            <KeyInputSyncMenu variant="context" onDone={() => setTabMenu(null)} />
           )}
           <div className="context-menu-sep" />
 

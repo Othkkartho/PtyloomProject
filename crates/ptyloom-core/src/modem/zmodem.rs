@@ -1,7 +1,7 @@
 use super::crc::{crc16_xmodem, crc32_ieee};
 use super::{
-    resolve_save_path, wire_file_name, ModemChannel, ModemDirection, ModemProgress, ModemProtocol,
-    CAN,
+    numbered_file_name, resolve_save_path, wire_file_name, ModemChannel, ModemDirection,
+    ModemProgress, ModemProtocol, CAN,
 };
 use crate::backend::SessionError;
 use std::io::{Error, ErrorKind};
@@ -47,6 +47,8 @@ const SUBPACKET_SIZE: usize = 1024;
 const MAX_SUBPACKET_SIZE: usize = 64 * 1024;
 const MAX_RECOVERIES: usize = 20;
 const ABORT_CAN_COUNT: usize = 5;
+/// Numbered names offered to a receiver that keeps skipping a file.
+const MAX_RENAME_ATTEMPTS: usize = 999;
 
 fn invalid(message: impl Into<String>) -> SessionError {
     Error::new(ErrorKind::InvalidData, message.into()).into()
@@ -408,7 +410,22 @@ where
     }
 }
 
+/// Offers a file to the receiver, which answers with ZRPOS or ZSKIP.
+async fn send_file_offer(
+    ch: &mut ModemChannel,
+    wire: WireFormat,
+    file_name: &str,
+    total: u64,
+) -> Result<(), SessionError> {
+    ch.write_all(&wire.header(ZFILE, [0; 4])).await?;
+    let meta = format!("{file_name}\0{total} 0 100644 0 1 {total}\0");
+    ch.write_all(&wire.subpacket(meta.as_bytes(), ZCRCW)).await
+}
+
 /// Sends one file. Returns the bytes sent, or `None` if the receiver skipped it.
+///
+/// `rz` skips names that already exist, so a skipped file is offered again as `name (1)`,
+/// `name (2)`, and so on.
 async fn send_file<F>(
     ch: &mut ModemChannel,
     wire: WireFormat,
@@ -418,13 +435,13 @@ async fn send_file<F>(
 where
     F: FnMut(ModemProgress) + Send,
 {
-    let file_name = wire_file_name(path);
+    let base_name = wire_file_name(path);
+    let mut candidate_name = base_name.clone();
+    let mut attempt = 0usize;
     let mut file = tokio::fs::File::open(path).await?;
     let total = file.metadata().await?.len();
 
-    ch.write_all(&wire.header(ZFILE, [0; 4])).await?;
-    let meta = format!("{file_name}\0{total} 0 100644 0 1 {total}\0");
-    ch.write_all(&wire.subpacket(meta.as_bytes(), ZCRCW)).await?;
+    send_file_offer(ch, wire, &candidate_name, total).await?;
 
     let mut sent = None;
     let mut recoveries = 0;
@@ -438,9 +455,16 @@ where
                     return Err(invalid("ZMODEM receiver requested too many retries"));
                 }
                 let offset = flags_to_pos(header.flags).min(total);
-                sent =
-                    stream_file_data(ch, wire, &mut file, &file_name, offset, total, on_progress)
-                        .await?;
+                sent = stream_file_data(
+                    ch,
+                    wire,
+                    &mut file,
+                    &candidate_name,
+                    offset,
+                    total,
+                    on_progress,
+                )
+                .await?;
                 if let Some(end) = sent {
                     ch.write_all(&build_zhex_header(ZEOF, pos_to_flags(end)))
                         .await?;
@@ -449,12 +473,26 @@ where
             ZRINIT => {
                 // Before the data this is a repeat of the receiver's initial announcement.
                 if let Some(end) = sent {
-                    on_progress(progress(ModemDirection::Send, &file_name, end, total, "completed"));
+                    on_progress(progress(
+                        ModemDirection::Send,
+                        &candidate_name,
+                        end,
+                        total,
+                        "completed",
+                    ));
                     return Ok(Some(end));
                 }
             }
             ZSKIP => {
-                on_progress(progress(ModemDirection::Send, &file_name, 0, total, "skipped"));
+                if sent.is_none() {
+                    attempt += 1;
+                    if attempt <= MAX_RENAME_ATTEMPTS {
+                        candidate_name = numbered_file_name(&base_name, attempt);
+                        send_file_offer(ch, wire, &candidate_name, total).await?;
+                        continue;
+                    }
+                }
+                on_progress(progress(ModemDirection::Send, &candidate_name, 0, total, "skipped"));
                 return Ok(None);
             }
             ZACK => {}
@@ -814,7 +852,11 @@ mod tests {
         for _ in 0..2 {
             input.extend(build_zhex_header(ZRINIT, [0, 0, 0, CANFC32]));
         }
-        for (kind, pos) in [(ZSKIP, 0), (ZRPOS, 0), (ZRPOS, 4)] {
+        // The receiver refuses the original name and every numbered one.
+        for _ in 0..=MAX_RENAME_ATTEMPTS {
+            input.extend(build_zhex_header(ZSKIP, [0; 4]));
+        }
+        for (kind, pos) in [(ZRPOS, 0), (ZRPOS, 4)] {
             input.extend(build_zhex_header(kind, pos_to_flags(pos)));
         }
         let (mut ch, tx, written) = scripted(input);
@@ -840,13 +882,56 @@ mod tests {
         assert_eq!(total, 10);
         assert_eq!(
             statuses,
-            vec![("a".into(), "skipped".into()), ("b".into(), "completed".into())]
+            vec![("a (999)".into(), "skipped".into()), ("b".into(), "completed".into())]
         );
         let tail = zdata(4, b"456789");
         let written = written.lock().unwrap();
         assert!(written.windows(tail.len()).any(|w| w == tail));
         assert!(written.ends_with(b"OO"));
         drop(written);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sender_numbers_names_the_receiver_skips() {
+        let dir = temp_dir();
+        let path = dir.join("foo.txt");
+        std::fs::write(&path, b"hello").unwrap();
+        let (mut ch, tx, written) = scripted(build_zhex_header(ZRINIT, [0, 0, 0, CANFC32]));
+
+        // Replies only once the sender has written the frame being answered.
+        let sent = Arc::clone(&written);
+        let receiver = tokio::spawn(async move {
+            let offer = |name: &str| {
+                build_zbin32_subpacket(format!("{name}\x005 0 100644 0 1 5\0").as_bytes(), ZCRCW, false)
+            };
+            for (expected, reply) in [
+                (offer("foo.txt"), ZSKIP),
+                (offer("foo (1).txt"), ZSKIP),
+                (offer("foo (2).txt"), ZRPOS),
+                (build_zhex_header(ZEOF, pos_to_flags(5)), ZRINIT),
+                (build_zhex_header(ZFIN, [0; 4]), ZFIN),
+            ] {
+                while !sent.lock().unwrap().ends_with(&expected) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                tx.send(build_zhex_header(reply, [0; 4]).into()).await.unwrap();
+            }
+        });
+        let mut events = Vec::new();
+        let total = tokio::time::timeout(
+            Duration::from_secs(5),
+            send_files(&mut ch, &[path], |p| events.push((p.file_name, p.status))),
+        )
+        .await
+        .expect("sender must offer the expected names")
+        .unwrap();
+        receiver.await.unwrap();
+
+        assert_eq!(total, 5);
+        assert!(events.iter().all(|(name, _)| name == "foo (2).txt"));
+        assert_eq!(events.last().unwrap().1, "completed");
+        assert!(events.iter().all(|(_, status)| status != "skipped"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
