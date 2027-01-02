@@ -1,31 +1,60 @@
+import type { CustomKeyMapping } from '../types';
+
+export type ShortcutCategory = 'session' | 'view' | 'terminal' | 'sync' | 'navigation';
+
 export interface ShortcutActionMeta {
   id: string;
   labelKey: string;
+  category: ShortcutCategory;
+  /** Empty when the action is unbound by default. */
   defaultBinding: string;
 }
 
+export const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
+  'session',
+  'view',
+  'terminal',
+  'sync',
+  'navigation',
+];
+
+/** IDs must match the defaults in `crates/ptyloom-protocol/src/bookmark.rs`. */
 export const SHORTCUT_ACTIONS: ShortcutActionMeta[] = [
-  { id: 'manual', labelKey: 'shortcutManual', defaultBinding: 'F1' },
-  { id: 'open_settings', labelKey: 'shortcutOpenSettings', defaultBinding: 'Ctrl+,' },
-  { id: 'open_session_manager', labelKey: 'shortcutOpenSessionManager', defaultBinding: 'Ctrl+O' },
-  { id: 'quick_connect', labelKey: 'shortcutQuickConnect', defaultBinding: 'Ctrl+Shift+E' },
-  { id: 'new_tab', labelKey: 'shortcutNewTab', defaultBinding: 'Ctrl+Shift+T' },
-  { id: 'close_session', labelKey: 'shortcutCloseSession', defaultBinding: 'Ctrl+W' },
-  { id: 'next_tab', labelKey: 'shortcutNextTab', defaultBinding: 'Ctrl+Tab' },
-  { id: 'prev_tab', labelKey: 'shortcutPrevTab', defaultBinding: 'Ctrl+Shift+Tab' },
-  { id: 'save_bookmark', labelKey: 'shortcutSaveBookmark', defaultBinding: 'Ctrl+Shift+D' },
-  { id: 'open_sftp', labelKey: 'shortcutOpenSftp', defaultBinding: 'Ctrl+Shift+S' },
-  { id: 'search_terminal', labelKey: 'shortcutSearchTerminal', defaultBinding: 'Ctrl+Shift+F' },
-  { id: 'toggle_bookmarks', labelKey: 'shortcutToggleBookmarks', defaultBinding: 'Ctrl+Shift+B' },
-  { id: 'toggle_broadcast', labelKey: 'shortcutToggleBroadcast', defaultBinding: 'Ctrl+Shift+M' },
-  { id: 'toggle_quick_commands', labelKey: 'shortcutToggleQuickCommands', defaultBinding: 'Ctrl+Shift+Q' },
-  { id: 'toggle_left_sidebar', labelKey: 'shortcutToggleLeftSidebar', defaultBinding: 'Ctrl+B' },
-  { id: 'toggle_bottom_panel', labelKey: 'shortcutToggleBottomPanel', defaultBinding: 'Ctrl+J' },
-  { id: 'toggle_right_sidebar', labelKey: 'shortcutToggleRightSidebar', defaultBinding: 'Ctrl+Alt+B' },
-  { id: 'toggle_fullscreen', labelKey: 'shortcutToggleFullscreen', defaultBinding: 'Alt+Enter' },
-  { id: 'font_size_increase', labelKey: 'shortcutFontSizeIncrease', defaultBinding: 'Ctrl+=' },
-  { id: 'font_size_decrease', labelKey: 'shortcutFontSizeDecrease', defaultBinding: 'Ctrl+-' },
-  { id: 'font_size_reset', labelKey: 'shortcutFontSizeReset', defaultBinding: 'Ctrl+0' },
+  { id: 'open_session_manager', labelKey: 'shortcutOpenSessionManager', category: 'session', defaultBinding: 'Ctrl+O' },
+  { id: 'quick_connect', labelKey: 'shortcutQuickConnect', category: 'session', defaultBinding: 'Ctrl+Shift+E' },
+  { id: 'new_tab', labelKey: 'shortcutNewTab', category: 'session', defaultBinding: 'Ctrl+Shift+T' },
+  { id: 'close_session', labelKey: 'shortcutCloseSession', category: 'session', defaultBinding: 'Ctrl+W' },
+  { id: 'duplicate_session', labelKey: 'shortcutDuplicateSession', category: 'session', defaultBinding: '' },
+  { id: 'reconnect_session', labelKey: 'shortcutReconnectSession', category: 'session', defaultBinding: '' },
+  { id: 'disconnect_session', labelKey: 'shortcutDisconnectSession', category: 'session', defaultBinding: '' },
+  { id: 'save_bookmark', labelKey: 'shortcutSaveBookmark', category: 'session', defaultBinding: 'Ctrl+Shift+D' },
+  { id: 'open_sftp', labelKey: 'shortcutOpenSftp', category: 'session', defaultBinding: 'Ctrl+Shift+S' },
+  { id: 'manual', labelKey: 'shortcutManual', category: 'view', defaultBinding: 'F1' },
+  { id: 'open_settings', labelKey: 'shortcutOpenSettings', category: 'view', defaultBinding: 'Ctrl+,' },
+  { id: 'toggle_bookmarks', labelKey: 'shortcutToggleBookmarks', category: 'view', defaultBinding: 'Ctrl+Shift+B' },
+  { id: 'toggle_quick_commands', labelKey: 'shortcutToggleQuickCommands', category: 'view', defaultBinding: 'Ctrl+Shift+Q' },
+  { id: 'toggle_left_sidebar', labelKey: 'shortcutToggleLeftSidebar', category: 'view', defaultBinding: 'Ctrl+B' },
+  { id: 'toggle_bottom_panel', labelKey: 'shortcutToggleBottomPanel', category: 'view', defaultBinding: 'Ctrl+J' },
+  { id: 'toggle_right_sidebar', labelKey: 'shortcutToggleRightSidebar', category: 'view', defaultBinding: 'Ctrl+Alt+B' },
+  { id: 'toggle_fullscreen', labelKey: 'shortcutToggleFullscreen', category: 'view', defaultBinding: 'Alt+Enter' },
+  { id: 'toggle_multi_fullscreen', labelKey: 'shortcutToggleMultiFullscreen', category: 'view', defaultBinding: 'Alt+Shift+Enter' },
+  { id: 'font_size_increase', labelKey: 'shortcutFontSizeIncrease', category: 'view', defaultBinding: 'Ctrl+=' },
+  { id: 'font_size_decrease', labelKey: 'shortcutFontSizeDecrease', category: 'view', defaultBinding: 'Ctrl+-' },
+  { id: 'font_size_reset', labelKey: 'shortcutFontSizeReset', category: 'view', defaultBinding: 'Ctrl+0' },
+  { id: 'search_terminal', labelKey: 'shortcutSearchTerminal', category: 'terminal', defaultBinding: 'Ctrl+Shift+F' },
+  { id: 'terminal_copy', labelKey: 'shortcutTerminalCopy', category: 'terminal', defaultBinding: '' },
+  { id: 'terminal_paste', labelKey: 'shortcutTerminalPaste', category: 'terminal', defaultBinding: '' },
+  { id: 'terminal_clear', labelKey: 'shortcutTerminalClear', category: 'terminal', defaultBinding: '' },
+  { id: 'toggle_column_mode', labelKey: 'shortcutToggleColumnMode', category: 'terminal', defaultBinding: '' },
+  { id: 'export_log', labelKey: 'shortcutExportLog', category: 'terminal', defaultBinding: '' },
+  { id: 'toggle_input_sync', labelKey: 'shortcutToggleInputSync', category: 'sync', defaultBinding: '' },
+  { id: 'toggle_broadcast', labelKey: 'shortcutToggleBroadcast', category: 'sync', defaultBinding: 'Ctrl+Shift+M' },
+  { id: 'next_tab', labelKey: 'shortcutNextTab', category: 'navigation', defaultBinding: 'Ctrl+Tab' },
+  { id: 'prev_tab', labelKey: 'shortcutPrevTab', category: 'navigation', defaultBinding: 'Ctrl+Shift+Tab' },
+  { id: 'focus_pane_left', labelKey: 'shortcutFocusPaneLeft', category: 'navigation', defaultBinding: '' },
+  { id: 'focus_pane_right', labelKey: 'shortcutFocusPaneRight', category: 'navigation', defaultBinding: '' },
+  { id: 'focus_pane_up', labelKey: 'shortcutFocusPaneUp', category: 'navigation', defaultBinding: '' },
+  { id: 'focus_pane_down', labelKey: 'shortcutFocusPaneDown', category: 'navigation', defaultBinding: '' },
 ];
 
 export const KNOWN_SHORTCUT_IDS = new Set(SHORTCUT_ACTIONS.map((a) => a.id));
@@ -213,14 +242,16 @@ export function keyboardEventToShortcut(
   return normalizeShortcut(parts.join('+'));
 }
 
+export interface ShortcutKeyEvent {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}
+
 export function matchesShortcut(
-  e: {
-    key: string;
-    ctrlKey: boolean;
-    metaKey: boolean;
-    altKey: boolean;
-    shiftKey: boolean;
-  },
+  e: ShortcutKeyEvent,
   binding: string | undefined,
   isMac = false
 ): boolean {
@@ -273,4 +304,58 @@ export function validateShortcutsNoDuplicates(
     seen.set(key, id);
   }
   return { valid: true };
+}
+
+const SIMPLE_ESCAPES: Record<string, string> = {
+  r: '\r',
+  n: '\n',
+  t: '\t',
+  e: '\x1b',
+  '\\': '\\',
+};
+
+/**
+ * Decodes `\r`, `\n`, `\t`, `\e`, `\xHH` and `\\`. Unknown or incomplete escapes are kept as typed.
+ * `\xHH` is a code point, so values above 7F are sent in the encoding of the session.
+ */
+export function parseEscapeSequence(raw: string): string {
+  return raw.replace(
+    /\\(?:x([0-9a-fA-F]{2})|([rnte\\]))/g,
+    (_match, hex: string | undefined, simple: string) =>
+      hex ? String.fromCharCode(parseInt(hex, 16)) : SIMPLE_ESCAPES[simple]
+  );
+}
+
+/** Returns the first usable mapping bound to the pressed keys. */
+export function matchCustomKeyMapping(
+  e: ShortcutKeyEvent,
+  mappings: readonly CustomKeyMapping[] | null | undefined,
+  isMac = false
+): CustomKeyMapping | null {
+  return (
+    mappings?.find((m) => m.sequence !== '' && matchesShortcut(e, m.shortcut, isMac)) ?? null
+  );
+}
+
+/** Finds another custom mapping that already uses the candidate binding. */
+export function findCustomMappingConflict(
+  mappings: readonly CustomKeyMapping[],
+  candidateBinding: string,
+  excludeId?: string
+): CustomKeyMapping | null {
+  const canon = normalizeShortcut(candidateBinding).toLowerCase();
+  if (!canon) return null;
+  return (
+    mappings.find(
+      (m) => m.id !== excludeId && normalizeShortcut(m.shortcut).toLowerCase() === canon
+    ) ?? null
+  );
+}
+
+/** A custom mapping on a plain character would make that character impossible to type. */
+export function isTypingShortcut(binding: string): boolean {
+  const parts = normalizeShortcut(binding).split('+').filter(Boolean);
+  const key = parts.at(-1) ?? '+';
+  const hasModifier = parts.includes('Ctrl') || parts.includes('Alt');
+  return !hasModifier && (key.length === 1 || key === 'Space');
 }

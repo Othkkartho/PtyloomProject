@@ -14,7 +14,7 @@ const GITHUB_RELEASES_URL = 'https://github.com/Othkkartho/PtyloomProject/releas
 export const AboutModal: React.FC = () => {
   const { t } = useI18n();
   const { aboutOpen, setAboutOpen, openManual, transport, settings } = useAppStore();
-  const [version, setVersion] = useState('0.12.0');
+  const [version, setVersion] = useState('0.12.1');
   const [licensesOpen, setLicensesOpen] = useState(false);
 
   useEffect(() => {

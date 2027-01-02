@@ -34,6 +34,7 @@ import {
 import { createHangulNfcStream, normalizeInputNfc } from './hangulNfc';
 import { isTerminalReport } from './inputSync';
 import { findLigatureRanges } from './ligatureJoiner';
+import { matchCustomKeyMapping, parseEscapeSequence } from './keybindings';
 import { attachMacWebKitImeHandler } from './macWebKitIme';
 import { isAppShortcutEvent, isMacPlatform, isMacWebKit } from './platform';
 import { extractCwdFromPromptLine } from './sftpInitialPath';
@@ -134,22 +135,60 @@ export interface AttachCallbacks {
 const registry = new Map<string, RegistryEntry>();
 const webglPool = new WebglLruPool();
 
+function refreshTerminal(entry: RegistryEntry): void {
+  if (entry.disposed || entry.term.rows <= 0) return;
+  try {
+    entry.term.refresh(0, entry.term.rows - 1);
+  } catch {
+    // Ignore
+  }
+}
+
+function scheduleRefresh(entry: RegistryEntry): void {
+  requestAnimationFrame(() => refreshTerminal(entry));
+}
+
+/**
+ * Clears the glyph atlas of `entry`. Terminals with the same font and theme share one atlas,
+ * and `refresh` skips cells that look unchanged, so every WebGL pane must drop its cached
+ * glyph positions too or it shows garbled text.
+ */
+function clearGlyphAtlas(entry: RegistryEntry): void {
+  const others = [...registry.values()].filter((e) => e !== entry && e.webglAddon);
+  for (const target of [entry, ...others]) {
+    if (target.disposed) continue;
+    try {
+      target.term.clearTextureAtlas();
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+function refreshAttachedTerminals(): void {
+  if (document.visibilityState === 'hidden') return;
+  for (const entry of registry.values()) {
+    if (entry.hostEl.isConnected) refreshTerminal(entry);
+  }
+}
+
+// The compositor may drop terminal surfaces while the window is hidden or in the background.
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', refreshAttachedTerminals);
+  window.addEventListener('focus', refreshAttachedTerminals);
+}
+
 /** Falls back to the DOM renderer. The glyph atlas is freed with its last terminal. */
 function releaseWebgl(entry: RegistryEntry): void {
   const addon = entry.webglAddon;
   if (!addon) return;
   entry.webglAddon = null;
-  const canvases = [...entry.hostEl.querySelectorAll('canvas')];
   try {
     addon.dispose();
   } catch {
     // Ignore
   }
-  // Browsers limit live contexts, so do not leave them to the garbage collector.
-  for (const canvas of canvases) {
-    if (canvas.isConnected) continue;
-    canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
-  }
+  scheduleRefresh(entry);
 }
 
 /** Marks an attached pane as most recently used and gives it a WebGL renderer. */
@@ -180,7 +219,10 @@ function activateWebgl(paneId: string, entry: RegistryEntry): void {
     } catch {
       // Ignore
     }
+    return;
   }
+  clearGlyphAtlas(entry);
+  scheduleRefresh(entry);
 }
 
 function copySelection(entry: RegistryEntry): void {
@@ -304,26 +346,9 @@ function preloadFontFamilies(settings: AppSettings): Promise<void> {
 
 function clearAndRefreshTerminal(entry: RegistryEntry, paneId: string): void {
   if (entry.disposed) return;
-  try {
-    entry.term.clearTextureAtlas();
-  } catch {
-    // Ignore
-  }
-  if (entry.webglAddon) {
-    try {
-      entry.webglAddon.clearTextureAtlas();
-    } catch {
-      // Ignore
-    }
-  }
+  clearGlyphAtlas(entry);
   fitAndResizeTerminal(paneId, true);
-  if (entry.term.rows > 0) {
-    try {
-      entry.term.refresh(0, entry.term.rows - 1);
-    } catch {
-      // Ignore
-    }
-  }
+  refreshTerminal(entry);
 }
 
 function applyOptionsToEntry(
@@ -543,9 +568,14 @@ function buildEffectiveTheme(settings: AppSettings) {
   };
 }
 
-function sendInput(entry: RegistryEntry, sessionId: SessionId, text: string): void {
+function sendInput(
+  entry: RegistryEntry,
+  sessionId: SessionId,
+  text: string,
+  isUserSequence = false
+): void {
   const bytes = textEncoder.encode(normalizeInputNfc(text));
-  const targets = isTerminalReport(text)
+  const targets = !isUserSequence && isTerminalReport(text)
     ? []
     : entry.callbacks.getInputSyncTargets?.(sessionId) ?? [];
   if (targets.length > 1) {
@@ -787,6 +817,8 @@ export function ensureAndAttachTerminal(
     cursorBlink: settings.cursor_blink,
     scrollback: settings.scrollback,
     altClickMovesCursor: false,
+    // On by default on macOS, where it would replace a right-click paste with the word clicked.
+    rightClickSelectsWord: false,
     allowProposedApi: true,
   });
 
@@ -863,6 +895,19 @@ export function ensureAndAttachTerminal(
       return true;
     }
     const activeSettings = entry.callbacks.getSettings?.() ?? entry.settings;
+    const mapping = matchCustomKeyMapping(
+      e,
+      activeSettings.custom_key_mappings,
+      isMacPlatform()
+    );
+    if (mapping) {
+      e.preventDefault();
+      // This handler also sees keypress and keyup.
+      if (e.type === 'keydown') {
+        handleTerminalInput(parseEscapeSequence(mapping.sequence), true);
+      }
+      return false;
+    }
     if (isAppShortcutEvent(e, activeSettings.shortcuts)) {
       return false;
     }
@@ -975,12 +1020,16 @@ export function ensureAndAttachTerminal(
     if (entry.disposed) return;
     e.preventDefault();
     const selectedText = getSelectedTextForEntry(entry);
-    // Open context menu when text is selected or Shift+Right-Click; otherwise right-click pastes by default
-    if ((selectedText.length > 0 || e.shiftKey) && entry.callbacks.onContextMenu) {
-      entry.callbacks.onContextMenu(e.clientX, e.clientY, selectedText);
-      return;
+    const rightClickPaste =
+      (entry.callbacks.getSettings?.() ?? entry.settings).right_click_paste !== false;
+    if (!rightClickPaste) {
+      entry.callbacks.onContextMenu?.(e.clientX, e.clientY, selectedText);
+    } else if (selectedText.length > 0) {
+      copySelection(entry);
+      sendPasteInternal(entry, selectedText);
+    } else {
+      pasteFromClipboard(entry);
     }
-    pasteFromClipboard(entry);
   };
 
   hostEl.addEventListener('mousedown', onMouseDown, true);
@@ -991,7 +1040,7 @@ export function ensureAndAttachTerminal(
     hostEl.removeEventListener('contextmenu', onContextMenu);
   };
 
-  const handleTerminalInput = (text: string) => {
+  const handleTerminalInput = (text: string, isUserSequence = false) => {
     if (entry.disposed) return;
     if (shouldTriggerReconnectOnInput(entry.connectionState, text)) {
       entry.term.writeln(
@@ -1004,10 +1053,10 @@ export function ensureAndAttachTerminal(
     if (entry.connectionState !== 'connected' || entry.sessionId === null) {
       return;
     }
-    sendInput(entry, entry.sessionId, text);
+    sendInput(entry, entry.sessionId, text, isUserSequence);
   };
 
-  const dataSub = term.onData(handleTerminalInput);
+  const dataSub = term.onData((text) => handleTerminalInput(text));
   entry.disposeDataSub = () => dataSub.dispose();
 
   // Blink (Qt WebEngine) works with xterm.js's own CompositionHelper.
@@ -1090,6 +1139,7 @@ export function fitAndResizeTerminal(paneId: string, force = false): void {
   if (!entry || entry.disposed) return;
   if (!canFitContainer(entry.hostEl)) return;
   entry.fitAddon.fit();
+  refreshTerminal(entry);
   const dims = normalizeTerminalDimensions(entry.term.cols, entry.term.rows);
   entry.callbacks.onResizeDims?.(dims.cols, dims.rows);
   if (shouldSendTerminalResize(entry.sessionId, dims, entry.lastSentSize, force)) {
@@ -1113,6 +1163,16 @@ export function getTerminalSelectedText(paneId: string): string {
   const entry = registry.get(paneId);
   if (!entry || entry.disposed) return '';
   return getSelectedTextForEntry(entry);
+}
+
+export function copyTerminalSelection(paneId: string): void {
+  const entry = registry.get(paneId);
+  if (entry && !entry.disposed) copySelection(entry);
+}
+
+export function pasteClipboardToTerminal(paneId: string): void {
+  const entry = registry.get(paneId);
+  if (entry && !entry.disposed) pasteFromClipboard(entry);
 }
 
 export function setTerminalColumnMode(paneId: string, enabled: boolean): void {
@@ -1259,6 +1319,31 @@ export function exportTerminalLog(paneId: string): string | null {
     lines.pop();
   }
   return lines.join('\n');
+}
+
+/** Asks where to save the terminal output and writes it as a log file. */
+export async function saveTerminalLog(
+  transport: AppTransport,
+  paneId: string,
+  title: string
+): Promise<void> {
+  const content = exportTerminalLog(paneId);
+  if (content === null) return;
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
+    now.getDate()
+  )}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const safeTitle = title.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'session';
+  try {
+    await transport.saveFileWithDialog(
+      `ptyloom-${safeTitle}-${stamp}.log`,
+      [{ name: 'Log File', extensions: ['log', 'txt'] }],
+      new TextEncoder().encode(content)
+    );
+  } catch (err) {
+    console.error('Export log failed:', err);
+  }
 }
 
 export function resolveTerminalCurrentCwd(

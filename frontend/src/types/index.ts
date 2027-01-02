@@ -277,6 +277,14 @@ export interface TaskNotificationItem {
   timestamp: number;
 }
 
+/** User-defined key binding that sends `sequence` to the terminal. */
+export interface CustomKeyMapping {
+  id: string;
+  shortcut: string;
+  sequence: string;
+  label: string;
+}
+
 export interface AppSettings {
   theme: string;
   font_family: string;
@@ -306,6 +314,8 @@ export interface AppSettings {
   sftp_default_local_dir: string;
   custom_themes: CustomThemeTemplate[];
   shortcuts: Record<string, string>;
+  tutorial_completed?: boolean;
+  custom_key_mappings?: CustomKeyMapping[];
 }
 
 export interface LayoutState {
@@ -495,7 +505,10 @@ export type SplitDirection = 'horizontal' | 'vertical';
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
 export type BroadcastMode = 'all' | 'visible' | 'selected';
 /** Live keystroke sync between sessions, independent of the broadcast drawer. */
-export type InputSyncMode = 'off' | 'visible' | 'all';
+export type InputSyncMode = 'off' | 'current' | 'visible' | 'all';
+export type InputSyncScope = Exclude<InputSyncMode, 'off'>;
+/** `terminal` shows only the active tab group, `multi` keeps every split group. */
+export type FullscreenMode = 'none' | 'terminal' | 'multi';
 export type DockZone = 'left' | 'right' | 'bottom';
 export type DockViewId =
   | 'bookmarks'

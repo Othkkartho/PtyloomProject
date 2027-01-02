@@ -1,4 +1,4 @@
-export const MAX_ACTIVE_WEBGL = 4;
+export const MAX_ACTIVE_WEBGL = 6;
 
 /** Tracks which panes hold a WebGL context, least recently used first. */
 export class WebglLruPool {

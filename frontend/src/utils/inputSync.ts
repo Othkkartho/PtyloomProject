@@ -8,6 +8,7 @@ export function resolveInputSyncTargets(
   allSessionIds: readonly SessionId[]
 ): SessionId[] {
   if (mode === 'off') return [];
+  if (mode === 'current') return [originSessionId];
   const ids = mode === 'all' ? allSessionIds : visibleSessionIds;
   return [...new Set([originSessionId, ...ids])];
 }

@@ -20,13 +20,16 @@ import {
 import {
   DEFAULT_SHORTCUTS_MAP,
   SHORTCUT_ACTIONS,
+  SHORTCUT_CATEGORIES,
+  findCustomMappingConflict,
   findShortcutConflict,
+  isTypingShortcut,
   keyboardEventToShortcut,
   sanitizeShortcuts,
   validateShortcutsNoDuplicates,
+  type ShortcutCategory,
 } from '../utils/keybindings';
 import { isMacPlatform } from '../utils/platform';
-import { SEARCH_ENGINE_PRESETS } from '../utils/searchEngine';
 import { useI18n, type MessageKey } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import {
@@ -38,6 +41,7 @@ import {
 import type {
   AppLanguage,
   AppSettings,
+  CustomKeyMapping,
   CustomThemeTemplate,
   MasterKeyMode,
   UpdateCheckResult,
@@ -56,6 +60,18 @@ import {
 } from '../utils/sftpPathUtils';
 import { CustomThemeModal } from './CustomThemeModal';
 import { SearchableComboBox } from './SearchableComboBox';
+import { ReleaseNotesView } from './UpdateNotification';
+
+/** Marks the key capture target as a custom mapping instead of an app action. */
+const CUSTOM_CAPTURE_PREFIX = 'custom:';
+
+const SHORTCUT_CATEGORY_LABELS: Record<ShortcutCategory, MessageKey> = {
+  session: 'shortcutCategorySession',
+  view: 'shortcutCategoryView',
+  terminal: 'shortcutCategoryTerminal',
+  sync: 'shortcutCategorySync',
+  navigation: 'shortcutCategoryNavigation',
+};
 
 type SettingsTab =
   | 'general'
@@ -292,11 +308,20 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
     keywords: ['ctrl+c', 'ctrl+v', 'copy', 'paste', '복사', '붙여넣기'],
   },
   {
-    id: 'search-engine',
+    id: 'right-click-paste',
     category: 'terminal',
-    titleKey: 'fieldSearchEngine',
-    descKey: 'fieldSearchEngineDesc',
-    keywords: ['search engine', 'google', 'web', '검색 엔진'],
+    titleKey: 'fieldRightClickPaste',
+    descKey: 'fieldRightClickPasteDesc',
+    keywords: [
+      'right click',
+      'paste',
+      'context menu',
+      'zmodem',
+      '우클릭',
+      '오른쪽 버튼',
+      '붙여넣기',
+      '메뉴',
+    ],
   },
   {
     id: 'task-progress',
@@ -311,6 +336,13 @@ const SETTINGS_SEARCH_ITEMS: SearchableSettingMeta[] = [
     titleKey: 'tabKeybindings',
     descKey: 'keybindingsDesc',
     keywords: ['shortcut', 'keybinding', 'hotkey', '단축키', '키 매핑'],
+  },
+  {
+    id: 'custom-key-mappings',
+    category: 'keybindings',
+    titleKey: 'customKeyTitle',
+    descKey: 'customKeyDesc',
+    keywords: ['escape', 'sequence', 'macro', 'key mapping', '시퀀스', '사용자 지정', '키 매핑'],
   },
 ];
 
@@ -481,7 +513,7 @@ export const SettingsView: React.FC<{
     void transport
       .getAppVersion()
       .then(setAppVersion)
-      .catch(() => setAppVersion('0.11.2'));
+      .catch(() => setAppVersion('0.12.1'));
   }, [loadSystemFonts, transport, setKeybindCapturing]);
 
   useEffect(() => {
@@ -495,6 +527,63 @@ export const SettingsView: React.FC<{
     }
   }, [activeTab]);
 
+  const customMappings = draft.custom_key_mappings ?? [];
+
+  const customMappingName = (mapping: CustomKeyMapping) =>
+    mapping.label.trim() || mapping.sequence || t('customKeyTitle');
+
+  /** Describes what already uses the binding, or returns null when it is free. */
+  const describeBindingConflict = (
+    shortcuts: Record<string, string>,
+    mappings: readonly CustomKeyMapping[],
+    ownerId: string,
+    binding: string
+  ): string | null => {
+    const actionId = findShortcutConflict(shortcuts, ownerId, binding);
+    const mapping = findCustomMappingConflict(
+      mappings,
+      binding,
+      ownerId.startsWith(CUSTOM_CAPTURE_PREFIX)
+        ? ownerId.slice(CUSTOM_CAPTURE_PREFIX.length)
+        : undefined
+    );
+    if (!actionId && !mapping) return null;
+    const meta = SHORTCUT_ACTIONS.find((a) => a.id === actionId);
+    return t('keybindingConflictErr', {
+      binding,
+      action: meta ? t(meta.labelKey as MessageKey) : customMappingName(mapping!),
+    });
+  };
+
+  const updateCustomMapping = (id: string, patch: Partial<CustomKeyMapping>) =>
+    setDraft((prev) => ({
+      ...prev,
+      custom_key_mappings: (prev.custom_key_mappings ?? []).map((m) =>
+        m.id === id ? { ...m, ...patch } : m
+      ),
+    }));
+
+  const addCustomMapping = () => {
+    setKeybindError(null);
+    const id = `ckm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    setDraft((prev) => ({
+      ...prev,
+      custom_key_mappings: [
+        ...(prev.custom_key_mappings ?? []),
+        { id, shortcut: '', sequence: '', label: '' },
+      ],
+    }));
+  };
+
+  const removeCustomMapping = (id: string) => {
+    setKeybindError(null);
+    setCapturingActionId(null);
+    setDraft((prev) => ({
+      ...prev,
+      custom_key_mappings: (prev.custom_key_mappings ?? []).filter((m) => m.id !== id),
+    }));
+  };
+
   useEffect(() => {
     if (!capturingActionId) return;
     const onCaptureKey = (e: KeyboardEvent) => {
@@ -507,29 +596,37 @@ export const SettingsView: React.FC<{
       }
       const recorded = keyboardEventToShortcut(e, isMacPlatform());
       if (!recorded) return;
-      const conflictId = findShortcutConflict(
+      const isCustom = capturingActionId.startsWith(CUSTOM_CAPTURE_PREFIX);
+      if (isCustom && isTypingShortcut(recorded)) {
+        setKeybindError(t('customKeyNeedsModifierErr', { binding: recorded }));
+        return;
+      }
+      const conflict = describeBindingConflict(
         draft.shortcuts,
+        customMappings,
         capturingActionId,
         recorded
       );
-      if (conflictId) {
-        const meta = SHORTCUT_ACTIONS.find((a) => a.id === conflictId);
-        const actionName = meta ? t(meta.labelKey as MessageKey) : conflictId;
-        setKeybindError(
-          t('keybindingConflictErr', { binding: recorded, action: actionName })
-        );
+      if (conflict) {
+        setKeybindError(conflict);
         return;
       }
       setKeybindError(null);
-      setDraft((prev) => ({
-        ...prev,
-        shortcuts: { ...prev.shortcuts, [capturingActionId]: recorded },
-      }));
+      if (isCustom) {
+        updateCustomMapping(capturingActionId.slice(CUSTOM_CAPTURE_PREFIX.length), {
+          shortcut: recorded,
+        });
+      } else {
+        setDraft((prev) => ({
+          ...prev,
+          shortcuts: { ...prev.shortcuts, [capturingActionId]: recorded },
+        }));
+      }
       setCapturingActionId(null);
     };
     window.addEventListener('keydown', onCaptureKey, true);
     return () => window.removeEventListener('keydown', onCaptureKey, true);
-  }, [capturingActionId, draft.shortcuts, t]);
+  }, [capturingActionId, draft.shortcuts, draft.custom_key_mappings, t]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -940,6 +1037,26 @@ export const SettingsView: React.FC<{
       );
       return;
     }
+    // Rows that were added but never filled in are dropped.
+    const cleanMappings = customMappings
+      .map((m) => ({ ...m, label: m.label.trim() }))
+      .filter((m) => m.shortcut || m.sequence || m.label);
+    for (const mapping of cleanMappings) {
+      const error =
+        !mapping.shortcut || !mapping.sequence
+          ? t('customKeyIncompleteErr')
+          : describeBindingConflict(
+              cleanShortcuts,
+              cleanMappings,
+              `${CUSTOM_CAPTURE_PREFIX}${mapping.id}`,
+              mapping.shortcut
+            );
+      if (error) {
+        setActiveTab('keybindings');
+        setKeybindError(error);
+        return;
+      }
+    }
     setKeybindError(null);
     const clampedFontSize = Math.min(
       48,
@@ -957,7 +1074,11 @@ export const SettingsView: React.FC<{
     setKeybindCapturing(false);
     await updateSettings({
       ...draft,
+      // The tutorial may have been finished in the main window since this draft was made.
+      tutorial_completed:
+        draft.tutorial_completed || useAppStore.getState().settings.tutorial_completed,
       shortcuts: cleanShortcuts,
+      custom_key_mappings: cleanMappings,
       font_size: clampedFontSize,
       line_height: clampedLineHeight,
       terminal_padding: clampedPadding,
@@ -965,6 +1086,7 @@ export const SettingsView: React.FC<{
     setDraft((prev) => ({
       ...prev,
       shortcuts: cleanShortcuts,
+      custom_key_mappings: cleanMappings,
       font_size: clampedFontSize,
       line_height: clampedLineHeight,
       terminal_padding: clampedPadding,
@@ -975,6 +1097,64 @@ export const SettingsView: React.FC<{
   };
 
   const hasSearch = searchQuery.trim().length > 0;
+
+  const setShortcut = (actionId: string, binding: string) => {
+    const conflict = describeBindingConflict(
+      draft.shortcuts,
+      customMappings,
+      actionId,
+      binding
+    );
+    setKeybindError(conflict);
+    if (conflict) return;
+    setDraft((prev) => ({
+      ...prev,
+      shortcuts: { ...prev.shortcuts, [actionId]: binding },
+    }));
+  };
+
+  const renderShortcutRow = (action: (typeof SHORTCUT_ACTIONS)[number]) => {
+    const isCapturing = capturingActionId === action.id;
+    return (
+      <div key={action.id} className="keybinding-row">
+        <span className="keybinding-label">{t(action.labelKey as MessageKey)}</span>
+        <div className="keybinding-controls">
+          <button
+            type="button"
+            className={`keybinding-record-btn ${isCapturing ? 'recording' : ''}`}
+            onClick={() => {
+              setKeybindError(null);
+              setCapturingActionId(isCapturing ? null : action.id);
+            }}
+          >
+            {isCapturing
+              ? t('keybindingPressKeys')
+              : draft.shortcuts[action.id] || t('keybindingUnassigned')}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ padding: 4, fontSize: 11 }}
+            title={t('keybindingClearBtn')}
+            aria-label={t('keybindingClearBtn')}
+            onClick={() => setShortcut(action.id, '')}
+          >
+            <X size={12} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ padding: 4 }}
+            title={t('keybindingResetBtn')}
+            aria-label={t('keybindingResetBtn')}
+            onClick={() => setShortcut(action.id, action.defaultBinding)}
+          >
+            <RotateCcw size={12} />
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="settings-tab-view" aria-label={t('settingsTitle')}>
@@ -2009,49 +2189,32 @@ export const SettingsView: React.FC<{
                   </div>
 
                   <div
-                    id="setting-item-search-engine"
-                    className={`obsidian-setting-row vertical ${
-                      highlightedSettingId === 'search-engine' ? 'highlighted' : ''
+                    id="setting-item-right-click-paste"
+                    className={`obsidian-setting-row ${
+                      highlightedSettingId === 'right-click-paste' ? 'highlighted' : ''
                     }`}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-                      <div className="obsidian-setting-info">
-                        <div className="obsidian-setting-name setting-name-with-tip">
-                          <span>{t('fieldSearchEngine')}</span>
-                          <SettingInfoTip text={t('fieldSearchEngineDesc')} />
-                        </div>
-                      </div>
-                      <div className="obsidian-setting-control">
-                        <select
-                          value={
-                            SEARCH_ENGINE_PRESETS.some((p) => p.template === draft.search_engine_url)
-                              ? draft.search_engine_url
-                              : '__custom__'
-                          }
-                          onChange={(e) => {
-                            if (e.target.value !== '__custom__') {
-                              setDraft({ ...draft, search_engine_url: e.target.value });
-                            }
-                          }}
-                        >
-                          {SEARCH_ENGINE_PRESETS.map((p) => (
-                            <option key={p.id} value={p.template}>
-                              {p.label}
-                            </option>
-                          ))}
-                          <option value="__custom__">{t('fieldSearchEngineCustom')}</option>
-                        </select>
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('fieldRightClickPaste')}</div>
+                      <div className="obsidian-setting-desc">
+                        {t('fieldRightClickPasteDesc')}
                       </div>
                     </div>
-                    <input
-                      type="text"
-                      value={draft.search_engine_url ?? ''}
-                      placeholder="https://www.google.com/search?q={query}"
-                      onChange={(e) =>
-                        setDraft({ ...draft, search_engine_url: e.target.value })
-                      }
-                      style={{ width: '100%', fontSize: 12, fontFamily: 'monospace' }}
-                    />
+                    <div className="obsidian-setting-control">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={draft.right_click_paste !== false}
+                        aria-label={t('fieldRightClickPaste')}
+                        className={`obsidian-switch ${draft.right_click_paste !== false ? 'on' : ''}`}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            right_click_paste: draft.right_click_paste === false,
+                          })
+                        }
+                      />
+                    </div>
                   </div>
 
                   <div
@@ -2111,82 +2274,94 @@ export const SettingsView: React.FC<{
                     </div>
                   )}
                   <div className="keybindings-list">
-                    {SHORTCUT_ACTIONS.map((action) => {
-                      const val = draft.shortcuts[action.id] ?? '';
-                      const isCapturing = capturingActionId === action.id;
+                    {SHORTCUT_CATEGORIES.map((category) => (
+                      <section key={category} className="keybinding-group">
+                        <h4 className="keybinding-group-title">
+                          {t(SHORTCUT_CATEGORY_LABELS[category])}
+                        </h4>
+                        {SHORTCUT_ACTIONS.filter((a) => a.category === category).map(
+                          renderShortcutRow
+                        )}
+                      </section>
+                    ))}
+                  </div>
+                </div>
+
+                <div
+                  id="setting-item-custom-key-mappings"
+                  className={`obsidian-setting-row vertical ${
+                    highlightedSettingId === 'custom-key-mappings' ? 'highlighted' : ''
+                  }`}
+                >
+                  <div className="custom-key-header">
+                    <div className="obsidian-setting-info">
+                      <div className="obsidian-setting-name">{t('customKeyTitle')}</div>
+                      <div className="obsidian-setting-desc">{t('customKeyDesc')}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-secondary custom-key-add"
+                      onClick={addCustomMapping}
+                    >
+                      <Plus size={13} />
+                      <span>{t('customKeyAddBtn')}</span>
+                    </button>
+                  </div>
+                  {customMappings.length === 0 ? (
+                    <div className="obsidian-setting-desc">{t('customKeyEmpty')}</div>
+                  ) : (
+                    customMappings.map((mapping) => {
+                      const captureId = `${CUSTOM_CAPTURE_PREFIX}${mapping.id}`;
+                      const isCapturing = capturingActionId === captureId;
                       return (
-                        <div key={action.id} className="keybinding-row">
-                          <span className="keybinding-label">
-                            {t(action.labelKey as MessageKey)}
-                          </span>
-                          <div className="keybinding-controls">
-                            <button
-                              type="button"
-                              className={`keybinding-record-btn ${isCapturing ? 'recording' : ''}`}
-                              onClick={() => {
-                                setKeybindError(null);
-                                setCapturingActionId(isCapturing ? null : action.id);
-                              }}
-                            >
-                              {isCapturing
-                                ? t('keybindingPressKeys')
-                                : val || t('keybindingUnassigned')}
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              style={{ padding: 4, fontSize: 11 }}
-                              title={t('keybindingClearBtn')}
-                              onClick={() => {
-                                setKeybindError(null);
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  shortcuts: { ...prev.shortcuts, [action.id]: '' },
-                                }));
-                              }}
-                            >
-                              <X size={12} />
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              style={{ padding: 4 }}
-                              title={t('keybindingResetBtn')}
-                              onClick={() => {
-                                const conflictId = findShortcutConflict(
-                                  draft.shortcuts,
-                                  action.id,
-                                  action.defaultBinding
-                                );
-                                if (conflictId) {
-                                  const meta = SHORTCUT_ACTIONS.find((a) => a.id === conflictId);
-                                  setKeybindError(
-                                    t('keybindingConflictErr', {
-                                      binding: action.defaultBinding,
-                                      action: meta
-                                        ? t(meta.labelKey as MessageKey)
-                                        : conflictId,
-                                    })
-                                  );
-                                  return;
-                                }
-                                setKeybindError(null);
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  shortcuts: {
-                                    ...prev.shortcuts,
-                                    [action.id]: action.defaultBinding,
-                                  },
-                                }));
-                              }}
-                            >
-                              <RotateCcw size={12} />
-                            </button>
-                          </div>
+                        <div key={mapping.id} className="keybinding-row custom-key-row">
+                          <button
+                            type="button"
+                            className={`keybinding-record-btn ${isCapturing ? 'recording' : ''}`}
+                            onClick={() => {
+                              setKeybindError(null);
+                              setCapturingActionId(isCapturing ? null : captureId);
+                            }}
+                          >
+                            {isCapturing
+                              ? t('keybindingPressKeys')
+                              : mapping.shortcut || t('customKeyRecord')}
+                          </button>
+                          <input
+                            type="text"
+                            className="custom-key-sequence"
+                            value={mapping.sequence}
+                            placeholder={t('customKeySequence')}
+                            aria-label={t('customKeySequence')}
+                            spellCheck={false}
+                            autoComplete="off"
+                            onChange={(e) =>
+                              updateCustomMapping(mapping.id, { sequence: e.target.value })
+                            }
+                          />
+                          <input
+                            type="text"
+                            value={mapping.label}
+                            placeholder={t('customKeyLabel')}
+                            aria-label={t('customKeyLabel')}
+                            onChange={(e) =>
+                              updateCustomMapping(mapping.id, { label: e.target.value })
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ padding: 4 }}
+                            title={t('delete')}
+                            aria-label={t('delete')}
+                            onClick={() => removeCustomMapping(mapping.id)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
                         </div>
                       );
-                    })}
-                  </div>
+                    })
+                  )}
                 </div>
               </div>
             )}
@@ -2466,7 +2641,7 @@ export const SettingsView: React.FC<{
                       <div className="obsidian-setting-name">
                         {t('updateCurrentVersionLabel')}: v
                         {updateResult?.current_version ??
-                          (appVersion || '0.11.2')}
+                          (appVersion || '0.12.1')}
                       </div>
                     </div>
                     <button
@@ -2562,12 +2737,7 @@ export const SettingsView: React.FC<{
                       </div>
 
                       {updateResult.release_notes && (
-                        <div className="form-field">
-                          <label>{t('updateReleaseNotesLabel')}</label>
-                          <pre className="update-release-notes">
-                            {updateResult.release_notes}
-                          </pre>
-                        </div>
+                        <ReleaseNotesView notes={updateResult.release_notes} />
                       )}
                     </div>
                   )}

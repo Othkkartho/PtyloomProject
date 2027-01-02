@@ -6,6 +6,11 @@ test('off mode has no sync targets', () => {
   assert.deepEqual(resolveInputSyncTargets('off', 1, [1, 2], [1, 2, 3]), []);
 });
 
+test('current mode only targets the origin', () => {
+  assert.deepEqual(resolveInputSyncTargets('current', 1, [1, 2], [1, 2, 3]), [1]);
+  assert.deepEqual(resolveInputSyncTargets('current', 9, [], []), [9]);
+});
+
 test('visible and all modes pick their own session lists', () => {
   assert.deepEqual(resolveInputSyncTargets('visible', 1, [1, 2], [1, 2, 3]), [1, 2]);
   assert.deepEqual(resolveInputSyncTargets('all', 1, [1, 2], [1, 2, 3]), [1, 2, 3]);
@@ -15,6 +20,7 @@ test('targets are deduplicated and always include the origin', () => {
   assert.deepEqual(resolveInputSyncTargets('visible', 2, [1, 2, 1, 2], []), [2, 1]);
   assert.deepEqual(resolveInputSyncTargets('visible', 9, [1, 2], []), [9, 1, 2]);
   assert.deepEqual(resolveInputSyncTargets('all', 9, [], []), [9]);
+  assert.deepEqual(resolveInputSyncTargets('all', 3, [], [1, 3, 1]), [3, 1]);
 });
 
 test('a vi key sequence reaches every session unchanged and in order', () => {

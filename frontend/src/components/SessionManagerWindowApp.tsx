@@ -48,6 +48,7 @@ import {
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { FolderPicker } from './FolderPicker';
 import { QuickConnectModal } from './QuickConnectModal';
+import { SessionInfoPanel } from './SessionInfoPanel';
 
 interface ClipboardState {
   mode: PasteMode;
@@ -1590,6 +1591,14 @@ export const SessionManagerWindowApp: React.FC = () => {
           </table>
         </main>
       </div>
+
+      <SessionInfoPanel
+        bookmark={
+          selectedRows.length === 1 && selectedBookmarks.length === 1
+            ? selectedBookmarks[0]
+            : null
+        }
+      />
 
       {/* Status bar */}
       <footer className="sm-statusbar">

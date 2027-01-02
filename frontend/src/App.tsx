@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { Minimize2 } from 'lucide-react';
 import iconDark from './assets/icon-dark.png';
 import iconLight from './assets/icon-light.png';
 import { AboutModal } from './components/AboutModal';
@@ -8,6 +9,7 @@ import { ConfirmCloseModal } from './components/ConfirmCloseModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { BottomPanel, SidePanel } from './components/DockPanels';
 import { MasterPasswordLockScreen } from './components/MasterPasswordLockScreen';
+import { OnboardingTutorial } from './components/OnboardingTutorial';
 import { QuickCommandBar } from './components/QuickCommandBar';
 import { QuickCommandModal } from './components/QuickCommandModal';
 import { QuickConnectModal } from './components/QuickConnectModal';
@@ -28,8 +30,17 @@ import type {
   TaskNotificationVariant,
 } from './types';
 import { classifyFontZoomKeyEvent } from './utils/fontZoom';
-import { matchesShortcut } from './utils/keybindings';
+import { matchCustomKeyMapping, matchesShortcut } from './utils/keybindings';
 import { formatShortcutLabel, isMacPlatform, isPrimaryModifier } from './utils/platform';
+import {
+  clearTerminalBuffer,
+  copyTerminalSelection,
+  getTerminalColumnMode,
+  getTerminalSelectedText,
+  pasteClipboardToTerminal,
+  saveTerminalLog,
+  setTerminalColumnMode,
+} from './utils/terminalRegistry';
 
 /** How long a dropped upload waits for the remote `rz` to start. */
 const MODEM_TRIGGER_TIMEOUT_MS = 5000;
@@ -57,6 +68,72 @@ function findTerminalPane(
   return null;
 }
 
+/** True while typing in a text field other than the terminal itself. */
+function isFormInputFocused(): boolean {
+  const el = document.activeElement;
+  return (
+    el !== null &&
+    (el.tagName === 'INPUT' ||
+      el.tagName === 'SELECT' ||
+      (el.tagName === 'TEXTAREA' && !el.classList.contains('xterm-helper-textarea')))
+  );
+}
+
+/** Runs an action that has no default binding. Returns false to let the key through. */
+function runUnboundByDefaultAction(id: string): boolean {
+  const state = useAppStore.getState();
+  const pane = state.getActivePane();
+  switch (id) {
+    case 'duplicate_session':
+      if (state.activeGroupId && state.activeTabId) {
+        state.duplicateTab(state.activeGroupId, state.activeTabId);
+      }
+      return true;
+    case 'reconnect_session':
+      state.reconnectActiveSession();
+      return true;
+    case 'disconnect_session':
+      state.disconnectActiveSession();
+      return true;
+    case 'terminal_copy':
+      if (!pane || isFormInputFocused() || !getTerminalSelectedText(pane.id)) return false;
+      copyTerminalSelection(pane.id);
+      return true;
+    case 'terminal_paste':
+      if (!pane || isFormInputFocused()) return false;
+      pasteClipboardToTerminal(pane.id);
+      return true;
+    case 'terminal_clear':
+      if (pane) clearTerminalBuffer(pane.id);
+      return true;
+    case 'toggle_column_mode':
+      if (pane) setTerminalColumnMode(pane.id, !getTerminalColumnMode(pane.id));
+      return true;
+    case 'export_log':
+      if (pane) void saveTerminalLog(state.transport, pane.id, pane.title);
+      return true;
+    case 'toggle_input_sync':
+      state.setInputSyncMode(
+        state.inputSyncMode === 'off' ? state.lastInputSyncScope : 'off'
+      );
+      return true;
+    case 'focus_pane_left':
+      state.navigateSplitPane('left');
+      return true;
+    case 'focus_pane_right':
+      state.navigateSplitPane('right');
+      return true;
+    case 'focus_pane_up':
+      state.navigateSplitPane('up');
+      return true;
+    case 'focus_pane_down':
+      state.navigateSplitPane('down');
+      return true;
+    default:
+      return false;
+  }
+}
+
 export const App: React.FC = () => {
   const { t } = useI18n();
   const tRef = useRef(t);
@@ -66,8 +143,12 @@ export const App: React.FC = () => {
     transport,
     workspaceTree,
     fontZoomBadge,
+    fullscreenMode,
     settings,
+    settingsLoaded,
     appLockState,
+    tutorialOpen,
+    setTutorialOpen,
     initialize,
     refreshBookmarks,
     openLocalTab,
@@ -98,6 +179,15 @@ export const App: React.FC = () => {
   useEffect(() => {
     void initialize();
   }, [initialize]);
+
+  // Show the tutorial once on first launch. The demo preview (E2E) must not be covered by it.
+  const tutorialAutoShownRef = useRef(false);
+  useEffect(() => {
+    if (tutorialAutoShownRef.current || appLockState !== 'unlocked' || !settingsLoaded) return;
+    tutorialAutoShownRef.current = true;
+    const isDemo = new URLSearchParams(window.location.search).get('preview') === 'demo';
+    if (!settings.tutorial_completed && !isDemo) setTutorialOpen(true);
+  }, [appLockState, settingsLoaded, settings.tutorial_completed, setTutorialOpen]);
 
   // Apply selected theme CSS variables to document root
   useEffect(() => {
@@ -190,7 +280,7 @@ export const App: React.FC = () => {
             void toggleQuickCommandBar();
             break;
           case 'toggle-fullscreen':
-            void toggleFullscreen();
+            void toggleFullscreen('terminal');
             break;
           case 'open-active-sftp':
             void openSftpForActiveSession();
@@ -518,6 +608,7 @@ export const App: React.FC = () => {
       if (e.repeat) return;
       if (e.isComposing || e.keyCode === 229) return;
       if (useAppStore.getState().keybindCapturing) return;
+      if (useAppStore.getState().tutorialOpen) return;
 
       const isMac = isMacPlatform();
       const sc = useAppStore.getState().settings.shortcuts;
@@ -543,7 +634,13 @@ export const App: React.FC = () => {
       if (matchesShortcut(e, sc.toggle_fullscreen ?? 'Alt+Enter', isMac)) {
         e.preventDefault();
         e.stopPropagation();
-        void toggleFullscreen();
+        void toggleFullscreen('terminal');
+        return;
+      }
+      if (matchesShortcut(e, sc.toggle_multi_fullscreen ?? 'Alt+Shift+Enter', isMac)) {
+        e.preventDefault();
+        e.stopPropagation();
+        void toggleFullscreen('multi');
         return;
       }
       if (matchesShortcut(e, sc.open_settings ?? 'Ctrl+,', isMac)) {
@@ -651,6 +748,22 @@ export const App: React.FC = () => {
         return;
       }
 
+      for (const [id, binding] of Object.entries(sc)) {
+        if (matchesShortcut(e, binding, isMac) && runUnboundByDefaultAction(id)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
+
+      // Custom key mappings win over the fixed keys below; the terminal sends their sequence.
+      if (
+        !isFormInputFocused() &&
+        matchCustomKeyMapping(e, useAppStore.getState().settings.custom_key_mappings, isMac)
+      ) {
+        return;
+      }
+
       const zoomAction = classifyFontZoomKeyEvent(e);
       if (zoomAction) {
         e.preventDefault();
@@ -669,14 +782,7 @@ export const App: React.FC = () => {
           e.key === 'ArrowLeft' ||
           e.key === 'ArrowRight')
       ) {
-        const activeEl = document.activeElement as HTMLElement | null;
-        const isFormInput =
-          activeEl &&
-          (activeEl.tagName === 'INPUT' ||
-            activeEl.tagName === 'SELECT' ||
-            (activeEl.tagName === 'TEXTAREA' &&
-              !activeEl.classList.contains('xterm-helper-textarea')));
-        if (!isFormInput) {
+        if (!isFormInputFocused()) {
           const dir =
             e.key === 'ArrowUp'
               ? 'up'
@@ -744,7 +850,11 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell ${
+        fullscreenMode === 'none' ? '' : `is-fullscreen workspace-fs-${fullscreenMode}`
+      }`}
+    >
       <TopBar />
       <div className="workspace-body">
         <ActivityBar zone="left" />
@@ -807,6 +917,18 @@ export const App: React.FC = () => {
 
       <StatusBar />
 
+      {fullscreenMode !== 'none' && (
+        <button
+          type="button"
+          className="fullscreen-exit-btn"
+          title={t('exitFullscreen')}
+          aria-label={t('exitFullscreen')}
+          onClick={() => void toggleFullscreen(fullscreenMode)}
+        >
+          <Minimize2 size={15} />
+        </button>
+      )}
+
       <QuickConnectModal />
       <SshPasswordModal />
       <AboutModal />
@@ -817,6 +939,7 @@ export const App: React.FC = () => {
       <QuickCommandModal />
       <TaskNotificationToasts />
       <UpdateNotification />
+      {tutorialOpen && <OnboardingTutorial />}
       {fontZoomBadge !== null && (
         <div className="font-zoom-hud" aria-live="polite">
           {t('fontZoomBadge', { size: fontZoomBadge })}

@@ -668,6 +668,43 @@ textarea:focus {
   color: var(--danger);
 }
 
+.context-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+  background: transparent;
+}
+
+/* Cascading submenu. It touches its parent so the pointer never leaves the menu on the way. */
+.context-submenu-anchor {
+  position: relative;
+}
+
+.context-submenu-anchor > .context-menu-item {
+  width: 100%;
+}
+
+.context-submenu-anchor.is-open > .context-menu-item {
+  background: var(--bg-surface);
+}
+
+.context-submenu-arrow {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.context-menu.context-submenu {
+  position: absolute;
+  top: -5px;
+  left: 100%;
+  min-width: 170px;
+  white-space: nowrap;
+}
+
+.context-menu.context-submenu.open-left {
+  left: auto;
+  right: 100%;
+}
+
 /* Center Terminal + Bottom Dock */
 .center-column {
   display: flex;
@@ -4690,27 +4727,78 @@ textarea:focus {
   gap: 3px;
 }
 
-.tb-btn-aa {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  min-width: 34px;
-}
-
-.toolbar-aa-font-row {
+.font-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 4px 6px;
+  gap: 3px;
+  min-width: 0;
+  margin: 0 3px;
 }
 
-.toolbar-aa-size {
+.tb-font-family {
+  min-width: 48px;
+}
+
+.tb-font-btn {
+  height: 24px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 4px 0 7px;
+  gap: 4px;
+  flex-shrink: 1;
+  border-color: var(--border-color);
+  background: var(--bg-surface);
   font-size: 12px;
-  font-weight: 600;
-  min-width: 42px;
-  text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+.tb-font-btn > svg {
+  flex-shrink: 0;
+}
+
+.tb-font-label {
+  min-width: 0;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .tb-font-label {
+    max-width: 84px;
+  }
+}
+
+.tb-font-menu {
+  width: 250px;
+  overflow: hidden;
+}
+
+.tb-font-search {
+  flex-shrink: 0;
+  width: 100%;
+  margin-bottom: 3px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.tb-font-list {
+  flex: 1;
+  min-height: 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.tb-font-empty {
+  padding: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.tb-font-size-menu {
+  min-width: 84px;
+  max-height: 320px;
 }
 
 /* Standalone OS Settings window container */
@@ -4993,4 +5081,320 @@ textarea:focus {
   white-space: pre-wrap;
   overflow: auto;
   user-select: text;
+}
+
+/* Session info summary */
+.session-info-panel {
+  flex-shrink: 0;
+  max-height: 40%;
+  margin: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  font-size: 11.5px;
+}
+
+.session-info-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 55%, transparent);
+}
+
+.session-info-row:last-child {
+  border-bottom: none;
+}
+
+.session-info-row dt,
+.session-info-row dd {
+  min-height: 21px;
+  margin: 0;
+  padding: 3px 8px;
+  line-height: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-info-row dt {
+  color: var(--text-muted);
+  border-right: 1px solid color-mix(in srgb, var(--border-color) 55%, transparent);
+}
+
+.session-info-row dd {
+  color: var(--text-primary);
+  user-select: text;
+}
+
+/* Encoding pickers */
+.pane-encoding-wrap {
+  display: inline-flex;
+}
+
+.pane-encoding-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.pane-encoding-btn:hover,
+.pane-encoding-btn[aria-expanded='true'] {
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.pane-encoding-menu {
+  position: fixed;
+}
+
+.encoding-more-btn {
+  padding: 4px 6px;
+  border-radius: 5px;
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.encoding-more-btn:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+/* Fullscreen: chrome is hidden rather than unmounted so panels keep their state. */
+.app-shell.is-fullscreen > .topbar-shell,
+.app-shell.is-fullscreen > .status-bar,
+.app-shell.is-fullscreen > .workspace-body > :not(.center-column),
+.app-shell.is-fullscreen .center-column > :not(.terminal-stage) {
+  display: none;
+}
+
+/* Other groups stay laid out underneath, so leaving this mode or switching to multi is instant. */
+.workspace-fs-terminal .tab-group.focused {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  border: none;
+}
+
+.workspace-fs-terminal:has(.tab-group.focused) .tab-group:not(.focused) {
+  visibility: hidden;
+}
+
+.workspace-fs-terminal .group-tabbar {
+  display: none;
+}
+
+.fullscreen-exit-btn {
+  position: fixed;
+  top: 6px;
+  right: 20px;
+  z-index: 50;
+  display: inline-flex;
+  padding: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  opacity: 0.15;
+  transition: opacity 0.15s;
+}
+
+.fullscreen-exit-btn:hover,
+.fullscreen-exit-btn:focus-visible {
+  opacity: 1;
+}
+
+/* Clear of the tab bar actions, which stay visible in this mode. */
+.workspace-fs-multi .fullscreen-exit-btn {
+  top: 38px;
+}
+
+.app-shell.is-fullscreen .pane-sync-badge.floating {
+  right: 58px;
+}
+
+/* Keybinding groups and custom key mappings */
+.keybinding-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.keybinding-group + .keybinding-group {
+  margin-top: 8px;
+}
+
+.keybinding-group-title {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.custom-key-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.custom-key-add {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.custom-key-row {
+  gap: 6px;
+}
+
+.custom-key-row > input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.custom-key-row > .custom-key-sequence {
+  flex: 1.4;
+  /* Generic monospace is a Korean font on Korean Windows, which draws the backslash as a won sign. */
+  font-family: 'Cascadia Mono', Consolas, Menlo, monospace;
+}
+
+/* Localized release notes */
+.update-notes-summary {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.update-notes-summary section + section {
+  margin-top: 8px;
+}
+
+.update-notes-summary h4 {
+  margin: 0 0 2px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.update-notes-summary ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.update-notes-raw > summary {
+  width: fit-content;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.update-notes-raw > .update-release-notes {
+  margin-top: 6px;
+}
+
+/* Onboarding tutorial */
+.tutorial-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  overflow: hidden;
+}
+
+.tutorial-overlay.is-dimmed {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.tutorial-ring {
+  position: absolute;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  /* The huge shadow dims everything except the highlighted control. */
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent),
+    0 0 0 200vmax rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.tutorial-bubble {
+  position: absolute;
+  width: min(330px, calc(100vw - 24px));
+  padding: 14px 16px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}
+
+.tutorial-arrow {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  background: var(--bg-elevated);
+  transform: rotate(45deg);
+}
+
+.tutorial-arrow.on-top {
+  top: -8px;
+  border-top: 1px solid var(--accent);
+  border-left: 1px solid var(--accent);
+}
+
+.tutorial-arrow.on-bottom {
+  bottom: -8px;
+  border-right: 1px solid var(--accent);
+  border-bottom: 1px solid var(--accent);
+}
+
+.tutorial-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.tutorial-progress {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tutorial-body {
+  margin: 6px 0 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  word-break: keep-all;
+}
+
+.tutorial-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tutorial-actions-gap {
+  flex: 1;
+}
+
+.tutorial-skip {
+  padding: 4px 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.tutorial-skip:hover {
+  color: var(--text-primary);
 }

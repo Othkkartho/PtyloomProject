@@ -1,13 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Keyboard, Lock, LockOpen, Terminal, X } from 'lucide-react';
-import { useI18n } from '../i18n';
+import { useI18n, type MessageKey } from '../i18n';
 import { isSftpTab, isTerminalTab, useAppStore } from '../store/useAppStore';
+import type { InputSyncScope } from '../types';
 import { firstPane } from '../utils/splitTree';
 import {
   formatTrafficBytes,
   formatTrafficRate,
   resolveSessionSecurityStatus,
 } from '../utils/statusBarUtils';
+
+const INPUT_SYNC_SCOPE_LABELS: Record<InputSyncScope, MessageKey> = {
+  current: 'inputSyncCurrent',
+  all: 'inputSyncAll',
+  visible: 'inputSyncVisible',
+};
 
 export const StatusBar: React.FC = () => {
   const { t } = useI18n();
@@ -19,8 +26,6 @@ export const StatusBar: React.FC = () => {
     delayedSendProgress,
     inputSyncMode,
     setInputSyncMode,
-    getVisibleConnectedPanes,
-    getAllConnectedPanes,
     getInputSyncTargetIds,
   } = useAppStore();
 
@@ -110,11 +115,6 @@ export const StatusBar: React.FC = () => {
       ? `${activePane.cols}×${activePane.rows}`
       : null;
 
-  const syncCount =
-    inputSyncMode === 'all'
-      ? getAllConnectedPanes().length
-      : getVisibleConnectedPanes().length;
-
   const cancelDelayedSend = (sid: number) => {
     // A synced paste runs once per session, but only one progress is shown.
     for (const id of new Set([sid, ...getInputSyncTargetIds(sid)])) {
@@ -153,9 +153,7 @@ export const StatusBar: React.FC = () => {
             onClick={() => setInputSyncMode('off')}
           >
             <Keyboard size={11} />
-            {t(inputSyncMode === 'all' ? 'inputSyncPillAll' : 'inputSyncPillVisible', {
-              count: syncCount,
-            })}
+            {`${t('inputSyncTitle')}: ${t(INPUT_SYNC_SCOPE_LABELS[inputSyncMode])}`}
           </button>
         )}
         {delayedSendProgress && delayedSendProgress.status === 'running' && (

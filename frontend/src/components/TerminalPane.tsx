@@ -9,7 +9,6 @@ import {
   Copy,
   ClipboardPaste,
   FileDown,
-  Globe,
   GripVertical,
   Keyboard,
   KeyRound,
@@ -27,24 +26,24 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import { formatShortcutLabel } from '../utils/platform';
-import { buildSearchEngineUrl } from '../utils/searchEngine';
 import { findPane } from '../utils/splitTree';
 import {
   clearTerminalBuffer,
   clearTerminalSearch,
   detachTerminal,
   ensureAndAttachTerminal,
-  exportTerminalLog,
   fitAndResizeTerminal,
   focusTerminal,
   getTerminalColumnMode,
   getTerminalSelectedText,
   pasteTextToTerminal,
+  saveTerminalLog,
   searchTerminal,
   setTerminalColumnMode,
   type SearchResultsInfo,
 } from '../utils/terminalRegistry';
 import type { DropZone, PaneNode } from '../types';
+import { ModemTransferMenu } from './ModemTransferMenu';
 
 interface TerminalPaneProps {
   tabId: string;
@@ -112,14 +111,19 @@ const TerminalPaneComponent: React.FC<TerminalPaneProps> = ({
     }))
   );
   const isFocused = useAppStore((s) => s.activePaneId === pane.id);
-  const isInputSynced = useAppStore(
-    (s) =>
-      s.inputSyncMode !== 'off' &&
-      pane.sessionId !== null &&
-      pane.status === 'connected' &&
-      (s.inputSyncMode === 'all' ||
-        s.getVisibleConnectedPanes().some((p) => p.id === pane.id))
-  );
+  const isInputSynced = useAppStore((s) => {
+    if (pane.sessionId === null || pane.status !== 'connected') return false;
+    switch (s.inputSyncMode) {
+      case 'off':
+        return false;
+      case 'current':
+        return s.activePaneId === pane.id;
+      case 'visible':
+        return s.getVisibleConnectedPanes().some((p) => p.id === pane.id);
+      case 'all':
+        return true;
+    }
+  });
   const isSearchOpen = useAppStore((s) => s.searchPaneId === pane.id);
   const isPaneDragActive = useAppStore((s) => {
     const kind = s.draggingItem?.kind;
@@ -334,28 +338,6 @@ const TerminalPaneComponent: React.FC<TerminalPaneProps> = ({
     setSearchInvalidRegex(!res.valid);
   };
 
-  const handleExportLog = async () => {
-    const content = exportTerminalLog(pane.id);
-    if (content === null) return;
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
-      now.getDate()
-    )}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    const safeTitle =
-      pane.title.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') ||
-      'session';
-    try {
-      await transport.saveFileWithDialog(
-        `ptyloom-${safeTitle}-${stamp}.log`,
-        [{ name: 'Log File', extensions: ['log', 'txt'] }],
-        new TextEncoder().encode(content)
-      );
-    } catch (err) {
-      console.error('Export log failed:', err);
-    }
-  };
-
   const isMultiBookmarkDrag = draggedBookmarkCount > 1;
   const zoneLabel: Record<DropZone, string> = {
     left: isMultiBookmarkDrag
@@ -445,9 +427,8 @@ const TerminalPaneComponent: React.FC<TerminalPaneProps> = ({
       ? `${pane.config.username}@${pane.config.host}:${pane.config.port}`
       : pane.title;
 
-  const snippet = ctxMenu?.selectedText.trim().slice(0, 28) ?? '';
-  const searchSnippetLabel =
-    (ctxMenu?.selectedText.trim().length ?? 0) > 28 ? `${snippet}...` : snippet;
+  const supportsModem =
+    pane.config.protocol === 'ssh' || pane.config.protocol === 'telnet';
 
   const inputSyncBadge = isInputSynced && (
     <span
@@ -546,7 +527,7 @@ const TerminalPaneComponent: React.FC<TerminalPaneProps> = ({
               style={{ padding: 3 }}
               onClick={(e) => {
                 e.stopPropagation();
-                void handleExportLog();
+                void saveTerminalLog(transport, pane.id, pane.title);
               }}
               title={t('exportLogTooltip')}
             >
@@ -752,27 +733,6 @@ const TerminalPaneComponent: React.FC<TerminalPaneProps> = ({
                 <Copy size={13} />
                 <span>{t('ctxCopy')}</span>
               </button>
-              <button
-                type="button"
-                className="context-menu-item"
-                onClick={() => {
-                  const url = buildSearchEngineUrl(
-                    useAppStore.getState().settings.search_engine_url,
-                    ctxMenu.selectedText
-                  );
-                  if (url) {
-                    if (transport.openExternalUrl) {
-                      void transport.openExternalUrl(url);
-                    } else {
-                      window.open(url, '_blank', 'noopener,noreferrer');
-                    }
-                  }
-                  setCtxMenu(null);
-                }}
-              >
-                <Globe size={13} />
-                <span>{t('ctxSearchWeb', { query: searchSnippetLabel })}</span>
-              </button>
               <div className="context-menu-sep" />
             </>
           )}
@@ -808,6 +768,17 @@ const TerminalPaneComponent: React.FC<TerminalPaneProps> = ({
             <Columns size={13} />
             <span>{t('ctxColumnSelectMode')}</span>
           </button>
+
+          <div className="context-menu-sep" />
+
+          {/* With right-click paste on, this menu never opens and the tab menu has the entry. */}
+          <ModemTransferMenu
+            sessionId={pane.sessionId}
+            tabId={tabId}
+            paneId={pane.id}
+            disabled={!supportsModem || pane.status !== 'connected'}
+            onDone={() => setCtxMenu(null)}
+          />
 
           <div className="context-menu-sep" />
 

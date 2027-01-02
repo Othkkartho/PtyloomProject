@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_ACTIVE_WEBGL, WebglLruPool } from '../src/utils/webglPool.ts';
 
-test('WebGL pool holds at most four panes and evicts the least recently used', () => {
-  assert.equal(MAX_ACTIVE_WEBGL, 4);
+test('WebGL pool holds at most six panes and evicts the least recently used', () => {
+  assert.equal(MAX_ACTIVE_WEBGL, 6);
   const pool = new WebglLruPool();
-  for (const id of ['a', 'b', 'c', 'd']) {
+  for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) {
     assert.deepEqual(pool.touch(id), []);
   }
   assert.deepEqual(pool.touch('a'), []);
-  assert.deepEqual(pool.touch('e'), ['b']);
-  assert.deepEqual(pool.activeIds(), ['c', 'd', 'a', 'e']);
+  assert.deepEqual(pool.touch('g'), ['b']);
+  assert.deepEqual(pool.activeIds(), ['c', 'd', 'e', 'f', 'a', 'g']);
 });
 
 test('removing a pane frees its slot', () => {
