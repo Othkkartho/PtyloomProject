@@ -290,6 +290,16 @@ pub struct CustomThemeTemplate {
     pub cyan: String,
 }
 
+/// User-defined key binding that sends `sequence` to the terminal.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomKeyMapping {
+    pub id: String,
+    pub shortcut: String,
+    pub sequence: String,
+    #[serde(default)]
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -340,6 +350,10 @@ pub struct AppSettings {
     pub sftp_default_local_dir: String,
     #[serde(default)]
     pub custom_themes: Vec<CustomThemeTemplate>,
+    #[serde(default)]
+    pub tutorial_completed: bool,
+    #[serde(default)]
+    pub custom_key_mappings: Vec<CustomKeyMapping>,
     pub shortcuts: HashMap<String, String>,
 }
 
@@ -376,6 +390,25 @@ impl Default for AppSettings {
         shortcuts.insert("open_session_manager".into(), "Ctrl+O".into());
         shortcuts.insert("toggle_fullscreen".into(), "Alt+Enter".into());
         shortcuts.insert("toggle_quick_commands".into(), "Ctrl+Shift+Q".into());
+        shortcuts.insert("toggle_multi_fullscreen".into(), "Alt+Shift+Enter".into());
+        // Unbound by default.
+        for action in [
+            "duplicate_session",
+            "reconnect_session",
+            "disconnect_session",
+            "terminal_copy",
+            "terminal_paste",
+            "terminal_clear",
+            "toggle_column_mode",
+            "export_log",
+            "toggle_input_sync",
+            "focus_pane_left",
+            "focus_pane_right",
+            "focus_pane_up",
+            "focus_pane_down",
+        ] {
+            shortcuts.insert(action.into(), String::new());
+        }
 
         Self {
             theme: "tokyo-night".into(),
@@ -405,6 +438,8 @@ impl Default for AppSettings {
             keepalive_interval_secs: 0,
             sftp_default_local_dir: String::new(),
             custom_themes: Vec::new(),
+            tutorial_completed: false,
+            custom_key_mappings: Vec::new(),
             shortcuts,
         }
     }
@@ -603,6 +638,49 @@ mod tests {
             parsed.search_engine_url,
             "https://www.google.com/search?q={query}"
         );
+    }
+
+    #[test]
+    fn v0121_settings_defaults_and_roundtrip() {
+        let legacy = r#"{"theme":"dracula"}"#;
+        let mut settings: AppSettings = serde_json::from_str(legacy).unwrap();
+        assert!(!settings.tutorial_completed);
+        assert!(settings.custom_key_mappings.is_empty());
+        assert_eq!(settings.shortcuts["toggle_multi_fullscreen"], "Alt+Shift+Enter");
+        for action in [
+            "duplicate_session",
+            "reconnect_session",
+            "disconnect_session",
+            "terminal_copy",
+            "terminal_paste",
+            "terminal_clear",
+            "toggle_column_mode",
+            "export_log",
+            "toggle_input_sync",
+            "focus_pane_left",
+            "focus_pane_right",
+            "focus_pane_up",
+            "focus_pane_down",
+        ] {
+            assert_eq!(settings.shortcuts[action], "", "{action}");
+        }
+
+        let mapping: CustomKeyMapping =
+            serde_json::from_str(r#"{"id":"k1","shortcut":"Ctrl+Alt+K","sequence":"\u001b[A"}"#)
+                .unwrap();
+        assert_eq!(mapping.sequence, "\x1b[A");
+        assert_eq!(mapping.label, "");
+
+        settings.tutorial_completed = true;
+        settings.custom_key_mappings = vec![mapping.clone()];
+        settings
+            .shortcuts
+            .insert("focus_pane_left".into(), "Alt+Left".into());
+        let json = serde_json::to_string(&settings).unwrap();
+        let decoded: AppSettings = serde_json::from_str(&json).unwrap();
+        assert!(decoded.tutorial_completed);
+        assert_eq!(decoded.custom_key_mappings, vec![mapping]);
+        assert_eq!(decoded.shortcuts, settings.shortcuts);
     }
 
     #[test]

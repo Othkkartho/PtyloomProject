@@ -36,6 +36,8 @@ const ZRUB1: u8 = b'm'; // Escaped 0xff
 const CANFC32: u8 = 0x20;
 const CANFDX: u8 = 0x01;
 const CANOVIO: u8 = 0x02;
+/// The receiver (`rz -e`) drops every control character that is not ZDLE-escaped.
+const ESCCTL: u8 = 0x40;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// The remote acknowledges EOF only after everything buffered on the way has been written.
@@ -58,14 +60,16 @@ fn has_kind(result: &SessionError, kind: ErrorKind) -> bool {
     matches!(result, SessionError::Io(e) if e.kind() == kind)
 }
 
-fn zdle_encode(data: &[u8], out: &mut Vec<u8>) {
+fn zdle_encode(data: &[u8], escape_ctl: bool, out: &mut Vec<u8>) {
     for &b in data {
         match b {
             // CR is escaped because Telnet and ttys may rewrite it.
             ZDLE | 0x10 | 0x11 | 0x13 | 0x0d | 0x90 | 0x91 | 0x93 | 0x8d => {
                 out.extend_from_slice(&[ZDLE, b ^ 0x40]);
             }
+            0x7f => out.extend_from_slice(&[ZDLE, ZRUB0]),
             0xff => out.extend_from_slice(&[ZDLE, ZRUB1]),
+            _ if escape_ctl && b & 0x60 == 0 => out.extend_from_slice(&[ZDLE, b ^ 0x40]),
             _ => out.push(b),
         }
     }
@@ -87,27 +91,81 @@ fn build_zhex_header(frame_type: u8, flags: [u8; 4]) -> Vec<u8> {
     out
 }
 
-fn build_zbin32_header(frame_type: u8, flags: [u8; 4]) -> Vec<u8> {
+fn build_zbin32_header(frame_type: u8, flags: [u8; 4], escape_ctl: bool) -> Vec<u8> {
     let header = [frame_type, flags[0], flags[1], flags[2], flags[3]];
     let crc = crc32_ieee(&header).to_le_bytes();
     let mut out = Vec::with_capacity(32);
     out.extend_from_slice(&[ZPAD, ZDLE, ZBIN32]);
-    zdle_encode(&header, &mut out);
-    zdle_encode(&crc, &mut out);
+    zdle_encode(&header, escape_ctl, &mut out);
+    zdle_encode(&crc, escape_ctl, &mut out);
     out
 }
 
-fn build_zbin32_subpacket(data: &[u8], frame_end: u8) -> Vec<u8> {
+fn build_zbin_header(frame_type: u8, flags: [u8; 4], escape_ctl: bool) -> Vec<u8> {
+    let header = [frame_type, flags[0], flags[1], flags[2], flags[3]];
+    let crc = crc16_xmodem(&header).to_be_bytes();
+    let mut out = Vec::with_capacity(32);
+    out.extend_from_slice(&[ZPAD, ZDLE, ZBIN]);
+    zdle_encode(&header, escape_ctl, &mut out);
+    zdle_encode(&crc, escape_ctl, &mut out);
+    out
+}
+
+/// Encodes `data` and its frame end, followed by `crc(data + frame_end)`.
+fn build_subpacket<const N: usize>(
+    data: &[u8],
+    frame_end: u8,
+    escape_ctl: bool,
+    crc: impl FnOnce(&[u8]) -> [u8; N],
+) -> Vec<u8> {
     let mut crc_input = Vec::with_capacity(data.len() + 1);
     crc_input.extend_from_slice(data);
     crc_input.push(frame_end);
-    let crc = crc32_ieee(&crc_input).to_le_bytes();
-    let mut out = Vec::with_capacity(data.len() + 16);
-    zdle_encode(data, &mut out);
-    out.push(ZDLE);
-    out.push(frame_end);
-    zdle_encode(&crc, &mut out);
+    let mut out = Vec::with_capacity(data.len() + data.len() / 4 + 16);
+    zdle_encode(data, escape_ctl, &mut out);
+    out.extend_from_slice(&[ZDLE, frame_end]);
+    zdle_encode(&crc(&crc_input), escape_ctl, &mut out);
     out
+}
+
+fn build_zbin32_subpacket(data: &[u8], frame_end: u8, escape_ctl: bool) -> Vec<u8> {
+    build_subpacket(data, frame_end, escape_ctl, |d| crc32_ieee(d).to_le_bytes())
+}
+
+fn build_zbin_subpacket(data: &[u8], frame_end: u8, escape_ctl: bool) -> Vec<u8> {
+    build_subpacket(data, frame_end, escape_ctl, |d| crc16_xmodem(d).to_be_bytes())
+}
+
+/// Binary frame encoding the receiver asked for in its ZRINIT.
+#[derive(Debug, Clone, Copy)]
+struct WireFormat {
+    use_crc32: bool,
+    escape_ctl: bool,
+}
+
+impl WireFormat {
+    fn from_zrinit(flags: [u8; 4]) -> Self {
+        Self {
+            use_crc32: flags[3] & CANFC32 != 0,
+            escape_ctl: flags[3] & ESCCTL != 0,
+        }
+    }
+
+    fn header(self, frame_type: u8, flags: [u8; 4]) -> Vec<u8> {
+        if self.use_crc32 {
+            build_zbin32_header(frame_type, flags, self.escape_ctl)
+        } else {
+            build_zbin_header(frame_type, flags, self.escape_ctl)
+        }
+    }
+
+    fn subpacket(self, data: &[u8], frame_end: u8) -> Vec<u8> {
+        if self.use_crc32 {
+            build_zbin32_subpacket(data, frame_end, self.escape_ctl)
+        } else {
+            build_zbin_subpacket(data, frame_end, self.escape_ctl)
+        }
+    }
 }
 
 fn pos_to_flags(pos: u64) -> [u8; 4] {
@@ -318,6 +376,7 @@ fn progress(
 /// interrupts with a header of its own.
 async fn stream_file_data<F>(
     ch: &mut ModemChannel,
+    wire: WireFormat,
     file: &mut tokio::fs::File,
     file_name: &str,
     mut offset: u64,
@@ -329,7 +388,7 @@ where
 {
     file.seek(std::io::SeekFrom::Start(offset)).await?;
     on_progress(progress(ModemDirection::Send, file_name, offset, total, "running"));
-    ch.write_all(&build_zbin32_header(ZDATA, pos_to_flags(offset)))
+    ch.write_all(&wire.header(ZDATA, pos_to_flags(offset)))
         .await?;
     let mut buf = vec![0u8; SUBPACKET_SIZE];
     loop {
@@ -341,8 +400,7 @@ where
         offset += n as u64;
         let is_last = n == 0 || offset >= total;
         let frame_end = if is_last { ZCRCE } else { ZCRCG };
-        ch.write_all(&build_zbin32_subpacket(&buf[..n], frame_end))
-            .await?;
+        ch.write_all(&wire.subpacket(&buf[..n], frame_end)).await?;
         on_progress(progress(ModemDirection::Send, file_name, offset, total, "running"));
         if is_last {
             return Ok(Some(offset));
@@ -353,6 +411,7 @@ where
 /// Sends one file. Returns the bytes sent, or `None` if the receiver skipped it.
 async fn send_file<F>(
     ch: &mut ModemChannel,
+    wire: WireFormat,
     path: &Path,
     on_progress: &mut F,
 ) -> Result<Option<u64>, SessionError>
@@ -363,10 +422,9 @@ where
     let mut file = tokio::fs::File::open(path).await?;
     let total = file.metadata().await?.len();
 
-    ch.write_all(&build_zbin32_header(ZFILE, [0; 4])).await?;
+    ch.write_all(&wire.header(ZFILE, [0; 4])).await?;
     let meta = format!("{file_name}\0{total} 0 100644 0 1 {total}\0");
-    ch.write_all(&build_zbin32_subpacket(meta.as_bytes(), ZCRCW))
-        .await?;
+    ch.write_all(&wire.subpacket(meta.as_bytes(), ZCRCW)).await?;
 
     let mut sent = None;
     let mut recoveries = 0;
@@ -380,8 +438,9 @@ where
                     return Err(invalid("ZMODEM receiver requested too many retries"));
                 }
                 let offset = flags_to_pos(header.flags).min(total);
-                sent = stream_file_data(ch, &mut file, &file_name, offset, total, on_progress)
-                    .await?;
+                sent =
+                    stream_file_data(ch, wire, &mut file, &file_name, offset, total, on_progress)
+                        .await?;
                 if let Some(end) = sent {
                     ch.write_all(&build_zhex_header(ZEOF, pos_to_flags(end)))
                         .await?;
@@ -424,9 +483,10 @@ where
         )));
     }
 
+    let wire = WireFormat::from_zrinit(header.flags);
     let mut grand_total = 0u64;
     for path in paths {
-        grand_total += send_file(ch, path, &mut on_progress).await?.unwrap_or(0);
+        grand_total += send_file(ch, wire, path, &mut on_progress).await?.unwrap_or(0);
     }
 
     ch.write_all(&build_zhex_header(ZFIN, [0; 4])).await?;
@@ -619,8 +679,8 @@ mod tests {
     }
 
     fn zdata(pos: u64, data: &[u8]) -> Vec<u8> {
-        let mut out = build_zbin32_header(ZDATA, pos_to_flags(pos));
-        out.extend(build_zbin32_subpacket(data, ZCRCE));
+        let mut out = build_zbin32_header(ZDATA, pos_to_flags(pos), false);
+        out.extend(build_zbin32_subpacket(data, ZCRCE, false));
         out
     }
 
@@ -637,15 +697,82 @@ mod tests {
     fn zdle_escapes_are_valid_for_lrzsz() {
         let all: Vec<u8> = (0..=255).collect();
         let mut out = Vec::new();
-        zdle_encode(&all, &mut out);
+        zdle_encode(&all, false, &mut out);
         let mut bytes = out.iter();
         while let Some(&b) = bytes.next() {
             if b == ZDLE {
                 let c = *bytes.next().unwrap();
-                assert!(c & 0x60 == 0x40 || c == ZRUB1, "bad escape {c:#x}");
+                assert!(c & 0x60 == 0x40 || c == ZRUB0 || c == ZRUB1, "bad escape {c:#x}");
             }
         }
-        assert!(!out.contains(&0xff));
+        assert!(!out.contains(&0x7f) && !out.contains(&0xff));
+    }
+
+    #[tokio::test]
+    async fn escape_ctl_escapes_every_control_byte_and_roundtrips() {
+        let all: Vec<u8> = (0..=255).collect();
+        let mut out = Vec::new();
+        zdle_encode(&all, true, &mut out);
+        // `rz -e` silently drops any raw control byte other than ZDLE itself.
+        assert!(out
+            .iter()
+            .all(|&b| b == ZDLE || (b & 0x60 != 0 && b != 0x7f && b != 0xff)));
+        for b in (0x00..=0x1f).chain(0x80..=0x9f) {
+            assert!(out.windows(2).any(|w| w == [ZDLE, b ^ 0x40]), "{b:#x} not escaped");
+        }
+
+        let (mut ch, _tx, _written) = scripted(out);
+        for expected in all {
+            match read_symbol(&mut ch).await.unwrap() {
+                Symbol::Data(b) => assert_eq!(b, expected),
+                Symbol::FrameEnd(end) => panic!("unexpected frame end {end:#x}"),
+            }
+        }
+        assert!(!ch.has_pending());
+    }
+
+    #[tokio::test]
+    async fn sender_honours_zrinit_capabilities() {
+        let dir = temp_dir();
+        let path = dir.join("all.bin");
+        let payload: Vec<u8> = (0..=255).collect();
+        std::fs::write(&path, &payload).unwrap();
+        for caps in [0, CANFC32, ESCCTL, CANFC32 | ESCCTL] {
+            let wire = WireFormat::from_zrinit([0, 0, 0, caps]);
+            // ZRINIT ends like real `rz` output, with CR, LF|0x80 and XON.
+            let mut input = build_zhex_header(ZRINIT, [0, 0, 0, caps]);
+            let lf = input.len() - 2;
+            input[lf] = 0x8a;
+            input.extend(build_zhex_header(ZRPOS, [0; 4]));
+            let (mut ch, tx, written) = scripted(input);
+            let sent = Arc::clone(&written);
+            tokio::spawn(async move {
+                let eof = build_zhex_header(ZEOF, pos_to_flags(256));
+                while !sent.lock().unwrap().ends_with(&eof) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                for kind in [ZRINIT, ZFIN] {
+                    tx.send(build_zhex_header(kind, [0; 4]).into()).await.unwrap();
+                }
+            });
+            let total = send_files(&mut ch, std::slice::from_ref(&path), |_| {})
+                .await
+                .unwrap();
+            assert_eq!(total, 256);
+
+            // Decode what went over the wire with our own reader.
+            let bytes = written.lock().unwrap().clone();
+            let (mut peer, _tx, _) = scripted(bytes);
+            let header = read_zheader(&mut peer, READ_TIMEOUT).await.unwrap();
+            assert_eq!((header.kind, header.crc32), (ZFILE, wire.use_crc32));
+            let (meta, _) = read_subpacket(&mut peer, header.crc32).await.unwrap();
+            assert!(meta.starts_with(b"all.bin\0256 "));
+            let header = read_zheader(&mut peer, READ_TIMEOUT).await.unwrap();
+            assert_eq!((header.kind, header.crc32), (ZDATA, wire.use_crc32));
+            let (data, end) = read_subpacket(&mut peer, header.crc32).await.unwrap();
+            assert_eq!((data, end), (payload.clone(), ZCRCE));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -653,8 +780,8 @@ mod tests {
         let dir = temp_dir();
         let nfd = "\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}.txt\x006 0 0 0 1 6\x00";
         let mut input = build_zhex_header(ZRQINIT, [0; 4]);
-        input.extend(build_zbin32_header(ZFILE, [0; 4]));
-        input.extend(build_zbin32_subpacket(nfd.as_bytes(), ZCRCW));
+        input.extend(build_zbin32_header(ZFILE, [0; 4], false));
+        input.extend(build_zbin32_subpacket(nfd.as_bytes(), ZCRCW, false));
         input.extend(zdata(0, b"abc"));
         let mut damaged = zdata(3, b"def");
         let at = damaged.len() - 9;
@@ -684,7 +811,10 @@ mod tests {
         std::fs::write(&a, b"old").unwrap();
         std::fs::write(&b, b"0123456789").unwrap();
         let mut input = Vec::new();
-        for (kind, pos) in [(ZRINIT, 0), (ZRINIT, 0), (ZSKIP, 0), (ZRPOS, 0), (ZRPOS, 4)] {
+        for _ in 0..2 {
+            input.extend(build_zhex_header(ZRINIT, [0, 0, 0, CANFC32]));
+        }
+        for (kind, pos) in [(ZSKIP, 0), (ZRPOS, 0), (ZRPOS, 4)] {
             input.extend(build_zhex_header(kind, pos_to_flags(pos)));
         }
         let (mut ch, tx, written) = scripted(input);

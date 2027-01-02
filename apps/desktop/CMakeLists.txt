@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(PtyloomDesktop VERSION 0.12.0 LANGUAGES CXX)
+project(PtyloomDesktop VERSION 0.12.1 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
