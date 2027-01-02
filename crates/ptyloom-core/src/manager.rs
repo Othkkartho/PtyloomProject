@@ -12,23 +12,40 @@ use crate::backends::{
 };
 use crate::encoding::{encode_input, resolve_encoding, StreamDecoder};
 use crate::filename_norm::normalize_remote_path_nfc;
+use crate::modem::session::{run_modem_tap, ModemSession};
+use crate::modem::{
+    resolve_save_path, xmodem, ymodem, zmodem, ModemChannel, ModemDirection, ModemProgress,
+    ModemProtocol, ABORT_SEQUENCE,
+};
 use crate::net::strip_ipv6_brackets;
 use crate::stream::{run_output_pump, FlowController};
 use bytes::Bytes;
 use dashmap::DashMap;
 use encoding_rs::Encoding;
 use ptyloom_protocol::{
-    DelayedSendProgressEvent, FtpConnectionConfig, SessionConfig, SessionId, SessionInfo,
+    DelayedSendProgressEvent, FtpConnectionConfig, ModemProgressEvent, ModemTriggerEvent,
+    SessionConfig, SessionId, SessionInfo,
     SessionTrafficStats, SftpEntry, SftpSessionInfo, TerminalSize,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, Mutex as AsyncMutex, Notify};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
+
+const RAW_CHANNEL_CAPACITY: usize = 32;
+/// Hop between the modem tap and the output pump; `RAW_CHANNEL_CAPACITY` does the buffering.
+const TERMINAL_CHANNEL_CAPACITY: usize = 8;
+const MODEM_PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
+const MODEM_ABORT_TIMEOUT: Duration = Duration::from_secs(2);
+
+enum ModemJob {
+    Send(Vec<PathBuf>),
+    Receive(PathBuf),
+}
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
@@ -79,6 +96,7 @@ fn spawn_keepalive_task(
     backend: Arc<dyn SessionBackend>,
     encoding: Arc<RwLock<&'static Encoding>>,
     last_activity_ms: Arc<AtomicU64>,
+    modem: Arc<ModemSession>,
     interval_secs: u32,
 ) -> AbortHandle {
     let threshold_ms = (interval_secs as u64).saturating_mul(1000);
@@ -91,7 +109,8 @@ fn spawn_keepalive_task(
         loop {
             ticker.tick().await;
             let elapsed = now_epoch_ms().saturating_sub(last_activity_ms.load(Ordering::Acquire));
-            if elapsed >= threshold_ms {
+            // A stray CR would corrupt modem frames.
+            if elapsed >= threshold_ms && modem.is_idle() {
                 let enc = *encoding.read().unwrap_or_else(|e| e.into_inner());
                 let payload = encode_input(enc, Bytes::from_static(b"\r"));
                 match backend.write(payload).await {
@@ -115,6 +134,7 @@ struct SessionEntry {
     uses_global_keepalive: bool,
     keepalive_task: StdMutex<Option<AbortHandle>>,
     bg_tasks: Vec<AbortHandle>,
+    modem: Arc<ModemSession>,
 }
 
 enum ChunkedUploadState {
@@ -265,6 +285,7 @@ impl SessionManager {
                     Arc::clone(&entry.backend),
                     Arc::clone(&entry.encoding),
                     Arc::clone(&entry.last_activity_ms),
+                    Arc::clone(&entry.modem),
                     interval_secs,
                 ));
             }
@@ -279,8 +300,26 @@ impl SessionManager {
     where
         F: FnMut(Bytes) -> bool + Send + 'static,
     {
+        self.create_session_with_modem(config, on_output, |_| {})
+            .await
+    }
+
+    /// Creates a session and reports `lrzsz` handshakes through `on_modem_trigger`.
+    ///
+    /// Answer a trigger with [`Self::modem_send_files`], [`Self::modem_receive_files`] or
+    /// [`Self::modem_cancel`]; the remote command keeps the terminal busy until then.
+    pub async fn create_session_with_modem<F, M>(
+        &self,
+        config: SessionConfig,
+        on_output: F,
+        mut on_modem_trigger: M,
+    ) -> Result<SessionId, SessionError>
+    where
+        F: FnMut(Bytes) -> bool + Send + 'static,
+        M: FnMut(ModemTriggerEvent) + Send + 'static,
+    {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (raw_tx, raw_rx) = mpsc::channel::<Bytes>(128);
+        let (raw_tx, raw_rx) = mpsc::channel::<Bytes>(RAW_CHANNEL_CAPACITY);
         let flow = FlowController::new();
         let initial_enc = resolve_encoding(config.encoding());
         let enc_state = Arc::new(RwLock::new(initial_enc));
@@ -337,11 +376,13 @@ impl SessionManager {
                 ));
             }
         }
+        let modem = ModemSession::new();
         let keepalive_handle = if effective_keepalive > 0 {
             Some(spawn_keepalive_task(
                 Arc::clone(&backend),
                 Arc::clone(&enc_state),
                 Arc::clone(&last_activity_ms),
+                Arc::clone(&modem),
                 effective_keepalive,
             ))
         } else {
@@ -363,17 +404,34 @@ impl SessionManager {
                 uses_global_keepalive,
                 keepalive_task: StdMutex::new(keepalive_handle),
                 bg_tasks,
+                modem: Arc::clone(&modem),
             },
         );
+
+        let (terminal_tx, terminal_rx) = mpsc::channel::<Bytes>(TERMINAL_CHANNEL_CAPACITY);
+        tokio::spawn(run_modem_tap(
+            modem,
+            raw_rx,
+            terminal_tx,
+            move |len| {
+                rx_counter.fetch_add(len as u64, Ordering::Relaxed);
+                activity_reader.store(now_epoch_ms(), Ordering::Release);
+            },
+            move |(protocol, direction)| {
+                on_modem_trigger(ModemTriggerEvent {
+                    session_id: id,
+                    protocol: protocol.as_str().into(),
+                    direction: direction.as_str().into(),
+                });
+            },
+        ));
 
         let mut decoder = StreamDecoder::new(initial_enc);
         let enc_reader = Arc::clone(&enc_state);
         tokio::spawn(async move {
             let on_output_cell = Arc::new(StdMutex::new(on_output));
             let on_output_pump = Arc::clone(&on_output_cell);
-            run_output_pump(raw_rx, flow, move |chunk| {
-                rx_counter.fetch_add(chunk.len() as u64, Ordering::Relaxed);
-                activity_reader.store(now_epoch_ms(), Ordering::Release);
+            run_output_pump(terminal_rx, flow, move |chunk| {
                 let target_enc = *enc_reader.read().unwrap_or_else(|e| e.into_inner());
                 decoder.set_encoding(target_enc);
                 let decoded = decoder.decode_chunk(chunk);
@@ -433,6 +491,7 @@ impl SessionManager {
                 uses_global_keepalive: false,
                 keepalive_task: StdMutex::new(None),
                 bg_tasks: Vec::new(),
+                modem: ModemSession::new(),
             },
         );
         self.ensure_traffic_pair(id);
@@ -500,7 +559,7 @@ impl SessionManager {
     }
 
     pub async fn write(&self, id: SessionId, data: Bytes) -> Result<(), SessionError> {
-        let (backend, enc, last_activity) = self
+        let (backend, enc, last_activity, modem) = self
             .sessions
             .get(&id)
             .map(|e| {
@@ -509,9 +568,14 @@ impl SessionManager {
                     Arc::clone(&e.backend),
                     enc,
                     Arc::clone(&e.last_activity_ms),
+                    Arc::clone(&e.modem),
                 )
             })
             .ok_or(SessionError::NotFound(id))?;
+        if !modem.accept_input(&data) {
+            // Keystrokes would corrupt the running transfer.
+            return Ok(());
+        }
         last_activity.store(now_epoch_ms(), Ordering::Release);
         let wire = encode_input(enc, data);
         self.add_tx_bytes(id, wire.len() as u64);
@@ -531,7 +595,7 @@ impl SessionManager {
     where
         F: FnMut(DelayedSendProgressEvent) + Send,
     {
-        let (backend, enc, last_activity) = self
+        let (backend, enc, last_activity, modem) = self
             .sessions
             .get(&id)
             .map(|e| {
@@ -540,6 +604,7 @@ impl SessionManager {
                     Arc::clone(&e.backend),
                     enc,
                     Arc::clone(&e.last_activity_ms),
+                    Arc::clone(&e.modem),
                 )
             })
             .ok_or(SessionError::NotFound(id))?;
@@ -563,7 +628,7 @@ impl SessionManager {
 
         let mut cancelled = false;
         for (idx, (chunk, ends_with_newline)) in chunks.iter().enumerate() {
-            if cancel.load(Ordering::Acquire) {
+            if cancel.load(Ordering::Acquire) || !modem.accept_input(chunk.as_bytes()) {
                 cancelled = true;
                 break;
             }
@@ -609,11 +674,196 @@ impl SessionManager {
         }
     }
 
+    /// Reports whether the remote of a session has `lrzsz` installed.
+    pub async fn check_session_lrzsz(&self, id: SessionId) -> Result<bool, SessionError> {
+        let backend = self
+            .sessions
+            .get(&id)
+            .map(|e| Arc::clone(&e.backend))
+            .ok_or(SessionError::NotFound(id))?;
+        backend.check_lrzsz_available().await
+    }
+
+    /// Sends local files to a remote `rz`/`rb`/`rx`. XMODEM transfers exactly one file.
+    pub async fn modem_send_files<F>(
+        &self,
+        id: SessionId,
+        protocol: ModemProtocol,
+        local_paths: Vec<PathBuf>,
+        on_progress: F,
+    ) -> Result<(), SessionError>
+    where
+        F: FnMut(ModemProgressEvent) + Send,
+    {
+        let invalid_input = |message: String| {
+            SessionError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                message,
+            ))
+        };
+        if local_paths.is_empty() {
+            return Err(invalid_input("No files selected for transfer".into()));
+        }
+        if protocol == ModemProtocol::Xmodem && local_paths.len() > 1 {
+            return Err(invalid_input("XMODEM can only send a single file".into()));
+        }
+        for path in &local_paths {
+            if !tokio::fs::metadata(path).await?.is_file() {
+                return Err(invalid_input(format!("Not a file: {}", path.display())));
+            }
+        }
+        self.run_modem_job(id, protocol, ModemJob::Send(local_paths), on_progress)
+            .await
+    }
+
+    /// Receives files from a remote `sz`/`sb`/`sx` into `save_dir`.
+    pub async fn modem_receive_files<F>(
+        &self,
+        id: SessionId,
+        protocol: ModemProtocol,
+        save_dir: PathBuf,
+        on_progress: F,
+    ) -> Result<(), SessionError>
+    where
+        F: FnMut(ModemProgressEvent) + Send,
+    {
+        self.run_modem_job(id, protocol, ModemJob::Receive(save_dir), on_progress)
+            .await
+    }
+
+    async fn run_modem_job<F>(
+        &self,
+        id: SessionId,
+        protocol: ModemProtocol,
+        job: ModemJob,
+        mut on_progress: F,
+    ) -> Result<(), SessionError>
+    where
+        F: FnMut(ModemProgressEvent) + Send,
+    {
+        let (backend, modem, last_activity) = self
+            .sessions
+            .get(&id)
+            .map(|e| {
+                (
+                    Arc::clone(&e.backend),
+                    Arc::clone(&e.modem),
+                    Arc::clone(&e.last_activity_ms),
+                )
+            })
+            .ok_or(SessionError::NotFound(id))?;
+        let (tx_counter, _) = self.ensure_traffic_pair(id);
+        let direction = match job {
+            ModemJob::Send(_) => ModemDirection::Send,
+            ModemJob::Receive(_) => ModemDirection::Receive,
+        };
+        let transfer = modem.begin(protocol, direction)?;
+        let cancel = Arc::clone(&transfer.cancel);
+
+        let writer = Arc::clone(&backend);
+        let mut ch = ModemChannel::new(transfer.rx, transfer.cancel, move |bytes| {
+            let backend = Arc::clone(&writer);
+            let tx_counter = Arc::clone(&tx_counter);
+            let last_activity = Arc::clone(&last_activity);
+            Box::pin(async move {
+                let len = bytes.len() as u64;
+                backend.write(bytes).await?;
+                tx_counter.fetch_add(len, Ordering::Relaxed);
+                last_activity.store(now_epoch_ms(), Ordering::Release);
+                Ok(())
+            })
+        })
+        .with_pending(&transfer.initial);
+
+        let mut last_event = ModemProgressEvent {
+            session_id: id,
+            protocol: protocol.as_str().into(),
+            direction: direction.as_str().into(),
+            file_name: String::new(),
+            transferred: 0,
+            total: 0,
+            status: "running".into(),
+            error: None,
+        };
+        let mut last_emit: Option<Instant> = None;
+        let mut report = |p: ModemProgress| {
+            let is_update = p.status == "running" && p.file_name == last_event.file_name;
+            last_event.file_name = p.file_name;
+            last_event.transferred = p.transferred;
+            last_event.total = p.total;
+            last_event.status = p.status;
+            if is_update && last_emit.is_some_and(|at| at.elapsed() < MODEM_PROGRESS_INTERVAL) {
+                return;
+            }
+            last_emit = Some(Instant::now());
+            on_progress(last_event.clone());
+        };
+
+        let result = match (&job, protocol) {
+            (ModemJob::Send(paths), ModemProtocol::Xmodem) => {
+                xmodem::send_file(&mut ch, &paths[0], &mut report).await.map(drop)
+            }
+            (ModemJob::Send(paths), ModemProtocol::Ymodem) => {
+                ymodem::send_files(&mut ch, paths, &mut report).await.map(drop)
+            }
+            (ModemJob::Send(paths), ModemProtocol::Zmodem) => {
+                zmodem::send_files(&mut ch, paths, &mut report).await.map(drop)
+            }
+            (ModemJob::Receive(dir), ModemProtocol::Xmodem) => {
+                let name = transfer.xmodem_name.as_deref().unwrap_or("received.bin");
+                let (path, _) = resolve_save_path(dir, name);
+                xmodem::receive_file(&mut ch, &path, &mut report).await.map(drop)
+            }
+            (ModemJob::Receive(dir), ModemProtocol::Ymodem) => {
+                ymodem::receive_files(&mut ch, dir, &mut report).await.map(drop)
+            }
+            (ModemJob::Receive(dir), ModemProtocol::Zmodem) => {
+                zmodem::receive_files(&mut ch, dir, &mut report).await.map(drop)
+            }
+        };
+
+        transfer.guard.finish(ch.into_leftover().await, result.is_ok());
+        if let Err(err) = &result {
+            let cancelled = cancel.load(Ordering::Acquire);
+            let remote_gone = matches!(err, SessionError::Closed)
+                || matches!(err, SessionError::Io(e) if e.kind() == std::io::ErrorKind::ConnectionAborted);
+            if !cancelled && !remote_gone {
+                Self::abort_remote_modem(&*backend).await;
+            }
+            last_event.status = if cancelled { "cancelled" } else { "error" }.into();
+            last_event.error = Some(err.to_string());
+            on_progress(last_event);
+        }
+        result
+    }
+
+    async fn abort_remote_modem(backend: &dyn SessionBackend) {
+        let abort = backend.write(Bytes::from_static(&ABORT_SEQUENCE));
+        let _ = tokio::time::timeout(MODEM_ABORT_TIMEOUT, abort).await;
+    }
+
+    /// Cancels a running transfer, or declines a pending trigger, and frees the remote shell.
+    /// Does nothing if the session has no modem activity.
+    pub async fn modem_cancel(&self, id: SessionId) -> Result<(), SessionError> {
+        let (backend, modem) = self
+            .sessions
+            .get(&id)
+            .map(|e| (Arc::clone(&e.backend), Arc::clone(&e.modem)))
+            .ok_or(SessionError::NotFound(id))?;
+        if modem.cancel() {
+            Self::abort_remote_modem(&*backend).await;
+        }
+        Ok(())
+    }
+
     /// Zero-copy broadcast fan-out using `Bytes::clone`
     pub async fn broadcast(&self, ids: &[SessionId], data: Bytes) {
         let now = now_epoch_ms();
         for &id in ids {
             if let Some(entry) = self.sessions.get(&id) {
+                if !entry.modem.accept_input(&data) {
+                    continue;
+                }
                 entry.last_activity_ms.store(now, Ordering::Release);
                 let backend = Arc::clone(&entry.backend);
                 let enc = *entry.encoding.read().unwrap_or_else(|err| err.into_inner());
@@ -669,6 +919,7 @@ impl SessionManager {
         }
 
         if let Some((_, entry)) = self.sessions.remove(&id) {
+            entry.modem.cancel();
             if let Some(handle) = entry
                 .keepalive_task
                 .lock()
@@ -1197,6 +1448,7 @@ mod tests {
             Arc::clone(&backend) as Arc<dyn SessionBackend>,
             enc,
             last_activity,
+            ModemSession::new(),
             1,
         );
 
@@ -1213,6 +1465,29 @@ mod tests {
         let _ = backend.take_writes().await;
         tokio::time::sleep(Duration::from_millis(1200)).await;
         assert!(backend.take_writes().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn keepalive_pauses_during_modem_transfer() {
+        let backend = MockBackend::new();
+        let modem = ModemSession::new();
+        let transfer = modem
+            .begin(ModemProtocol::Zmodem, ModemDirection::Send)
+            .unwrap();
+        let handle = spawn_keepalive_task(
+            Arc::clone(&backend) as Arc<dyn SessionBackend>,
+            Arc::new(RwLock::new(encoding_rs::UTF_8)),
+            Arc::new(AtomicU64::new(0)),
+            Arc::clone(&modem),
+            1,
+        );
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert!(backend.take_writes().await.is_empty());
+
+        transfer.guard.finish(Vec::new(), true);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert!(!backend.take_writes().await.is_empty());
+        handle.abort();
     }
 
     #[test]
@@ -1243,6 +1518,7 @@ mod tests {
                 uses_global_keepalive: uses_global,
                 keepalive_task: StdMutex::new(None),
                 bg_tasks: Vec::new(),
+                modem: ModemSession::new(),
             }
         };
 
@@ -1344,6 +1620,7 @@ mod tests {
                 uses_global_keepalive: false,
                 keepalive_task: StdMutex::new(None),
                 bg_tasks: Vec::new(),
+                modem: ModemSession::new(),
             },
         );
         let events = Arc::new(StdMutex::new(Vec::<String>::new()));
@@ -1367,5 +1644,74 @@ mod tests {
 
         manager.close(7).await.unwrap();
         assert_eq!(manager.get_session_traffic(7).tx_bytes, 0);
+    }
+
+    fn insert_mock_session(manager: &SessionManager, id: SessionId, backend: &Arc<MockBackend>) {
+        manager.sessions.insert(
+            id,
+            SessionEntry {
+                info: SessionInfo {
+                    id,
+                    protocol: "ssh".into(),
+                    label: "modem-test".into(),
+                },
+                backend: Arc::clone(backend) as Arc<dyn SessionBackend>,
+                flow: FlowController::new(),
+                encoding: Arc::new(RwLock::new(encoding_rs::UTF_8)),
+                last_activity_ms: Arc::new(AtomicU64::new(now_epoch_ms())),
+                uses_global_keepalive: false,
+                keepalive_task: StdMutex::new(None),
+                bg_tasks: Vec::new(),
+                modem: ModemSession::new(),
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn modem_cancel_aborts_remote_only_during_a_transfer() {
+        let manager = SessionManager::new();
+        let backend = MockBackend::new();
+        insert_mock_session(&manager, 3, &backend);
+        assert!(!manager.check_session_lrzsz(3).await.unwrap());
+        manager.modem_cancel(3).await.unwrap();
+        assert!(backend.take_writes().await.is_empty());
+
+        let events = Arc::new(StdMutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let worker = Arc::clone(&manager);
+        let task = tokio::spawn(async move {
+            worker
+                .modem_receive_files(3, ModemProtocol::Zmodem, std::env::temp_dir(), move |e| {
+                    sink.lock().unwrap().push(e.status)
+                })
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Keystrokes must not reach the remote in the middle of a transfer.
+        manager.write(3, Bytes::from_static(b"x")).await.unwrap();
+        manager.modem_cancel(3).await.unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(2), task).await;
+        assert!(result.unwrap().unwrap().is_err());
+        assert_eq!(*events.lock().unwrap(), ["cancelled"]);
+        let writes = backend.take_writes().await;
+        assert_eq!(writes.len(), 2, "ZRINIT and abort only: {writes:?}");
+        assert_eq!(writes[1], ABORT_SEQUENCE[..]);
+    }
+
+    #[tokio::test]
+    async fn close_cancels_running_modem_transfer() {
+        let manager = SessionManager::new();
+        let backend = MockBackend::new();
+        insert_mock_session(&manager, 4, &backend);
+        let worker = Arc::clone(&manager);
+        let task = tokio::spawn(async move {
+            worker
+                .modem_receive_files(4, ModemProtocol::Zmodem, std::env::temp_dir(), |_| {})
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        manager.close(4).await.unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(2), task).await;
+        assert!(result.unwrap().unwrap().is_err());
     }
 }

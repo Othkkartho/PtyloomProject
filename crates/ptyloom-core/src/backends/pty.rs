@@ -7,6 +7,10 @@ use std::io::{Read, Write};
 use std::sync::Mutex;
 use tokio::sync::mpsc;
 
+/// Stack size for the PTY reader/writer threads, which only hold an 8 KB buffer.
+const IO_THREAD_STACK_BYTES: usize = 128 * 1024;
+const INPUT_CHANNEL_CAPACITY: usize = 64;
+
 pub struct PtyBackend {
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
@@ -84,6 +88,7 @@ impl PtyBackend {
         // Dedicated OS threads prevent blocking PTY reads from stalling Tokio runtime shutdown (notably on macOS).
         std::thread::Builder::new()
             .name("ptyloom-pty-reader".into())
+            .stack_size(IO_THREAD_STACK_BYTES)
             .spawn(move || {
                 let mut buf = [0u8; 8192];
                 loop {
@@ -102,9 +107,10 @@ impl PtyBackend {
             })
             .map_err(|e| SessionError::Pty(e.to_string()))?;
 
-        let (input_tx, mut input_rx) = mpsc::channel::<Bytes>(256);
+        let (input_tx, mut input_rx) = mpsc::channel::<Bytes>(INPUT_CHANNEL_CAPACITY);
         std::thread::Builder::new()
             .name("ptyloom-pty-writer".into())
+            .stack_size(IO_THREAD_STACK_BYTES)
             .spawn(move || {
                 while let Some(data) = input_rx.blocking_recv() {
                     if writer.write_all(&data).is_err() || writer.flush().is_err() {

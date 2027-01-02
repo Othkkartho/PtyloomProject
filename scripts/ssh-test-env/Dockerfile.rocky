@@ -1,0 +1,24 @@
+FROM rockylinux:9
+
+ARG INSTALL_LRZSZ=true
+
+# rockylinux:9 ships coreutils-single, which conflicts with the full coreutils
+# package; --allowerasing lets dnf swap it.
+RUN dnf install -y --allowerasing \
+        openssh-server openssh-clients bash coreutils vim-enhanced \
+        glibc-langpack-en glibc-langpack-ko passwd tzdata \
+    && if [ "$INSTALL_LRZSZ" = "true" ]; then dnf install -y lrzsz; fi \
+    && dnf clean all
+
+ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+
+RUN if ! id sshtest >/dev/null 2>&1; then useradd -m -s /bin/bash sshtest; fi \
+    && echo "sshtest:test00!" | chpasswd \
+    && mkdir -p /run/sshd
+
+COPY entrypoint.sh /entrypoint.sh
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
+
+EXPOSE 22
+
+ENTRYPOINT ["/entrypoint.sh"]

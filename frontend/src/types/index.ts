@@ -237,11 +237,34 @@ export interface DelayedSendProgressEvent {
   status: string;
 }
 
+export type ModemProtocol = 'zmodem' | 'ymodem' | 'xmodem';
+/** `send` is local to remote. */
+export type ModemDirection = 'send' | 'receive';
+
+export interface ModemTriggerEvent {
+  session_id: SessionId;
+  protocol: ModemProtocol;
+  direction: ModemDirection;
+}
+
+export interface ModemProgressEvent {
+  session_id: SessionId;
+  protocol: ModemProtocol;
+  direction: ModemDirection;
+  file_name: string;
+  transferred: number;
+  total: number;
+  status: 'running' | 'completed' | 'skipped' | 'cancelled' | 'error';
+  error: string | null;
+}
+
 export interface TaskProgressState {
   state: 'normal' | 'indeterminate' | 'error' | 'paused' | 'completed';
   percent: number;
   label?: string;
 }
+
+export type TaskNotificationVariant = 'success' | 'error' | 'info';
 
 export interface TaskNotificationItem {
   id: string;
@@ -249,7 +272,17 @@ export interface TaskNotificationItem {
   paneId: string;
   title: string;
   message: string;
+  /** Defaults to 'success'. */
+  variant?: TaskNotificationVariant;
   timestamp: number;
+}
+
+/** User-defined key binding that sends `sequence` to the terminal. */
+export interface CustomKeyMapping {
+  id: string;
+  shortcut: string;
+  sequence: string;
+  label: string;
 }
 
 export interface AppSettings {
@@ -281,6 +314,8 @@ export interface AppSettings {
   sftp_default_local_dir: string;
   custom_themes: CustomThemeTemplate[];
   shortcuts: Record<string, string>;
+  tutorial_completed?: boolean;
+  custom_key_mappings?: CustomKeyMapping[];
 }
 
 export interface LayoutState {
@@ -469,6 +504,11 @@ export interface UpdateCheckResult {
 export type SplitDirection = 'horizontal' | 'vertical';
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
 export type BroadcastMode = 'all' | 'visible' | 'selected';
+/** Live keystroke sync between sessions, independent of the broadcast drawer. */
+export type InputSyncMode = 'off' | 'current' | 'visible' | 'all';
+export type InputSyncScope = Exclude<InputSyncMode, 'off'>;
+/** `terminal` shows only the active tab group, `multi` keeps every split group. */
+export type FullscreenMode = 'none' | 'terminal' | 'multi';
 export type DockZone = 'left' | 'right' | 'bottom';
 export type DockViewId =
   | 'bookmarks'

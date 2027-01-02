@@ -387,11 +387,13 @@ export function buildEffectiveTerminalFontFamily(
     }
   }
 
+  // Emoji fonts contain wide ASCII digits (keycap bases), so `monospace` must come
+  // first or digits render from them whenever the primary font is not installed.
+  if (!parts.some((p) => p.toLowerCase() === 'monospace')) {
+    parts.push('monospace');
+  }
   if (colorEmoji && !parts.some((p) => p.toLowerCase().includes('emoji'))) {
     parts.push(EMOJI_FONT_FALLBACK);
-  }
-  if (!parts.some((p) => p.toLowerCase().includes('monospace'))) {
-    parts.push('monospace');
   }
   return parts.join(', ');
 }

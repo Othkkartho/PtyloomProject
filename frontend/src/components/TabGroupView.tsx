@@ -1,14 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
   Check,
+  ChevronDown,
+  Copy,
   FileDown,
   FolderOpen,
   Plus,
   Search,
   X,
 } from 'lucide-react';
-import { DEFAULT_ENCODING, ENCODING_OPTIONS } from '../constants/encodings';
+import { DEFAULT_ENCODING } from '../constants/encodings';
 import { useI18n } from '../i18n';
 import {
   getProtocolBadge,
@@ -18,15 +20,20 @@ import {
 } from '../store/useAppStore';
 import { formatShortcutLabel } from '../utils/platform';
 import { firstPane } from '../utils/splitTree';
+import { computeDisplayTabTitles } from '../utils/tabTitles';
 import { exportTerminalLog, focusTerminal } from '../utils/terminalRegistry';
 import {
   canDropOnGroup,
+  collectGroups,
   type WorkspaceDropZone,
   type WorkspaceGroupNode,
 } from '../utils/workspaceTree';
 import type { TabItem } from '../types';
+import { KeyInputSyncMenu } from './KeyInputSyncMenu';
+import { ModemTransferMenu } from './ModemTransferMenu';
 import { SftpTabView } from './SftpTabView';
 import { TerminalPane } from './TerminalPane';
+import { EncodingMenuItems } from './TopBar';
 
 function detectDropZone(
   clientX: number,
@@ -54,6 +61,24 @@ function getTabStatus(tab: TabItem): 'connected' | 'connecting' | 'disconnected'
   return 'disconnected';
 }
 
+const ENCODING_MENU_MIN_HEIGHT = 240;
+
+/** Fixed placement, because split cells clip overflow; opens upward when space below is short. */
+function placeEncodingMenu(rect: DOMRect): React.CSSProperties {
+  const below = window.innerHeight - rect.bottom - 10;
+  const above = rect.top - 10;
+  const right = Math.max(4, window.innerWidth - rect.right);
+  return below >= ENCODING_MENU_MIN_HEIGHT || below >= above
+    ? { top: rect.bottom + 2, bottom: 'auto', left: 'auto', right, maxHeight: below }
+    : {
+        top: 'auto',
+        bottom: window.innerHeight - rect.top + 2,
+        left: 'auto',
+        right,
+        maxHeight: above,
+      };
+}
+
 interface TabGroupViewProps {
   group: WorkspaceGroupNode<TabItem>;
 }
@@ -61,6 +86,7 @@ interface TabGroupViewProps {
 export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
   const { t } = useI18n();
   const {
+    tabs: allTabs,
     workspaceTree,
     activeGroupId,
     settings,
@@ -70,6 +96,7 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
     reorderSessionTabInGroup,
     dropOnGroup,
     openLocalTabInGroup,
+    duplicateTab,
     requestCloseTab,
     setPaneEncoding,
     openSaveBookmarkFromPane,
@@ -77,6 +104,8 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
     toggleSearchPane,
     toggleTabProgressMonitor,
   } = useAppStore();
+
+  const displayTitles = useMemo(() => computeDisplayTabTitles(allTabs), [allTabs]);
 
   const [tabReorderHint, setTabReorderHint] = useState<{
     tabId: string;
@@ -89,6 +118,32 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
     y: number;
     tab: TabItem;
   } | null>(null);
+
+  const encodingWrapRef = useRef<HTMLDivElement | null>(null);
+  const [encodingMenu, setEncodingMenu] = useState<{
+    paneId: string;
+    style: React.CSSProperties;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!encodingMenu) return;
+    const close = () => setEncodingMenu(null);
+    const onPointerDown = (e: MouseEvent) => {
+      if (!encodingWrapRef.current?.contains(e.target as Node | null)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    // Capture phase, as other controls stop mousedown from bubbling.
+    window.addEventListener('mousedown', onPointerDown, true);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown, true);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+    };
+  }, [encodingMenu]);
 
   useEffect(() => {
     if (!tabMenu) return;
@@ -106,9 +161,17 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
 
   const activeTab =
     group.tabs.find((item) => item.id === group.activeTabId) ?? group.tabs[0];
+  const isFirstGroup = collectGroups(workspaceTree)[0]?.id === group.id;
   const isFocusedGroup = activeGroupId === group.id;
   const activePane =
     activeTab && isTerminalTab(activeTab) ? firstPane(activeTab.root) : null;
+
+  // The menu holds a snapshot; the session may have connected or closed since it opened.
+  const menuTab = tabMenu && group.tabs.find((item) => item.id === tabMenu.tab.id);
+  const menuPane = menuTab && isTerminalTab(menuTab) ? firstPane(menuTab.root) : null;
+  const showModemMenu =
+    settings.right_click_paste !== false &&
+    (menuPane?.config.protocol === 'ssh' || menuPane?.config.protocol === 'telnet');
 
   const handleExportLog = async () => {
     if (!activePane) return;
@@ -175,6 +238,7 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
     >
       <div
         className={`group-tabbar ${tabbarDropHover ? 'drop-hover' : ''}`}
+        data-tutorial-id={isFirstGroup ? 'group-tabbar-first' : undefined}
         onDragOver={(e) => {
           const payload = draggingItem ?? useAppStore.getState().draggingItem;
           if (!payload) return;
@@ -224,10 +288,6 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
             const proto = isSftpTab(tab)
               ? (tab.transferProtocol ?? 'sftp').toUpperCase()
               : getProtocolBadge(firstPane(tab.root).protocol);
-            const detectedHostname =
-              isTerminalTab(tab) && firstPane(tab.root).protocol === 'ssh'
-                ? firstPane(tab.root).detectedHostname
-                : undefined;
             const progressState = isTerminalTab(tab)
               ? firstPane(tab.root).progressState
               : null;
@@ -345,8 +405,7 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
                 />
                 <span className="proto-tag">{proto}</span>
                 <span className="tab-title">
-                  {tab.title}
-                  {detectedHostname ? ` (${detectedHostname})` : ''}
+                  {displayTitles.get(tab.id) ?? tab.title}
                 </span>
                 <button
                   type="button"
@@ -377,20 +436,44 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
 
         {activePane && (
           <div className="group-tabbar-actions">
-            <select
-              className="pane-encoding-select"
-              value={activePane.config.encoding ?? DEFAULT_ENCODING}
-              title={t('paneEncodingTooltip')}
+            <div
+              ref={encodingWrapRef}
+              className="pane-encoding-wrap"
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
-              onChange={(e) => void setPaneEncoding(activePane.id, e.target.value)}
             >
-              {ENCODING_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.value.toUpperCase()}
-                </option>
-              ))}
-            </select>
+              <button
+                type="button"
+                className="pane-encoding-select pane-encoding-btn"
+                title={t('paneEncodingTooltip')}
+                aria-label={t('paneEncodingTooltip')}
+                aria-expanded={encodingMenu?.paneId === activePane.id}
+                onClick={(e) => {
+                  const style = placeEncodingMenu(e.currentTarget.getBoundingClientRect());
+                  setEncodingMenu((prev) =>
+                    prev?.paneId === activePane.id ? null : { paneId: activePane.id, style }
+                  );
+                }}
+              >
+                <span>{(activePane.config.encoding ?? DEFAULT_ENCODING).toUpperCase()}</span>
+                <ChevronDown size={10} />
+              </button>
+              {encodingMenu?.paneId === activePane.id && (
+                <div
+                  className="menubar-dropdown pane-encoding-menu"
+                  style={encodingMenu.style}
+                >
+                  <EncodingMenuItems
+                    value={activePane.config.encoding ?? DEFAULT_ENCODING}
+                    onSelect={(encoding) => {
+                      setEncodingMenu(null);
+                      void setPaneEncoding(activePane.id, encoding);
+                      focusTerminal(activePane.id);
+                    }}
+                  />
+                </div>
+              )}
+            </div>
             {activePane.config.protocol === 'ssh' && (
               <button
                 type="button"
@@ -536,6 +619,31 @@ export const TabGroupView: React.FC<TabGroupViewProps> = ({ group }) => {
           style={{ left: tabMenu.x, top: tabMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              setTabMenu(null);
+              duplicateTab(group.id, tabMenu.tab.id);
+            }}
+          >
+            <Copy size={13} />
+            <span>{t('duplicateSession')}</span>
+          </button>
+          {showModemMenu && menuTab && menuPane && (
+            <ModemTransferMenu
+              sessionId={menuPane.sessionId}
+              tabId={menuTab.id}
+              paneId={menuPane.id}
+              disabled={menuPane.status !== 'connected'}
+              onDone={() => setTabMenu(null)}
+            />
+          )}
+          {isTerminalTab(tabMenu.tab) && (
+            <KeyInputSyncMenu variant="context" onDone={() => setTabMenu(null)} />
+          )}
+          <div className="context-menu-sep" />
+
           {isTerminalTab(tabMenu.tab) && (
             <>
               <button

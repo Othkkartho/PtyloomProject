@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import '@xterm/xterm/css/xterm.css';
 import {
   BookmarkPlus,
@@ -9,13 +9,14 @@ import {
   Copy,
   ClipboardPaste,
   FileDown,
-  Globe,
   GripVertical,
+  Keyboard,
   KeyRound,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { DEFAULT_ENCODING, ENCODING_OPTIONS } from '../constants/encodings';
 import { useI18n } from '../i18n';
 import {
@@ -25,24 +26,24 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import { formatShortcutLabel } from '../utils/platform';
-import { buildSearchEngineUrl } from '../utils/searchEngine';
 import { findPane } from '../utils/splitTree';
 import {
   clearTerminalBuffer,
   clearTerminalSearch,
   detachTerminal,
   ensureAndAttachTerminal,
-  exportTerminalLog,
   fitAndResizeTerminal,
   focusTerminal,
   getTerminalColumnMode,
   getTerminalSelectedText,
   pasteTextToTerminal,
+  saveTerminalLog,
   searchTerminal,
   setTerminalColumnMode,
   type SearchResultsInfo,
 } from '../utils/terminalRegistry';
 import type { DropZone, PaneNode } from '../types';
+import { ModemTransferMenu } from './ModemTransferMenu';
 
 interface TerminalPaneProps {
   tabId: string;
@@ -64,7 +65,7 @@ function detectDropZone(
   return 'center';
 }
 
-export const TerminalPane: React.FC<TerminalPaneProps> = ({
+const TerminalPaneComponent: React.FC<TerminalPaneProps> = ({
   tabId,
   pane,
   hideHeader = false,
@@ -76,10 +77,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
   const {
     transport,
-    activePaneId,
-    searchPaneId,
-    draggingItem,
-    settings,
     setActivePane,
     setPaneSession,
     setPaneDetectedHostname,
@@ -94,7 +91,54 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     toggleSearchPane,
     setDraggingItem,
     dropOnPane,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      transport: s.transport,
+      setActivePane: s.setActivePane,
+      setPaneSession: s.setPaneSession,
+      setPaneDetectedHostname: s.setPaneDetectedHostname,
+      setPaneDetectedCwd: s.setPaneDetectedCwd,
+      setPaneDims: s.setPaneDims,
+      setPaneProgress: s.setPaneProgress,
+      addTaskNotification: s.addTaskNotification,
+      setPaneEncoding: s.setPaneEncoding,
+      openSaveBookmarkFromPane: s.openSaveBookmarkFromPane,
+      openReconnectSshPrompt: s.openReconnectSshPrompt,
+      requestClosePane: s.requestClosePane,
+      toggleSearchPane: s.toggleSearchPane,
+      setDraggingItem: s.setDraggingItem,
+      dropOnPane: s.dropOnPane,
+    }))
+  );
+  const isFocused = useAppStore((s) => s.activePaneId === pane.id);
+  const isInputSynced = useAppStore((s) => {
+    if (pane.sessionId === null || pane.status !== 'connected') return false;
+    switch (s.inputSyncMode) {
+      case 'off':
+        return false;
+      case 'current':
+        return s.activePaneId === pane.id;
+      case 'visible':
+        return s.getVisibleConnectedPanes().some((p) => p.id === pane.id);
+      case 'all':
+        return true;
+    }
+  });
+  const isSearchOpen = useAppStore((s) => s.searchPaneId === pane.id);
+  const isPaneDragActive = useAppStore((s) => {
+    const kind = s.draggingItem?.kind;
+    return (
+      kind === 'pane' ||
+      kind === 'tab' ||
+      kind === 'session-tab' ||
+      kind === 'bookmark'
+    );
+  });
+  const draggedBookmarkCount = useAppStore((s) =>
+    s.draggingItem?.kind === 'bookmark'
+      ? s.draggingItem.bookmarks?.length ?? 1
+      : 0
+  );
 
   const [searchText, setSearchText] = useState('');
   const [searchRegex, setSearchRegex] = useState(false);
@@ -116,15 +160,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     allowed: boolean;
     reason?: string;
   } | null>(null);
-
-  const isFocused = activePaneId === pane.id;
-  const isSearchOpen = searchPaneId === pane.id;
-  const isPaneDragActive =
-    draggingItem !== null &&
-    (draggingItem.kind === 'pane' ||
-      draggingItem.kind === 'tab' ||
-      draggingItem.kind === 'session-tab' ||
-      draggingItem.kind === 'bookmark');
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -183,6 +218,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           }
           return def;
         },
+        getInputSyncTargets: (sid) =>
+          useAppStore.getState().getInputSyncTargetIds(sid),
         onTitleChange: (hostname) => setPaneDetectedHostname(pane.id, hostname),
         onCwdChange: (cwd) => setPaneDetectedCwd(pane.id, cwd),
         onResizeDims: (cols, rows) => setPaneDims(pane.id, cols, rows),
@@ -301,55 +338,27 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     setSearchInvalidRegex(!res.valid);
   };
 
-  const handleExportLog = async () => {
-    const content = exportTerminalLog(pane.id);
-    if (content === null) return;
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
-      now.getDate()
-    )}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    const safeTitle =
-      pane.title.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') ||
-      'session';
-    try {
-      await transport.saveFileWithDialog(
-        `ptyloom-${safeTitle}-${stamp}.log`,
-        [{ name: 'Log File', extensions: ['log', 'txt'] }],
-        new TextEncoder().encode(content)
-      );
-    } catch (err) {
-      console.error('Export log failed:', err);
-    }
-  };
-
-  const isMultiBookmarkDrag =
-    draggingItem?.kind === 'bookmark' &&
-    (draggingItem.bookmarks?.length ?? 1) > 1;
-  const multiBookmarkCount =
-    draggingItem?.kind === 'bookmark'
-      ? draggingItem.bookmarks?.length ?? 1
-      : 0;
+  const isMultiBookmarkDrag = draggedBookmarkCount > 1;
   const zoneLabel: Record<DropZone, string> = {
     left: isMultiBookmarkDrag
-      ? t('openSelectedSessionsDrop', { count: multiBookmarkCount })
+      ? t('openSelectedSessionsDrop', { count: draggedBookmarkCount })
       : t('zoneLeft'),
     right: isMultiBookmarkDrag
-      ? t('openSelectedSessionsDrop', { count: multiBookmarkCount })
+      ? t('openSelectedSessionsDrop', { count: draggedBookmarkCount })
       : t('zoneRight'),
     top: isMultiBookmarkDrag
-      ? t('openSelectedSessionsDrop', { count: multiBookmarkCount })
+      ? t('openSelectedSessionsDrop', { count: draggedBookmarkCount })
       : t('zoneTop'),
     bottom: isMultiBookmarkDrag
-      ? t('openSelectedSessionsDrop', { count: multiBookmarkCount })
+      ? t('openSelectedSessionsDrop', { count: draggedBookmarkCount })
       : t('zoneBottom'),
     center: isMultiBookmarkDrag
-      ? t('openSelectedSessionsDrop', { count: multiBookmarkCount })
+      ? t('openSelectedSessionsDrop', { count: draggedBookmarkCount })
       : t('zoneCenter'),
   };
 
   const handleDragOver = (e: React.DragEvent) => {
-    const payload = draggingItem ?? useAppStore.getState().draggingItem;
+    const payload = useAppStore.getState().draggingItem;
     if (
       !payload ||
       payload.kind === 'dock-view' ||
@@ -386,7 +395,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   };
 
   const handleDrop = (e: React.DragEvent) => {
-    const payload = draggingItem ?? useAppStore.getState().draggingItem;
+    const payload = useAppStore.getState().draggingItem;
     if (
       !payload ||
       payload.kind === 'dock-view' ||
@@ -418,16 +427,26 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       ? `${pane.config.username}@${pane.config.host}:${pane.config.port}`
       : pane.title;
 
-  const snippet = ctxMenu?.selectedText.trim().slice(0, 28) ?? '';
-  const searchSnippetLabel =
-    (ctxMenu?.selectedText.trim().length ?? 0) > 28 ? `${snippet}...` : snippet;
+  const supportsModem =
+    pane.config.protocol === 'ssh' || pane.config.protocol === 'telnet';
+
+  const inputSyncBadge = isInputSynced && (
+    <span
+      className={`pane-sync-badge ${hideHeader ? 'floating' : ''}`}
+      title={t('inputSyncPaneTooltip')}
+    >
+      <Keyboard size={10} />
+      SYNC
+    </span>
+  );
 
   return (
     <div
       ref={wrapperRef}
+      data-pane-id={pane.id}
       className={`pane-wrapper ${isFocused ? 'focused' : ''} ${
         isPaneDragActive ? 'drag-active' : ''
-      }`}
+      } ${isInputSynced ? 'is-input-synced' : ''}`}
       onMouseDown={() => {
         setActivePane(pane.id);
         focusTerminal(pane.id);
@@ -485,6 +504,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
                 {t('closed')}
               </span>
             )}
+            {inputSyncBadge}
           </div>
 
           <div className="pane-actions">
@@ -507,7 +527,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
               style={{ padding: 3 }}
               onClick={(e) => {
                 e.stopPropagation();
-                void handleExportLog();
+                void saveTerminalLog(transport, pane.id, pane.title);
               }}
               title={t('exportLogTooltip')}
             >
@@ -675,6 +695,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           <div ref={containerRef} className="pane-xterm" />
         )}
 
+        {hideHeader && inputSyncBadge}
+
         {dropHint && (
           <div
             className={`drop-overlay zone-${dropHint.zone} ${
@@ -710,27 +732,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
               >
                 <Copy size={13} />
                 <span>{t('ctxCopy')}</span>
-              </button>
-              <button
-                type="button"
-                className="context-menu-item"
-                onClick={() => {
-                  const url = buildSearchEngineUrl(
-                    settings.search_engine_url,
-                    ctxMenu.selectedText
-                  );
-                  if (url) {
-                    if (transport.openExternalUrl) {
-                      void transport.openExternalUrl(url);
-                    } else {
-                      window.open(url, '_blank', 'noopener,noreferrer');
-                    }
-                  }
-                  setCtxMenu(null);
-                }}
-              >
-                <Globe size={13} />
-                <span>{t('ctxSearchWeb', { query: searchSnippetLabel })}</span>
               </button>
               <div className="context-menu-sep" />
             </>
@@ -770,6 +771,17 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
           <div className="context-menu-sep" />
 
+          {/* With right-click paste on, this menu never opens and the tab menu has the entry. */}
+          <ModemTransferMenu
+            sessionId={pane.sessionId}
+            tabId={tabId}
+            paneId={pane.id}
+            disabled={!supportsModem || pane.status !== 'connected'}
+            onDone={() => setCtxMenu(null)}
+          />
+
+          <div className="context-menu-sep" />
+
           <button
             type="button"
             className="context-menu-item"
@@ -787,3 +799,5 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     </div>
   );
 };
+
+export const TerminalPane = memo(TerminalPaneComponent);

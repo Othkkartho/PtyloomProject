@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { FolderOpen, KeyRound, Server, Terminal, X } from 'lucide-react';
 import {
   DEFAULT_ENCODING,
-  ENCODING_OPTIONS,
   getEncodingLabel,
+  splitEncodingOptions,
 } from '../constants/encodings';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
@@ -62,6 +62,7 @@ export const QuickConnectModal: React.FC<QuickConnectModalProps> = ({
   const [shell, setShell] = useState('');
   const [cwd, setCwd] = useState('');
   const [encoding, setEncoding] = useState(DEFAULT_ENCODING);
+  const [encodingShowMore, setEncodingShowMore] = useState(false);
   const [startupCommand, setStartupCommand] = useState('');
   const [keepaliveInterval, setKeepaliveInterval] = useState('');
   const [ftpTlsMode, setFtpTlsMode] = useState<FtpTlsMode>('none');
@@ -78,6 +79,7 @@ export const QuickConnectModal: React.FC<QuickConnectModalProps> = ({
 
   useEffect(() => {
     if (!quickConnectOpen) return;
+    setEncodingShowMore(false);
     setActiveSection('connection');
     setErrorMessage(null);
     setTesting(false);
@@ -214,6 +216,8 @@ export const QuickConnectModal: React.FC<QuickConnectModalProps> = ({
   }, [quickConnectOpen, pendingForceSave, closeQuickConnect]);
 
   if (!quickConnectOpen) return null;
+
+  const encodingOptions = splitEncodingOptions(language, encoding);
 
   const parsedStartupCmd = startupCommand.trim() ? startupCommand.trim() : null;
   const parsedKeepalive: number | null =
@@ -970,11 +974,22 @@ export const QuickConnectModal: React.FC<QuickConnectModalProps> = ({
                       </div>
                     </div>
                     <div className="obsidian-setting-control">
+                      <button
+                        type="button"
+                        className="encoding-more-btn"
+                        aria-expanded={encodingShowMore}
+                        onClick={() => setEncodingShowMore((prev) => !prev)}
+                      >
+                        {t('encodingMore')} {encodingShowMore ? '▾' : '▸'}
+                      </button>
                       <select
                         value={encoding}
                         onChange={(e) => setEncoding(e.target.value)}
                       >
-                        {ENCODING_OPTIONS.map((opt) => (
+                        {[
+                          ...encodingOptions.primary,
+                          ...(encodingShowMore ? encodingOptions.more : []),
+                        ].map((opt) => (
                           <option key={opt.value} value={opt.value}>
                             {getEncodingLabel(opt, language)}
                           </option>

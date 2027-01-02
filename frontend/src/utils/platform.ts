@@ -1,4 +1,13 @@
-import { matchesShortcut } from './keybindings.ts';
+import type { FullscreenMode } from '../types';
+import { DEFAULT_SHORTCUTS_MAP, matchesShortcut } from './keybindings.ts';
+
+/** Toggling the active mode leaves fullscreen; any other target switches to it directly. */
+export function resolveFullscreenMode(
+  current: FullscreenMode,
+  target: Exclude<FullscreenMode, 'none'>
+): FullscreenMode {
+  return current === target ? 'none' : target;
+}
 
 export function isMacPlatform(platformStr?: string): boolean {
   const raw =
@@ -7,6 +16,17 @@ export function isMacPlatform(platformStr?: string): boolean {
       ? `${navigator.platform || ''} ${navigator.userAgent || ''}`
       : '');
   return /mac|iphone|ipad|ipod/i.test(raw);
+}
+
+/** True only for WebKit on macOS (Safari, WKWebView), not for Blink such as Qt WebEngine. */
+export function isMacWebKit(userAgent?: string): boolean {
+  const ua =
+    userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent || '' : '');
+  return (
+    /Macintosh/.test(ua) &&
+    /AppleWebKit/.test(ua) &&
+    !/Chrome|Chromium|CriOS|Edg|OPR|QtWebEngine/.test(ua)
+  );
 }
 
 export function isPrimaryModifier(
@@ -24,6 +44,27 @@ export function formatShortcutLabel(
   return shortcut.replace(/\bCtrl\+(?!Tab\b|Shift\+Tab\b|C\b)/gi, 'Cmd+');
 }
 
+/** Font zoom and split navigation keys, which work regardless of the shortcut settings. */
+function isFixedAppKey(
+  e: {
+    key: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+    altKey: boolean;
+  },
+  isMac: boolean
+): boolean {
+  if (e.altKey || !isPrimaryModifier(e, isMac)) return false;
+  if (e.key === '+' || e.key === '_') return true;
+  return !e.shiftKey && (['0', '-', '='].includes(e.key) || e.key.startsWith('Arrow'));
+}
+
+/**
+ * True for keys the app handles itself, which the terminal must not send to the shell.
+ * Without `shortcuts` the default bindings apply. With them, a cleared or changed default
+ * binding goes to the shell again.
+ */
 export function isAppShortcutEvent(
   e: {
     key: string;
@@ -45,18 +86,20 @@ export function isAppShortcutEvent(
       : maybeIsMac ?? isMacPlatform();
 
   if (shortcuts) {
-    for (const binding of Object.values(shortcuts)) {
-      if (matchesShortcut(e, binding, isMac)) {
+    for (const [id, binding] of Object.entries({ ...DEFAULT_SHORTCUTS_MAP, ...shortcuts })) {
+      // With nothing selected, copy does nothing and its keys (e.g. Ctrl+C) belong to the shell.
+      if (id !== 'terminal_copy' && matchesShortcut(e, binding, isMac)) {
         return true;
       }
     }
+    return isFixedAppKey(e, isMac);
   }
 
   if (e.key === 'F1') return true;
   if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') return true;
-  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'Enter') {
-    return true;
-  }
+  // Alt+Enter and Alt+Shift+Enter toggle the two fullscreen modes.
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'Enter') return true;
+  if (isFixedAppKey(e, isMac)) return true;
   if (!isPrimaryModifier(e, isMac)) return false;
 
   const upper = e.key.toUpperCase();
@@ -64,15 +107,6 @@ export function isAppShortcutEvent(
   if (!e.altKey && !e.shiftKey) {
     if (
       e.key === ',' ||
-      e.key === '0' ||
-      e.key === '-' ||
-      e.key === '=' ||
-      e.key === '+' ||
-      e.key === '_' ||
-      e.key === 'ArrowUp' ||
-      e.key === 'ArrowDown' ||
-      e.key === 'ArrowLeft' ||
-      e.key === 'ArrowRight' ||
       upper === 'O' ||
       upper === 'W' ||
       upper === 'B' ||
@@ -83,8 +117,6 @@ export function isAppShortcutEvent(
   }
   if (!e.altKey && e.shiftKey) {
     if (
-      e.key === '+' ||
-      e.key === '_' ||
       upper === 'T' ||
       upper === 'E' ||
       upper === 'D' ||

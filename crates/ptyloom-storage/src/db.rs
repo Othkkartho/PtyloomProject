@@ -3748,6 +3748,46 @@ mod tests {
     }
 
     #[test]
+    fn v0121_settings_survive_save_and_legacy_rows_get_defaults() {
+        let repo = StorageRepository::open_in_memory().unwrap();
+        repo.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO settings (key, value_json) VALUES ('app_settings', ?1)",
+                params![r#"{"theme":"dracula","shortcuts":{"new_tab":"Ctrl+Shift+T"}}"#],
+            )
+            .unwrap();
+        let mut settings = repo.get_settings().unwrap();
+        assert!(!settings.tutorial_completed);
+        assert!(settings.custom_key_mappings.is_empty());
+        // Every default action is filled in, including the many unbound ones.
+        assert_eq!(settings.shortcuts, AppSettings::default().shortcuts);
+
+        settings.tutorial_completed = true;
+        settings.custom_key_mappings = vec![ptyloom_protocol::CustomKeyMapping {
+            id: "k1".into(),
+            shortcut: "Ctrl+Alt+K".into(),
+            sequence: "\x1b[A".into(),
+            label: "Up".into(),
+        }];
+        settings
+            .shortcuts
+            .insert("terminal_clear".into(), "Ctrl+Shift+K".into());
+        repo.save_settings(&settings).unwrap();
+        let loaded = repo.get_settings().unwrap();
+        assert!(loaded.tutorial_completed);
+        assert_eq!(loaded.custom_key_mappings, settings.custom_key_mappings);
+        assert_eq!(loaded.shortcuts, settings.shortcuts);
+
+        // Real collisions with the new actions are still rejected.
+        settings
+            .shortcuts
+            .insert("focus_pane_up".into(), "shift+ctrl+k".into());
+        assert!(repo.save_settings(&settings).is_err());
+    }
+
+    #[test]
     fn get_settings_does_not_assign_colliding_new_default_shortcut() {
         let repo = StorageRepository::open_in_memory().unwrap();
         {

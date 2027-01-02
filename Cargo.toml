@@ -4,12 +4,12 @@ members = [
     "crates/ptyloom-protocol",
     "crates/ptyloom-storage",
     "crates/ptyloom-core",
-    "apps/desktop/src-tauri",
+    "crates/ptyloom-bridge",
     "apps/uninstaller",
 ]
 
 [workspace.package]
-version = "0.11.2"
+version = "0.12.1"
 edition = "2021"
 license = "MIT"
 
@@ -70,10 +70,6 @@ pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 sha2 = "0.11"
 subtle = "2.6"
 keyring = "4.2"
-
-# Application Frameworks
-tauri = { version = "2.12", features = [] }
-tauri-build = { version = "2.7", features = [] }
 
 # Internal Crates
 ptyloom-protocol = { path = "crates/ptyloom-protocol" }

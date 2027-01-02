@@ -60,7 +60,9 @@ import {
   isDescendantQuickFolder,
   migrateLegacyQuickCommandGroups,
 } from '../utils/quickCommandTree';
+import { resolveInputSyncTargets } from '../utils/inputSync';
 import { DEFAULT_SHORTCUTS_MAP, sanitizeShortcuts } from '../utils/keybindings';
+import { resolveFullscreenMode } from '../utils/platform';
 export { canSplitPaneAt, collectPanes };
 import type {
   AppSettings,
@@ -78,6 +80,9 @@ import type {
   FtpConnectionConfig,
   FtpTlsMode,
   ImportMode,
+  FullscreenMode,
+  InputSyncMode,
+  InputSyncScope,
   LayoutState,
   MasterKeyMode,
   PaneNode,
@@ -153,6 +158,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sftp_default_local_dir: '',
   custom_themes: [],
   shortcuts: { ...DEFAULT_SHORTCUTS_MAP },
+  tutorial_completed: false,
+  custom_key_mappings: [],
 };
 
 export function createLocalPtyConfig(): SessionConfig {
@@ -288,7 +295,7 @@ function normalizeSettings(
     ),
     confirm_on_close: loaded.confirm_on_close ?? true,
     copy_on_select: true,
-    right_click_paste: true,
+    right_click_paste: loaded.right_click_paste ?? true,
     ctrl_c_v_copy_paste: loaded.ctrl_c_v_copy_paste ?? true,
     search_engine_url:
       typeof loaded.search_engine_url === 'string' && loaded.search_engine_url.trim()
@@ -311,6 +318,10 @@ function normalizeSettings(
       ? loaded.custom_themes.slice(0, 6)
       : [],
     shortcuts: sanitizeShortcuts(loaded.shortcuts),
+    tutorial_completed: loaded.tutorial_completed === true,
+    custom_key_mappings: Array.isArray(loaded.custom_key_mappings)
+      ? loaded.custom_key_mappings
+      : [],
     master_key_mode: mode ?? loaded.master_key_mode ?? (mpEnabled ? 'vault' : 'default'),
     master_password_enabled: mpEnabled,
   };
@@ -587,6 +598,8 @@ interface AppState {
   masterPasswordEnabled: boolean;
   masterKeyMode: MasterKeyMode;
   workspaceHydrated: boolean;
+  /** False while `settings` still holds defaults because the saved ones could not be read. */
+  settingsLoaded: boolean;
 
   // System fonts cache
   systemFonts: SystemFontInfo[];
@@ -607,9 +620,15 @@ interface AppState {
   // Broadcast drawer state
   broadcastMode: BroadcastMode;
 
+  /** Never persisted, so the app always starts with sync off. */
+  inputSyncMode: InputSyncMode;
+  /** Scope restored when sync is toggled back on. */
+  lastInputSyncScope: InputSyncScope;
+
   // Modals, password prompt, close confirmation & search
   settingsOpen: boolean;
   aboutOpen: boolean;
+  tutorialOpen: boolean;
   manualOpen: boolean;
   manualSectionId: string;
   quickConnectOpen: boolean;
@@ -623,6 +642,8 @@ interface AppState {
   searchPaneId: string | null;
 
   // v0.11.0 UI & transfer states
+  fullscreenMode: FullscreenMode;
+  /** Always equals `fullscreenMode !== 'none'`. */
   isFullscreen: boolean;
   keybindCapturing: boolean;
   quickCommandModalOpen: boolean;
@@ -677,6 +698,8 @@ interface AppState {
     payload: DragPayload
   ) => Promise<void>;
   openLocalTabInGroup: (groupId: string) => void;
+  /** Opens a new session with the same settings right after the given tab. */
+  duplicateTab: (groupId: string, tabId: string) => void;
   setActivePane: (paneId: string) => void;
   navigateSplitPane: (direction: PaneNavigationDirection) => boolean;
   closeTab: (tabId: string) => void;
@@ -702,7 +725,7 @@ interface AppState {
   addTaskNotification: (item: Omit<TaskNotificationItem, 'id' | 'timestamp'>) => void;
   dismissTaskNotification: (id: string) => void;
   setKeybindCapturing: (capturing: boolean) => void;
-  toggleFullscreen: () => Promise<void>;
+  toggleFullscreen: (target?: Exclude<FullscreenMode, 'none'>) => Promise<void>;
   toggleStatusBar: () => Promise<void>;
   toggleQuickCommandBar: () => Promise<void>;
   openQuickCommandModal: (
@@ -750,9 +773,14 @@ interface AppState {
   sendBroadcastInput: (text: string, appendCr?: boolean) => Promise<number>;
   sendBroadcastCtrlC: () => Promise<number>;
 
+  // Interactive input sync
+  setInputSyncMode: (mode: InputSyncMode) => void;
+  getInputSyncTargetIds: (originSessionId: SessionId) => SessionId[];
+
   // Modals & SSH Quick Password Prompt
   setSettingsOpen: (open: boolean) => void;
   setAboutOpen: (open: boolean) => void;
+  setTutorialOpen: (open: boolean) => void;
   openManual: (sectionId?: string) => void;
   setManualOpen: (open: boolean) => void;
   setManualSection: (sectionId: string) => void;
@@ -1293,6 +1321,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     masterPasswordEnabled: false,
     masterKeyMode: 'default',
     workspaceHydrated: false,
+    settingsLoaded: false,
 
     systemFonts: [],
     systemFontsLoading: false,
@@ -1313,9 +1342,12 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     bottomHeight: 195,
 
     broadcastMode: 'visible',
+    inputSyncMode: 'off',
+    lastInputSyncScope: 'visible',
 
     settingsOpen: false,
     aboutOpen: false,
+    tutorialOpen: false,
     manualOpen: false,
     manualSectionId: 'getting-started',
     quickConnectOpen: false,
@@ -1327,6 +1359,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
     pendingDelete: null,
     bookmarkTransferModal: null,
     searchPaneId: null,
+    fullscreenMode: 'none',
     isFullscreen: false,
     keybindCapturing: false,
     quickCommandModalOpen: false,
@@ -1388,6 +1421,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
           masterPasswordEnabled: mpStatus.enabled && mpStatus.configured,
           masterKeyMode: mode,
           workspaceHydrated: true,
+          settingsLoaded: true,
         });
         if (!storeManaged) {
           void get().checkForUpdatesInBackground();
@@ -1432,6 +1466,7 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         masterPasswordEnabled: true,
         masterKeyMode: 'vault',
         workspaceHydrated: true,
+        settingsLoaded: true,
       });
       applySettingsToAllTerminals(normalized);
       void get().checkForUpdatesInBackground();
@@ -1646,6 +1681,46 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         commitTree(addTabToGroup(tree, groupId, tab, true), groupId, tab.id);
       }
       scheduleSaveWorkspaceState();
+    },
+
+    duplicateTab: (groupId, tabId) => {
+      const tree = get().workspaceTree;
+      const source = findGroup(tree, groupId)?.tabs.find((t) => t.id === tabId);
+      if (!tree || !source) return;
+
+      let copy: TabItem;
+      if (isTerminalTab(source)) {
+        const pane = firstPane(source.root);
+        const needsReconnectPrompt = Boolean(pane.needsReconnectPrompt);
+        const newPane = makePane(
+          pane.title,
+          structuredClone(pane.config),
+          pane.bookmarkId ?? null,
+          {
+            needsReconnectPrompt,
+            status: needsReconnectPrompt ? 'closed' : 'connecting',
+          }
+        );
+        newPane.progressMonitorEnabled = pane.progressMonitorEnabled;
+        copy = { ...makeSingleTabFromPane(newPane), title: source.title };
+      } else {
+        copy = {
+          ...source,
+          id: `tab-${uid()}`,
+          sessionId: null,
+          status: 'connecting' as const,
+          errorMessage: undefined,
+        };
+      }
+
+      const withCopy = addTabToGroup(tree, groupId, copy, true);
+      commitTree(
+        reorderTabInGroup(withCopy, groupId, copy.id, tabId, 'after'),
+        groupId,
+        copy.id
+      );
+      scheduleSaveWorkspaceState();
+      if (isSftpTab(copy)) void get().reconnectSftpTab(copy.id);
     },
 
     setActiveSessionTab: (groupId, tabId) => {
@@ -2225,10 +2300,17 @@ export const useAppStore = create<AppState>((rawSet, get) => {
 
     setKeybindCapturing: (capturing) => set({ keybindCapturing: capturing }),
 
-    toggleFullscreen: async () => {
+    toggleFullscreen: async (target = 'terminal') => {
+      const next = resolveFullscreenMode(get().fullscreenMode, target);
+      set({ fullscreenMode: next, isFullscreen: next !== 'none' });
+      // Hiding the toolbars drops keyboard focus if it was inside them.
+      const pane = get().getActivePane();
+      if (pane) requestAnimationFrame(() => focusTerminal(pane.id));
       try {
-        const next = await get().transport.toggleFullscreen();
-        set({ isFullscreen: next });
+        const { transport } = get();
+        const osFullscreen = await transport.isFullscreen();
+        // Read the mode again: another toggle may have happened meanwhile.
+        if (osFullscreen !== get().isFullscreen) await transport.toggleFullscreen();
       } catch (err) {
         console.warn('Fullscreen toggle failed:', err);
       }
@@ -2510,6 +2592,8 @@ export const useAppStore = create<AppState>((rawSet, get) => {
         ...DEFAULT_SETTINGS,
         master_password_enabled: get().masterPasswordEnabled,
         custom_themes: get().settings.custom_themes,
+        custom_key_mappings: get().settings.custom_key_mappings,
+        tutorial_completed: get().settings.tutorial_completed,
       };
       await get().updateSettings(next);
     },
@@ -3005,12 +3089,31 @@ export const useAppStore = create<AppState>((rawSet, get) => {
       return targets.length;
     },
 
+    setInputSyncMode: (mode) =>
+      set(
+        mode === 'off'
+          ? { inputSyncMode: mode }
+          : { inputSyncMode: mode, lastInputSyncScope: mode }
+      ),
+
+    getInputSyncTargetIds: (originSessionId) => {
+      const { inputSyncMode, getVisibleConnectedPanes, getAllConnectedPanes } = get();
+      if (inputSyncMode === 'off') return [];
+      return resolveInputSyncTargets(
+        inputSyncMode,
+        originSessionId,
+        getVisibleConnectedPanes().map((p) => p.sessionId!),
+        getAllConnectedPanes().map((e) => e.pane.sessionId!)
+      );
+    },
+
     setSettingsOpen: (open) => {
       if (open) {
         void get().transport.openSettingsWindow();
       }
     },
     setAboutOpen: (open) => set({ aboutOpen: open }),
+    setTutorialOpen: (open) => set({ tutorialOpen: open }),
     openManual: (sectionId) =>
       set((s) => ({
         manualOpen: true,

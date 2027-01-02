@@ -31,13 +31,9 @@
 
   <Fragment>
     <ComponentGroup Id="AppComponents">
-      <Component Id="MainExecutableComponent" Directory="INSTALLFOLDER">
-        <File
-          Id="PtyloomExe"
-          Name="ptyloom.exe"
-          Source="$(var.ExePath)"
-          KeyPath="yes" />
-      </Component>
+      <!-- The whole staged package: ptyloom.exe, Qt (LGPLv3) DLLs, WebEngine files, licenses.
+           StageDir must be absolute; relative paths are resolved against this file. -->
+      <Files Directory="INSTALLFOLDER" Include="$(var.StageDir)\**" />
 
       <Component Id="StartMenuShortcutComponent" Directory="ApplicationProgramsFolder">
         <Shortcut

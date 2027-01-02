@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Bug, ExternalLink, Info, Tag, X } from 'lucide-react';
+import { BookOpen, Bug, ExternalLink, Info, Scale, Tag, X } from 'lucide-react';
 import iconDark from '../assets/icon-dark.png';
 import iconLight from '../assets/icon-light.png';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import { getThemePreset } from '../themes/presets';
+import { OpenSourceLicensesModal } from './OpenSourceLicensesModal';
 
 const GITHUB_REPO_URL = 'https://github.com/Othkkartho/PtyloomProject';
 const GITHUB_ISSUES_URL = 'https://github.com/Othkkartho/PtyloomProject/issues';
@@ -13,7 +14,8 @@ const GITHUB_RELEASES_URL = 'https://github.com/Othkkartho/PtyloomProject/releas
 export const AboutModal: React.FC = () => {
   const { t } = useI18n();
   const { aboutOpen, setAboutOpen, openManual, transport, settings } = useAppStore();
-  const [version, setVersion] = useState('0.11.2');
+  const [version, setVersion] = useState('0.12.1');
+  const [licensesOpen, setLicensesOpen] = useState(false);
 
   useEffect(() => {
     if (!aboutOpen) return;
@@ -25,14 +27,15 @@ export const AboutModal: React.FC = () => {
       })
       .catch(() => {});
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAboutOpen(false);
+      // The licenses dialog on top handles its own Escape.
+      if (e.key === 'Escape' && !licensesOpen) setAboutOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => {
       active = false;
       window.removeEventListener('keydown', onKey);
     };
-  }, [aboutOpen, setAboutOpen, transport]);
+  }, [aboutOpen, licensesOpen, setAboutOpen, transport]);
 
   if (!aboutOpen) return null;
 
@@ -48,6 +51,10 @@ export const AboutModal: React.FC = () => {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
   };
+
+  if (licensesOpen) {
+    return <OpenSourceLicensesModal onClose={() => setLicensesOpen(false)} />;
+  }
 
   return (
     <div className="modal-backdrop" onClick={() => setAboutOpen(false)}>
@@ -124,6 +131,18 @@ export const AboutModal: React.FC = () => {
               <div className="about-link-text">
                 <strong>{t('aboutManualLabel')}</strong>
                 <span>{t('aboutManualHint')}</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              className="about-link-btn"
+              onClick={() => setLicensesOpen(true)}
+            >
+              <Scale size={15} />
+              <div className="about-link-text">
+                <strong>{t('aboutLicensesLabel')}</strong>
+                <span>{t('aboutLicensesHint')}</span>
               </div>
             </button>
           </div>

@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
 import { getThemePreset } from '../themes/presets';
@@ -203,12 +202,12 @@ export const DualSftpWindowApp: React.FC<DualSftpWindowAppProps> = ({
       ) {
         e.preventDefault();
         e.stopPropagation();
-        void getCurrentWindow().close();
+        void transport.closeCurrentWindow?.();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, []);
+  }, [transport]);
 
   useEffect(() => {
     if (!passwordModalOpen) return;

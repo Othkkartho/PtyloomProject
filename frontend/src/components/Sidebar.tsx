@@ -34,6 +34,7 @@ import type {
 } from '../types';
 import { getValidParentFoldersForEdit } from '../utils/sessionManagerUtils';
 import { FolderPicker } from './FolderPicker';
+import { SessionInfoPanel } from './SessionInfoPanel';
 
 type FolderModalState =
   | { mode: 'create'; parentId: string | null; parentName: string | null }
@@ -972,6 +973,11 @@ export const Sidebar: React.FC = () => {
   const rootFolders = foldersByParent.get(null) ?? [];
   const rootBookmarks = bookmarksByFolder.get(null) ?? [];
 
+  const infoBookmark =
+    selectedBookmarkIds.size === 1
+      ? bookmarkTree.bookmarks.find((b) => selectedBookmarkIds.has(b.id)) ?? null
+      : null;
+
   return (
     <div className="sidebar-view">
       <div className="sidebar-header">
@@ -1161,6 +1167,8 @@ export const Sidebar: React.FC = () => {
             </div>
           )}
       </div>
+
+      <SessionInfoPanel bookmark={infoBookmark} />
 
       {contextMenu && (
         <div

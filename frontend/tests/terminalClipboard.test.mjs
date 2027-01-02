@@ -26,3 +26,27 @@ test('Ctrl+Shift+C/V always work on Windows/Linux regardless of toggle', () => {
   assert.equal(classifyTerminalClipboardKey(csc, true, false, false), 'copy');
   assert.equal(classifyTerminalClipboardKey(csv, false, false, false), 'paste');
 });
+
+test('Ctrl+Insert copies and Shift+Insert pastes on every platform', () => {
+  const base = { type: 'keydown', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+  const insertKeys = [
+    { key: 'Insert' },
+    { key: 'Help' },
+    { key: 'Unidentified', code: 'Insert' },
+  ];
+  for (const isMac of [true, false]) {
+    for (const keyProps of insertKeys) {
+      const key = { ...base, ...keyProps };
+      const classify = (mods, hasSelection) =>
+        classifyTerminalClipboardKey({ ...key, ...mods }, hasSelection, false, isMac);
+      assert.equal(classify({ ctrlKey: true }, true), 'copy');
+      assert.equal(classify({ ctrlKey: true }, false), 'passthrough');
+      assert.equal(classify({ shiftKey: true }, false), 'paste');
+      assert.equal(classify({}, true), 'passthrough');
+      assert.equal(classify({ ctrlKey: true, shiftKey: true }, true), 'passthrough');
+      assert.equal(classify({ shiftKey: true, altKey: true }, true), 'passthrough');
+      assert.equal(classify({ metaKey: true }, true), 'passthrough');
+      assert.equal(classify({ shiftKey: true, type: 'keyup' }, true), 'passthrough');
+    }
+  }
+});

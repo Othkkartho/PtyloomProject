@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Lock, LockOpen, Terminal, X } from 'lucide-react';
-import { useI18n } from '../i18n';
+import { ArrowDown, ArrowUp, Keyboard, Lock, LockOpen, Terminal, X } from 'lucide-react';
+import { useI18n, type MessageKey } from '../i18n';
 import { isSftpTab, isTerminalTab, useAppStore } from '../store/useAppStore';
+import type { InputSyncScope } from '../types';
 import { firstPane } from '../utils/splitTree';
 import {
   formatTrafficBytes,
@@ -9,9 +10,24 @@ import {
   resolveSessionSecurityStatus,
 } from '../utils/statusBarUtils';
 
+const INPUT_SYNC_SCOPE_LABELS: Record<InputSyncScope, MessageKey> = {
+  current: 'inputSyncCurrent',
+  all: 'inputSyncAll',
+  visible: 'inputSyncVisible',
+};
+
 export const StatusBar: React.FC = () => {
   const { t } = useI18n();
-  const { transport, settings, tabs, activeTabId, delayedSendProgress } = useAppStore();
+  const {
+    transport,
+    settings,
+    tabs,
+    activeTabId,
+    delayedSendProgress,
+    inputSyncMode,
+    setInputSyncMode,
+    getInputSyncTargetIds,
+  } = useAppStore();
 
   const [traffic, setTraffic] = useState({
     txBytes: 0,
@@ -99,6 +115,13 @@ export const StatusBar: React.FC = () => {
       ? `${activePane.cols}×${activePane.rows}`
       : null;
 
+  const cancelDelayedSend = (sid: number) => {
+    // A synced paste runs once per session, but only one progress is shown.
+    for (const id of new Set([sid, ...getInputSyncTargetIds(sid)])) {
+      void transport.cancelDelayedWrite(id).catch(() => {});
+    }
+  };
+
   return (
     <footer className="status-bar" aria-label="Status bar">
       <div className="status-bar-left">
@@ -122,6 +145,17 @@ export const StatusBar: React.FC = () => {
       </div>
 
       <div className="status-bar-right">
+        {inputSyncMode !== 'off' && (
+          <button
+            type="button"
+            className="status-sync-pill"
+            title={t('inputSyncPillTooltip')}
+            onClick={() => setInputSyncMode('off')}
+          >
+            <Keyboard size={11} />
+            {`${t('inputSyncTitle')}: ${t(INPUT_SYNC_SCOPE_LABELS[inputSyncMode])}`}
+          </button>
+        )}
         {delayedSendProgress && delayedSendProgress.status === 'running' && (
           <span className="status-bar-sending">
             <span>
@@ -144,9 +178,7 @@ export const StatusBar: React.FC = () => {
               className="icon-btn"
               style={{ padding: 1 }}
               title={t('cancel')}
-              onClick={() =>
-                void transport.cancelDelayedWrite(delayedSendProgress.session_id)
-              }
+              onClick={() => cancelDelayedSend(delayedSendProgress.session_id)}
             >
               <X size={11} />
             </button>

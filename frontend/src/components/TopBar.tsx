@@ -11,13 +11,12 @@ import {
   Globe,
   HardDrive,
   Info,
+  Keyboard,
   Link2,
   Maximize2,
+  MessageCircleQuestionMark,
   Minimize2,
-  Minus,
   Palette,
-  Plus,
-  RotateCcw,
   Search,
   Settings,
   SquarePlus,
@@ -25,30 +24,248 @@ import {
   Unlink2,
   Zap,
 } from 'lucide-react';
-import iconDark from '../assets/icon-dark.png';
-import iconLight from '../assets/icon-light.png';
 import {
   DEFAULT_ENCODING,
-  ENCODING_OPTIONS,
   getEncodingLabel,
+  splitEncodingOptions,
 } from '../constants/encodings';
 import { useI18n } from '../i18n';
 import { isSftpTab, isTerminalTab, useAppStore } from '../store/useAppStore';
-import { THEME_PRESETS, getThemePreset } from '../themes/presets';
+import { THEME_PRESETS } from '../themes/presets';
+import type { AppSettings, InputSyncMode } from '../types';
+import {
+  extractPrimaryFontName,
+  FONT_SIZE_PRESETS,
+  formatFontFamilyValue,
+  resolveFontDisplayName,
+} from '../utils/fontUtils';
 import { formatShortcutLabel } from '../utils/platform';
 import { firstPane } from '../utils/splitTree';
 import {
   clearTerminalBuffer,
-  exportTerminalLog,
   focusTerminal,
   getTerminalColumnMode,
   getTerminalSelectedText,
   pasteTextToTerminal,
+  saveTerminalLog,
   setTerminalColumnMode,
 } from '../utils/terminalRegistry';
+import { INPUT_SYNC_OPTIONS, KeyInputSyncMenu } from './KeyInputSyncMenu';
 
 type TopMenuId = 'file' | 'edit' | 'view' | 'tools' | 'help';
-type ToolbarDropdownId = 'sessions' | 'sftp' | 'encoding' | 'font' | 'theme' | null;
+type ToolbarDropdownId =
+  | 'sessions'
+  | 'sftp'
+  | 'input_sync'
+  | 'encoding'
+  | 'font'
+  | 'theme'
+  | null;
+
+interface EncodingMenuItemsProps {
+  value: string;
+  onSelect: (encoding: string) => void;
+}
+
+/** Menu rows for picking an encoding; the less common ones stay behind a "More" toggle. */
+export const EncodingMenuItems: React.FC<EncodingMenuItemsProps> = ({ value, onSelect }) => {
+  const { language, t } = useI18n();
+  const [encodingShowMore, setEncodingShowMore] = useState(false);
+  const { primary, more } = splitEncodingOptions(language, value);
+
+  const renderOption = (opt: (typeof primary)[number]) => (
+    <button
+      key={opt.value}
+      type="button"
+      className="menubar-item"
+      onClick={() => onSelect(opt.value)}
+    >
+      <span className="menubar-item-icon">
+        {value === opt.value ? <Check size={13} /> : null}
+      </span>
+      <span className="menubar-item-label">{getEncodingLabel(opt, language)}</span>
+    </button>
+  );
+
+  return (
+    <>
+      {primary.map(renderOption)}
+      <div className="menubar-sep" />
+      <button
+        type="button"
+        className="menubar-item"
+        aria-expanded={encodingShowMore}
+        onClick={() => setEncodingShowMore((prev) => !prev)}
+      >
+        <span className="menubar-item-icon" />
+        <span className="menubar-item-label">
+          {t('encodingMore')} {encodingShowMore ? '\u25be' : '\u25b8'}
+        </span>
+      </button>
+      {encodingShowMore && more.map(renderOption)}
+    </>
+  );
+};
+
+interface FontOption {
+  family: string;
+  label: string;
+}
+
+interface FontFamilyMenuProps {
+  options: FontOption[];
+  current: string;
+  onSelect: (family: string) => void;
+}
+
+const FontFamilyMenu: React.FC<FontFamilyMenuProps> = ({ options, current, onSelect }) => {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const matches = needle
+    ? options.filter(
+        (opt) =>
+          opt.label.toLowerCase().includes(needle) ||
+          opt.family.toLowerCase().includes(needle)
+      )
+    : options;
+
+  return (
+    <div className="menubar-dropdown toolbar-dropdown tb-font-menu">
+      <input
+        type="text"
+        className="tb-font-search"
+        autoFocus
+        value={query}
+        placeholder={t('toolbarFontSearch')}
+        aria-label={t('toolbarFontSearch')}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && matches.length > 0) {
+            e.preventDefault();
+            onSelect(matches[0].family);
+          }
+        }}
+      />
+      <div className="tb-font-list">
+        {matches.map((opt) => (
+          <button
+            key={opt.family}
+            type="button"
+            className="menubar-item"
+            title={opt.label}
+            onClick={() => onSelect(opt.family)}
+          >
+            <span className="menubar-item-icon">
+              {opt.family.toLowerCase() === current.toLowerCase() ? (
+                <Check size={13} />
+              ) : null}
+            </span>
+            <span className="menubar-item-label">{opt.label}</span>
+          </button>
+        ))}
+        {matches.length === 0 && (
+          <div className="tb-font-empty">{t('toolbarFontEmpty')}</div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+interface FontPopoverProps {
+  options: FontOption[];
+  currentFamily: string;
+  currentLabel: string;
+  currentSize: number;
+  onChange: (patch: Partial<AppSettings>) => void;
+  onOpenSettings: () => void;
+}
+
+/** Font family and size pickers. Stays open after a choice so both can be adjusted. */
+const FontPopover: React.FC<FontPopoverProps> = ({
+  options,
+  currentFamily,
+  currentLabel,
+  currentSize,
+  onChange,
+  onOpenSettings,
+}) => {
+  const { t } = useI18n();
+  const [openList, setOpenList] = useState<'family' | 'size' | null>(null);
+  const toggleList = (id: 'family' | 'size') =>
+    setOpenList((prev) => (prev === id ? null : id));
+  const sizes = FONT_SIZE_PRESETS.includes(currentSize)
+    ? FONT_SIZE_PRESETS
+    : [...FONT_SIZE_PRESETS, currentSize].sort((a, b) => a - b);
+
+  return (
+    <div className="menubar-dropdown toolbar-dropdown tb-font-popover">
+      <div className="tb-font-row">
+        <div className="tb-split-wrap tb-font-family">
+          <button
+            type="button"
+            className={`tb-btn tb-font-btn ${openList === 'family' ? 'is-open' : ''}`}
+            onClick={() => toggleList('family')}
+            title={currentLabel}
+            aria-label={t('toolbarFontFamily')}
+            aria-expanded={openList === 'family'}
+          >
+            <span className="tb-font-label">{currentLabel}</span>
+            <ChevronDown size={11} />
+          </button>
+          {openList === 'family' && (
+            <FontFamilyMenu
+              options={options}
+              current={currentFamily}
+              onSelect={(family) => {
+                setOpenList(null);
+                onChange({ font_family: formatFontFamilyValue(family) });
+              }}
+            />
+          )}
+        </div>
+        <div className="tb-split-wrap tb-font-size">
+          <button
+            type="button"
+            className={`tb-btn tb-font-btn ${openList === 'size' ? 'is-open' : ''}`}
+            onClick={() => toggleList('size')}
+            title={t('fieldFontSize')}
+            aria-label={t('fieldFontSize')}
+            aria-expanded={openList === 'size'}
+          >
+            <span className="tb-font-label">{currentSize}</span>
+            <ChevronDown size={11} />
+          </button>
+          {openList === 'size' && (
+            <div className="menubar-dropdown toolbar-dropdown tb-font-size-menu">
+              {sizes.map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  className="menubar-item"
+                  onClick={() => {
+                    setOpenList(null);
+                    onChange({ font_size: size });
+                  }}
+                >
+                  <span className="menubar-item-icon">
+                    {currentSize === size ? <Check size={13} /> : null}
+                  </span>
+                  <span className="menubar-item-label">{size}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="menubar-sep" />
+      <button type="button" className="menubar-item" onClick={onOpenSettings}>
+        <span className="menubar-item-icon"><Settings size={13} /></span>
+        <span className="menubar-item-label">{t('menuOpenAllSettings')}</span>
+      </button>
+    </div>
+  );
+};
 
 const LayoutLeftIcon: React.FC<{ active: boolean }> = ({ active }) => (
   <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
@@ -84,7 +301,9 @@ const LayoutRightIcon: React.FC<{ active: boolean }> = ({ active }) => (
 );
 
 interface MenuItemDef {
-  kind?: 'item' | 'sep';
+  kind?: 'item' | 'sep' | 'custom';
+  /** Rendered as is for `custom` entries, e.g. cascading submenus. */
+  content?: React.ReactNode;
   label?: string;
   shortcut?: string;
   checked?: boolean;
@@ -105,6 +324,7 @@ export const TopBar: React.FC = () => {
     rightActiveView,
     bottomOpen,
     bottomActiveView,
+    fullscreenMode,
     isFullscreen,
     tabs,
     activeTabId,
@@ -132,11 +352,38 @@ export const TopBar: React.FC = () => {
     setSettingsOpen,
     setAboutOpen,
     openManual,
+    setTutorialOpen,
     connectBookmark,
+    inputSyncMode,
+    lastInputSyncScope,
+    systemFonts,
+    loadSystemFonts,
+    setInputSyncMode,
   } = useAppStore();
 
   const [openMenu, setOpenMenu] = useState<TopMenuId | null>(null);
   const [toolbarDropdown, setToolbarDropdown] = useState<ToolbarDropdownId>(null);
+
+  // Loaded up front so the toolbar can show the localized name of the current font.
+  useEffect(() => {
+    void loadSystemFonts();
+  }, [loadSystemFonts]);
+
+  const currentFont = extractPrimaryFontName(settings.font_family);
+  const fontOptions = useMemo<FontOption[]>(() => {
+    const known = systemFonts.some(
+      (font) => font.family.toLowerCase() === currentFont.toLowerCase()
+    );
+    return (known ? systemFonts : [{ family: currentFont }, ...systemFonts])
+      .map((font) => ({
+        family: font.family,
+        label: resolveFontDisplayName(font, settings.language),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, settings.language));
+  }, [systemFonts, currentFont, settings.language]);
+  const fontLabel =
+    fontOptions.find((opt) => opt.family.toLowerCase() === currentFont.toLowerCase())
+      ?.label ?? currentFont;
 
   useEffect(() => {
     if (!openMenu && !toolbarDropdown) return;
@@ -148,7 +395,8 @@ export const TopBar: React.FC = () => {
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // Escape during IME composition only cancels the composition in the font search box.
+      if (e.key === 'Escape' && !e.isComposing) {
         setOpenMenu(null);
         setToolbarDropdown(null);
       }
@@ -181,30 +429,8 @@ export const TopBar: React.FC = () => {
   const fmtSc = (key: string, fallback: string) =>
     formatShortcutLabel(sc[key] ?? fallback);
 
-  const isLightTheme = getThemePreset(settings.theme, settings.custom_themes).isLight;
-  const appIconSrc = isLightTheme ? iconDark : iconLight;
-
   const handleExportLog = async () => {
-    if (!activePane) return;
-    const content = exportTerminalLog(activePane.id);
-    if (content === null) return;
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
-      now.getDate()
-    )}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    const safeTitle =
-      activePane.title.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') ||
-      'session';
-    try {
-      await transport.saveFileWithDialog(
-        `ptyloom-${safeTitle}-${stamp}.log`,
-        [{ name: 'Log File', extensions: ['log', 'txt'] }],
-        new TextEncoder().encode(content)
-      );
-    } catch (err) {
-      console.error('Export log failed:', err);
-    }
+    if (activePane) await saveTerminalLog(transport, activePane.id, activePane.title);
   };
 
   const handleCopy = () => {
@@ -224,6 +450,19 @@ export const TopBar: React.FC = () => {
         if (text) pasteTextToTerminal(activePane.id, text);
       })
       .catch(() => {});
+  };
+
+  const selectInputSync = (mode: InputSyncMode) => {
+    setToolbarDropdown(null);
+    setInputSyncMode(mode);
+    if (activePane) focusTerminal(activePane.id);
+  };
+
+  const toggleInputSync = () =>
+    selectInputSync(inputSyncMode === 'off' ? lastInputSyncScope : 'off');
+
+  const applyFontSettings = (patch: Partial<AppSettings>) => {
+    void updateSettings({ ...useAppStore.getState().settings, ...patch });
   };
 
   const colModeActive = activePane ? getTerminalColumnMode(activePane.id) : false;
@@ -268,6 +507,7 @@ export const TopBar: React.FC = () => {
         },
         {
           label: t('exportLogTooltip'),
+          shortcut: fmtSc('export_log', ''),
           icon: <FileDown size={13} />,
           disabled: !activePane,
           onSelect: () => void handleExportLog(),
@@ -275,12 +515,14 @@ export const TopBar: React.FC = () => {
         { kind: 'sep' },
         {
           label: t('menuDisconnect'),
+          shortcut: fmtSc('disconnect_session', ''),
           icon: <Unlink2 size={13} />,
           disabled: !isConnected,
           onSelect: disconnectActiveSession,
         },
         {
           label: t('menuReconnect'),
+          shortcut: fmtSc('reconnect_session', ''),
           icon: <Link2 size={13} />,
           disabled: !canReconnect,
           onSelect: reconnectActiveSession,
@@ -304,12 +546,14 @@ export const TopBar: React.FC = () => {
       items: [
         {
           label: t('ctxCopy'),
+          shortcut: fmtSc('terminal_copy', ''),
           icon: <Copy size={13} />,
           disabled: !activePane,
           onSelect: handleCopy,
         },
         {
           label: t('ctxPaste'),
+          shortcut: fmtSc('terminal_paste', ''),
           icon: <ClipboardPaste size={13} />,
           disabled: !activePane,
           onSelect: handlePaste,
@@ -326,6 +570,7 @@ export const TopBar: React.FC = () => {
         },
         {
           label: t('ctxColumnSelectMode'),
+          shortcut: fmtSc('toggle_column_mode', ''),
           icon: <Columns size={13} />,
           checked: colModeActive,
           disabled: !activePane,
@@ -338,6 +583,7 @@ export const TopBar: React.FC = () => {
         { kind: 'sep' },
         {
           label: t('ctxClearTerminal'),
+          shortcut: fmtSc('terminal_clear', ''),
           icon: <Trash2 size={13} />,
           disabled: !activePane,
           onSelect: () => {
@@ -403,8 +649,14 @@ export const TopBar: React.FC = () => {
         {
           label: t('toolbarBtnFullscreen'),
           shortcut: fmtSc('toggle_fullscreen', 'Alt+Enter'),
-          checked: isFullscreen,
-          onSelect: () => void toggleFullscreen(),
+          checked: fullscreenMode === 'terminal',
+          onSelect: () => void toggleFullscreen('terminal'),
+        },
+        {
+          label: t('menuMultiFullscreen'),
+          shortcut: fmtSc('toggle_multi_fullscreen', 'Alt+Shift+Enter'),
+          checked: fullscreenMode === 'multi',
+          onSelect: () => void toggleFullscreen('multi'),
         },
         { kind: 'sep' },
         {
@@ -435,6 +687,11 @@ export const TopBar: React.FC = () => {
         },
         { kind: 'sep' },
         {
+          kind: 'custom',
+          content: <KeyInputSyncMenu variant="menubar" onDone={() => setOpenMenu(null)} />,
+        },
+        { kind: 'sep' },
+        {
           label: t('menuImportExportBookmarks'),
           onSelect: () => openBookmarkTransfer('export'),
         },
@@ -448,6 +705,11 @@ export const TopBar: React.FC = () => {
           shortcut: fmtSc('manual', 'F1'),
           icon: <BookOpen size={13} />,
           onSelect: () => openManual(),
+        },
+        {
+          label: t('tutorialReplay'),
+          icon: <MessageCircleQuestionMark size={13} />,
+          onSelect: () => setTutorialOpen(true),
         },
         { kind: 'sep' },
         {
@@ -489,6 +751,7 @@ export const TopBar: React.FC = () => {
             <button
               type="button"
               className="tb-btn tb-btn-split-main"
+              data-tutorial-id="session-manager-btn"
               onClick={() => void transport.openSessionManagerWindow()}
               title={formatShortcutLabel(t('openSessionsTooltip'))}
               aria-label={t('toolbarBtnSessionManager')}
@@ -557,6 +820,7 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             className="tb-btn"
+            data-tutorial-id="quick-connect-btn"
             onClick={openQuickSshModal}
             title={formatShortcutLabel(t('quickSshTooltip'))}
             aria-label={t('toolbarBtnQuickConnect')}
@@ -640,6 +904,52 @@ export const TopBar: React.FC = () => {
             )}
           </div>
         );
+      case 'input_sync': {
+        const active = inputSyncMode !== 'off';
+        const activeClass = active ? 'is-sync-active' : '';
+        return (
+          <div className="tb-split-wrap">
+            <button
+              type="button"
+              className={`tb-btn tb-btn-split-main ${activeClass}`}
+              data-tutorial-id="input-sync-btn"
+              onClick={toggleInputSync}
+              title={t('inputSyncTooltip')}
+              aria-label={t('inputSyncTitle')}
+              aria-pressed={active}
+            >
+              <Keyboard size={15} />
+            </button>
+            <button
+              type="button"
+              className={`tb-btn tb-btn-split-caret ${activeClass} ${
+                toolbarDropdown === 'input_sync' ? 'is-open' : ''
+              }`}
+              onClick={() => toggleDropdown('input_sync')}
+              aria-label={t('inputSyncSelect')}
+            >
+              <ChevronDown size={11} />
+            </button>
+            {toolbarDropdown === 'input_sync' && (
+              <div className="menubar-dropdown toolbar-dropdown">
+                {INPUT_SYNC_OPTIONS.map(({ mode, labelKey }) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className="menubar-item"
+                    onClick={() => selectInputSync(mode)}
+                  >
+                    <span className="menubar-item-icon">
+                      {lastInputSyncScope === mode ? <Check size={13} /> : null}
+                    </span>
+                    <span className="menubar-item-label">{t(labelKey)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }
       case 'search':
         return (
           <button
@@ -662,6 +972,7 @@ export const TopBar: React.FC = () => {
             <button
               type="button"
               className={`tb-btn tb-btn-combo ${toolbarDropdown === 'encoding' ? 'is-open' : ''}`}
+              data-tutorial-id="encoding-btn"
               disabled={!activePane}
               onClick={() => toggleDropdown('encoding')}
               title={t('paneEncodingTooltip')}
@@ -672,24 +983,14 @@ export const TopBar: React.FC = () => {
             </button>
             {toolbarDropdown === 'encoding' && activePane && (
               <div className="menubar-dropdown toolbar-dropdown">
-                {ENCODING_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className="menubar-item"
-                    onClick={() => {
-                      setToolbarDropdown(null);
-                      void setPaneEncoding(activePane.id, opt.value);
-                    }}
-                  >
-                    <span className="menubar-item-icon">
-                      {currentEnc === opt.value ? <Check size={13} /> : null}
-                    </span>
-                    <span className="menubar-item-label">
-                      {getEncodingLabel(opt, settings.language)}
-                    </span>
-                  </button>
-                ))}
+                <EncodingMenuItems
+                  value={currentEnc}
+                  onSelect={(encoding) => {
+                    setToolbarDropdown(null);
+                    void setPaneEncoding(activePane.id, encoding);
+                    focusTerminal(activePane.id);
+                  }}
+                />
               </div>
             )}
           </div>
@@ -701,55 +1002,27 @@ export const TopBar: React.FC = () => {
             <button
               type="button"
               className={`tb-btn tb-btn-combo tb-btn-aa ${toolbarDropdown === 'font' ? 'is-open' : ''}`}
+              data-tutorial-id="font-toolbar"
               onClick={() => toggleDropdown('font')}
-              title={t('toolbarBtnFont')}
-              aria-label={t('toolbarBtnFont')}
+              title={`${t('toolbarFontFamily')}: ${fontLabel}, ${settings.font_size}px`}
+              aria-label={t('toolbarFontFamily')}
+              aria-expanded={toolbarDropdown === 'font'}
             >
               <span>Aa</span>
               <ChevronDown size={11} />
             </button>
             {toolbarDropdown === 'font' && (
-              <div className="menubar-dropdown toolbar-dropdown">
-                <div className="toolbar-aa-font-row">
-                  <button
-                    type="button"
-                    className="tb-btn"
-                    onClick={() => adjustFontSize('decrease')}
-                    title={t('shortcutFontSizeDecrease')}
-                  >
-                    <Minus size={13} />
-                  </button>
-                  <span className="toolbar-aa-size">{settings.font_size}px</span>
-                  <button
-                    type="button"
-                    className="tb-btn"
-                    onClick={() => adjustFontSize('increase')}
-                    title={t('shortcutFontSizeIncrease')}
-                  >
-                    <Plus size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="tb-btn"
-                    onClick={() => adjustFontSize('reset')}
-                    title={t('shortcutFontSizeReset')}
-                  >
-                    <RotateCcw size={12} />
-                  </button>
-                </div>
-                <div className="menubar-sep" />
-                <button
-                  type="button"
-                  className="menubar-item"
-                  onClick={() => {
-                    setToolbarDropdown(null);
-                    setSettingsOpen(true);
-                  }}
-                >
-                  <span className="menubar-item-icon"><Settings size={13} /></span>
-                  <span className="menubar-item-label">{t('menuOpenAllSettings')}</span>
-                </button>
-              </div>
+              <FontPopover
+                options={fontOptions}
+                currentFamily={currentFont}
+                currentLabel={fontLabel}
+                currentSize={settings.font_size}
+                onChange={applyFontSettings}
+                onOpenSettings={() => {
+                  setToolbarDropdown(null);
+                  setSettingsOpen(true);
+                }}
+              />
             )}
           </div>
         );
@@ -855,7 +1128,7 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             className="tb-btn"
-            onClick={() => void toggleFullscreen()}
+            onClick={() => void toggleFullscreen('terminal')}
             title={formatShortcutLabel(t('fullscreenTooltip'))}
             aria-label={t('toolbarBtnFullscreen')}
           >
@@ -867,6 +1140,7 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             className="tb-btn"
+            data-tutorial-id="settings-btn"
             onClick={() => setSettingsOpen(true)}
             title={formatShortcutLabel(t('settingsTooltip'))}
             aria-label={t('toolbarBtnSettings')}
@@ -885,7 +1159,6 @@ export const TopBar: React.FC = () => {
     <header ref={shellRef} className="topbar-shell">
       <div className="app-menubar" role="menubar">
         <span className="bar-grip" aria-hidden="true" />
-        <img src={appIconSrc} alt="Ptyloom" className="menubar-app-icon" />
         {menuOrder.map((menuId) => {
           const def = menus[menuId];
           const isOpen = openMenu === menuId;
@@ -909,10 +1182,17 @@ export const TopBar: React.FC = () => {
                 {def.label}
               </button>
               {isOpen && (
-                <div className="menubar-dropdown" role="menu">
+                <div
+                  className={`menubar-dropdown ${
+                    def.items.some((item) => item.kind === 'custom') ? 'has-submenu' : ''
+                  }`}
+                  role="menu"
+                >
                   {def.items.map((item, idx) =>
                     item.kind === 'sep' ? (
                       <div key={`sep-${idx}`} className="menubar-sep" />
+                    ) : item.kind === 'custom' ? (
+                      <React.Fragment key={`custom-${idx}`}>{item.content}</React.Fragment>
                     ) : (
                       <button
                         key={`${menuId}-${idx}`}
@@ -953,6 +1233,7 @@ export const TopBar: React.FC = () => {
           {renderToolbarItem('reconnect')}
           <span className="toolbar-sep" aria-hidden="true" />
           {renderToolbarItem('open_sftp')}
+          {renderToolbarItem('input_sync')}
           <span className="toolbar-sep" aria-hidden="true" />
           {renderToolbarItem('search')}
           {renderToolbarItem('encoding')}

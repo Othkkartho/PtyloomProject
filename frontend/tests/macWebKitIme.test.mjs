@@ -4,6 +4,7 @@ import {
   createMacWebKitImeEngine,
   isHangulText,
 } from '../src/utils/macWebKitIme.ts';
+import { isMacWebKit } from '../src/utils/platform.ts';
 
 test('isHangulText matches syllables, jamo, and compatibility jamo', () => {
   assert.equal(isHangulText('한'), true);
@@ -177,4 +178,49 @@ test('native composition lifecycle swallows isComposing keydown and commits NFC 
   assert.equal(committed.length, 1);
   assert.equal(committed[0], '한');
   assert.equal(preedits.at(-1), '');
+});
+
+test('NFD textarea values compose into whole syllables instead of loose jamo', () => {
+  const committed = [];
+  const preedits = [];
+  const engine = createMacWebKitImeEngine({
+    onCommit: (t) => committed.push(t),
+    onPreeditChange: (p) => preedits.push(p),
+  });
+  const steps = [
+    ['insertText', 'ㅎ', 'ㅎ'],
+    ['insertReplacementText', '하', '하'],
+    ['insertReplacementText', '한', '한'],
+    ['insertText', 'ㄱ', '한ㄱ'],
+    ['insertReplacementText', '그', '한그'],
+    ['insertReplacementText', '글', '한글'],
+  ];
+  for (const [inputType, data, value] of steps) {
+    engine.handleBeforeOrInput(inputType, data.normalize('NFD'), value.normalize('NFD'));
+  }
+  assert.deepEqual(committed, ['한']);
+  assert.equal(engine.getPending(), '글');
+
+  engine.handleBeforeOrInput('deleteContentBackward', null, '한그'.normalize('NFD'));
+  assert.equal(engine.getPending(), '그');
+  engine.flush();
+  assert.deepEqual(committed, ['한', '그']);
+  assert.deepEqual(preedits, ['ㅎ', '하', '한', 'ㄱ', '그', '글', '그', '']);
+});
+
+test('isMacWebKit accepts only WebKit engines on macOS', () => {
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+  assert.equal(isMacWebKit(mac), true);
+  assert.equal(isMacWebKit(`${mac} Version/17.4 Safari/605.1.15`), true);
+  assert.equal(isMacWebKit(`${mac} Chrome/126.0.0.0 Safari/537.36`), false);
+  assert.equal(isMacWebKit(`${mac} QtWebEngine/6.8.0 Chrome/122.0.0.0 Safari/537.36`), false);
+  assert.equal(isMacWebKit(`${mac} Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0`), false);
+  assert.equal(
+    isMacWebKit('Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:127.0) Gecko/20100101 Firefox/127.0'),
+    false
+  );
+  assert.equal(
+    isMacWebKit('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'),
+    false
+  );
 });

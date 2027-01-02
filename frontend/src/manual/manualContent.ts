@@ -18,12 +18,12 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
     title: '1. Getting Started (Ptyloom Desktop)',
     badge: 'Overview',
     summary:
-      'Ptyloom is a cross-platform multi-protocol desktop terminal built on a Rust core engine and Tauri v2.',
+      'Ptyloom is a cross-platform multi-protocol desktop terminal built on a Rust core engine and Qt 6 (LGPLv3).',
     blocks: [
       {
         heading: 'Native Desktop Architecture & Session Restoration',
         body: [
-          'Communicates directly with OS APIs over Tauri v2 Binary IPC Channels while keeping your encryption master key safely in the OS keyring.',
+          'The Qt 6 (LGPLv3) desktop host talks to the Rust engine directly through Rust FFI, while keeping your encryption master key safely in the OS keyring.',
           'Your workspace layout (SFTP/Bookmarks/Broadcast dock zones and sizes) and open tabs/split panes are automatically persisted and restored on restart. Saved bookmarks reconnect automatically; ad-hoc SSH password sessions prompt for your password without storing plaintext credentials.',
           'Open this manual anytime from Help -> User Manual or by pressing F1.',
         ],
@@ -74,7 +74,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
         body: [
           'Drag tabs directly along the top tab bar to reorder them, or drag any tab, terminal header, or bookmark onto another pane edge (left/right/top/bottom) to split recursively without pane limits (or center to swap). Drop a pane header onto the top tab bar to detach into a new tab.',
           'Switch focus freely between split panes using Ctrl+Up / Down / Left / Right (Cmd+Arrow on macOS).',
-          'Mouse Interaction: Automatically copies selected terminal text on drag release, and right-clicking inside a terminal pastes from the clipboard.',
+          'Mouse Interaction: Automatically copies selected terminal text on drag release, and right-clicking inside a terminal pastes from the clipboard. Turn off Settings -> Terminal -> Right-Click Paste to open the terminal menu on right-click instead.',
         ],
       },
       {
@@ -165,6 +165,7 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
           'Ctrl+Arrow Keys (Up/Down/Left/Right) : Move Focus Between Split Panes',
           'Ctrl+B / Ctrl+J / Ctrl+Alt+B : Toggle Left / Bottom / Right Panel',
           'Ctrl+Shift+B / M : Toggle Bookmarks / Broadcast Panel',
+          'Alt+Enter / Alt+Shift+Enter : Terminal Fullscreen / Multi-Pane Fullscreen',
           'Ctrl+Shift+S : Open SFTP for Active SSH Session',
           'Ctrl+= / Ctrl+- / Ctrl+0 (or Ctrl+Wheel) : Increase / Decrease / Reset Font Size',
           'Ctrl+Shift+T : New Local Terminal Tab',
@@ -193,8 +194,9 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
           'Quick Commands Folder Tree (Ctrl+Shift+Q): Defaulted to the left sidebar alongside Session Bookmarks. Create nested folders, rename inline, drag-and-drop commands or folders, and execute snippets with one click.',
           'Xshell-Style Menu Bar & Standard Toolbar: Compact File/Edit/View/Tools/Help menus with a grouped toolbar for New Terminal, Sessions, Disconnect/Reconnect, SFTP, Search, Encoding, Font Size (Aa), and Color Theme.',
           'Standalone Settings Window: Settings opens in its own OS window like SFTP and Session Manager.',
-          'Custom Keybindings: Customize any shortcut in Settings -> Keybindings. Duplicate bindings are prevented automatically.',
-          'Terminal Controls: Stretched search bar with up/down arrows and far-right Aa (Case) & .* (Regex) toggles; Alt+Drag (or context menu) for column selection; smart Ctrl+C/V copy & paste; web search engine lookup; always-on color emoji, right-click paste, and adaptive delayed send; ligatures; line height and padding.',
+          'Custom Keybindings: Customize or clear any shortcut in Settings -> Keybindings, including session, terminal, and pane focus actions. Duplicate bindings are prevented automatically.',
+          'Custom Key-to-Sequence Mapping: In the same tab, bind a key combination to your own text or control sequence, such as \\e[A or ls -la\\r.',
+          'Terminal Controls: Stretched search bar with up/down arrows and far-right Aa (Case) & .* (Regex) toggles; Alt+Drag (or context menu) for column selection; smart Ctrl+C/V copy & paste; always-on color emoji, right-click paste, and adaptive delayed send; ligatures; line height and padding.',
           'Appearance & Monitoring: Separate ASCII and non-ASCII fonts, custom cursor color, Fullscreen (Alt+Enter), Status Bar (lock + live Up/Down traffic, toggled in View > Status Bar), and tab-top task progress bars with completion alerts.',
         ],
       },
@@ -208,6 +210,40 @@ export const EN_MANUAL_SECTIONS: ManualSection[] = [
       },
     ],
   },
+  {
+    id: 'v0120-features',
+    title: '8. Key Input Sync, File Transfer & Licenses (v0.12)',
+    badge: 'New',
+    summary:
+      'Type into several sessions at once, transfer files inside the terminal with lrzsz, and view open source licenses.',
+    blocks: [
+      {
+        heading: 'Key Input Sync',
+        body: [
+          'Click the keyboard icon in the toolbar (or use the Tools menu) to send every keystroke to multiple sessions live. Choose Current Session, Connected Sessions, or Current Session Group from the arrow next to it.',
+          'Synced panes show a SYNC badge. Click the SYNC pill in the status bar to turn it off. Key Input Sync is always off when the app starts.',
+        ],
+      },
+      {
+        heading: 'Terminal File Transfer (drag and drop, rz, sz)',
+        body: [
+          'Upload: Drop files onto a connected SSH or Telnet terminal that is at a shell prompt. Ptyloom runs rz and uploads them to the current remote directory. You can also type rz and pick the files.',
+          'Download: Type `sz filename` and choose the folder to save to.',
+          'X/Y/ZMODEM menu: Right-click the session tab to send or receive with a specific protocol. When Right-Click Paste is off, the same menu is in the terminal right-click menu.',
+        ],
+        tips: [
+          'The remote Linux host needs the lrzsz package (apt install lrzsz / dnf install lrzsz). Folders are not supported; use SFTP for them.',
+        ],
+      },
+      {
+        heading: 'Open Source Licenses',
+        body: [
+          'Help -> About -> Open Source Licenses lists all third-party components with their full license texts.',
+          'Ptyloom uses Qt 6 under the GNU LGPL v3. Qt is linked dynamically, so you may replace the bundled Qt libraries with your own interface-compatible build.',
+        ],
+      },
+    ],
+  },
 ];
 
 export const KO_MANUAL_SECTIONS: ManualSection[] = [
@@ -216,12 +252,12 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
     title: '1. 시작하기 (Ptyloom Desktop)',
     badge: '개요',
     summary:
-      'Ptyloom은 Rust 코어 엔진과 Tauri v2 기반으로 동작하는 크로스 플랫폼 멀티 프로토콜 데스크톱 터미널입니다.',
+      'Ptyloom은 Rust 코어 엔진과 Qt 6 (LGPLv3) 기반으로 동작하는 크로스 플랫폼 멀티 프로토콜 데스크톱 터미널입니다.',
     blocks: [
       {
         heading: '네이티브 데스크톱 아키텍처 & 세션 복원',
         body: [
-          'Tauri v2 Binary IPC Channel을 통해 OS와 직접 통신하며, 자격 증명 마스터 키는 OS 키체인에 안전하게 보관됩니다.',
+          'Qt 6 (LGPLv3) 데스크톱 호스트가 Rust FFI로 코어 엔진과 직접 통신하며, 자격 증명 마스터 키는 OS 키체인에 안전하게 보관됩니다.',
           '앱 종료 시 SFTP/북마크/Broadcast 패널 위치(좌/우/하단), 너비/높이 및 열려 있던 탭·분할 화면 상태가 자동 저장됩니다. 재시작 시 북마크 세션은 자동 재연결되며, 일반 간편 SSH 세션은 보안을 위해 평문 비밀번호 저장 없이 재입력 안내를 표시합니다.',
           '상단 메뉴 [도움말 → 사용자 매뉴얼] 또는 F1 키로 언제든 이 매뉴얼을 열 수 있습니다.',
         ],
@@ -269,7 +305,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
         body: [
           '상단 탭 바에서 탭을 드래그해 순서를 자유롭게 재배치할 수 있으며, 탭이나 터미널 헤더, 북마크를 다른 패인 가장자리에 놓으면 개수 제한 없이 계속 화면을 분할할 수 있습니다.',
           'Ctrl+방향키(상/하/좌/우, macOS: Cmd+방향키)로 분할된 세션 창 사이를 자유롭게 이동해 포커스를 전환할 수 있습니다.',
-          '마우스 인터랙션: 터미널에서 텍스트를 드래그 선택하면 자동으로 클립보드에 복사되며, 우클릭 시 클립보드 내용을 즉시 붙여넣습니다.',
+          '마우스 인터랙션: 터미널에서 텍스트를 드래그 선택하면 자동으로 클립보드에 복사되며, 우클릭 시 클립보드 내용을 즉시 붙여넣습니다. 설정 -> 터미널 -> 우클릭 붙여넣기를 끄면 우클릭할 때 터미널 메뉴가 열립니다.',
         ],
       },
       {
@@ -354,6 +390,7 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
           'Ctrl+상/하/좌/우 방향키 : 분할된 세션 패인 간 포커스 이동',
           'Ctrl+B / Ctrl+J / Ctrl+Alt+B : 좌측 / 하단 / 우측 패널 토글',
           'Ctrl+Shift+B / M : 세션 북마크 / Broadcast 뷰 토글',
+          'Alt+Enter / Alt+Shift+Enter : 터미널 전체 화면 / 다중 창 전체 화면',
           'Ctrl+Shift+S : 현재 활성 SSH 세션 SFTP 열기',
           'Ctrl+= / Ctrl+- / Ctrl+0 (또는 Ctrl+마우스 휠) : 글자 크기 확대 / 축소 / 초기화',
           'Ctrl+Shift+T : 새 로컬 터미널 탭',
@@ -382,8 +419,9 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
           '빠른 명령 폴더 트리 (Ctrl+Shift+Q): 기본적으로 좌측 사이드바에 세션 북마크와 함께 배치되며, 중첩 폴더 생성·이름 변경·드래그 이동 및 원클릭 실행을 지원합니다.',
           'Xshell 스타일 메뉴 바 & 표준 도구 모음: 파일/편집/보기/도구/도움말 메뉴와 새 터미널, 세션, 연결 끊기/다시 연결, SFTP, 검색, 인코딩, 글꼴 크기(Aa), 컬러 테마 아이콘 도구를 제공합니다.',
           '독립 설정 창: 설정이 SFTP·세션 관리와 동일하게 별도 OS 창으로 열립니다.',
-          '사용자 지정 키 매핑: 설정 -> 단축키 탭에서 단축키를 자유롭게 변경할 수 있으며 중복 지정은 자동으로 차단됩니다.',
-          '터미널 기능: 넓어진 검색 바(위/아래 화살표 이동 및 우측 끝 Aa/.* 토글), Alt+드래그 컬럼 선택, 스마트 Ctrl+C/V 복사·붙여넣기, 선택 텍스트 웹 검색 엔진, 기본 활성화된 컬러 이모지·우클릭 붙여넣기·자동 지연 전송, 합자, 줄 간격 및 여백 설정을 지원합니다.',
+          '사용자 지정 키 매핑: 설정 -> 단축키 탭에서 세션·터미널·창 이동을 포함한 모든 단축키를 변경하거나 지울 수 있으며 중복 지정은 자동으로 차단됩니다.',
+          '사용자 지정 키 시퀀스 매핑: 같은 탭에서 키 조합에 원하는 문자열이나 제어 시퀀스(예: \\e[A, ls -la\\r)를 지정할 수 있습니다.',
+          '터미널 기능: 넓어진 검색 바(위/아래 화살표 이동 및 우측 끝 Aa/.* 토글), Alt+드래그 컬럼 선택, 스마트 Ctrl+C/V 복사·붙여넣기, 기본 활성화된 컬러 이모지·우클릭 붙여넣기·자동 지연 전송, 합자, 줄 간격 및 여백 설정을 지원합니다.',
           '모양 및 모니터링: ASCII/비ASCII 별도 글꼴, 커서 색 변경, 전체 화면 보기(Alt+Enter), 상태 표시줄(보안 자물쇠·실시간 Up/Down 트래픽, [보기]>[상태 표시줄]), 탭 상단 작업 진행률 표시줄 및 완료 알림을 지원합니다.',
         ],
       },
@@ -393,6 +431,40 @@ export const KO_MANUAL_SECTIONS: ManualSection[] = [
           'IPv6: SSH, SFTP, SCP, FTP/FTPS/FTPES(EPSV 자동 사용), Telnet에서 IPv6 주소를 지원합니다.',
           'SCP 자동 전환: SFTP를 지원하지 않는 서버 연결 시 자동으로 SCP 모드로 전환됩니다.',
           '자동 지연 전송: 대량 문자열 유실을 방지하기 위해 자동으로 페이싱 전송을 수행합니다.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'v0120-features',
+    title: '8. 키 입력 동기화 · 파일 전송 · 라이선스 (v0.12)',
+    badge: 'New',
+    summary:
+      '여러 세션에 동시에 입력하고, lrzsz로 터미널에서 바로 파일을 주고받으며, 오픈소스 라이선스를 확인합니다.',
+    blocks: [
+      {
+        heading: '키 입력 동기화',
+        body: [
+          '도구 모음의 키보드 아이콘(또는 도구 메뉴)을 누르면 터미널에 입력하는 모든 키가 여러 세션에 실시간으로 전송됩니다. 옆의 화살표에서 현재 세션, 연결된 세션, 현재 세션 그룹 중 하나를 선택할 수 있습니다.',
+          '동기화된 패인에는 SYNC 배지가 표시되며, 상태 표시줄의 동기화 표시를 클릭하면 꺼집니다. 앱을 시작할 때는 항상 꺼져 있습니다.',
+        ],
+      },
+      {
+        heading: '터미널 파일 전송 (드래그 앤 드롭, rz, sz)',
+        body: [
+          '업로드: 셸 프롬프트 상태의 SSH·Telnet 터미널에 파일을 놓으면 rz가 자동 실행되어 현재 원격 디렉터리로 업로드됩니다. 직접 rz를 입력하고 파일을 선택해도 됩니다.',
+          '다운로드: `sz 파일명`을 입력하고 저장할 폴더를 선택합니다.',
+          'X·Y·ZMODEM 메뉴: 세션 탭을 우클릭하면 프로토콜을 직접 골라 보내거나 받을 수 있습니다. 우클릭 붙여넣기를 끄면 터미널 우클릭 메뉴에 같은 메뉴가 표시됩니다.',
+        ],
+        tips: [
+          '원격 Linux 서버에 lrzsz 패키지가 필요합니다(apt install lrzsz / dnf install lrzsz). 폴더는 지원하지 않으므로 SFTP를 사용하세요.',
+        ],
+      },
+      {
+        heading: '오픈소스 라이선스',
+        body: [
+          '도움말 → 소프트웨어 정보 → 오픈소스 라이선스에서 모든 서드파티 구성 요소와 라이선스 전문을 확인할 수 있습니다.',
+          'Ptyloom은 Qt 6를 GNU LGPL v3 조건으로 사용합니다. Qt는 동적으로 링크되므로 포함된 Qt 라이브러리를 인터페이스가 호환되는 직접 빌드한 버전으로 교체할 수 있습니다.',
         ],
       },
     ],

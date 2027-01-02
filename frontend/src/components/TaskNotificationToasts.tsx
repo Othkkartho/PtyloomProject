@@ -1,6 +1,20 @@
 import React, { useEffect } from 'react';
-import { CheckCircle2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import type { TaskNotificationVariant } from '../types';
+
+const VARIANT_ICONS = {
+  success: { Icon: CheckCircle2, color: '#22c55e' },
+  error: { Icon: AlertCircle, color: '#ef4444' },
+  info: { Icon: Info, color: '#60a5fa' },
+} as const;
+
+const VariantIcon: React.FC<{ variant?: TaskNotificationVariant }> = ({
+  variant = 'success',
+}) => {
+  const { Icon, color } = VARIANT_ICONS[variant];
+  return <Icon size={16} style={{ color, flexShrink: 0 }} />;
+};
 
 export const TaskNotificationToasts: React.FC = () => {
   const { taskNotifications, dismissTaskNotification, setActiveTab } = useAppStore();
@@ -28,7 +42,7 @@ export const TaskNotificationToasts: React.FC = () => {
             dismissTaskNotification(item.id);
           }}
         >
-          <CheckCircle2 size={16} style={{ color: '#22c55e', flexShrink: 0 }} />
+          <VariantIcon variant={item.variant} />
           <div className="task-toast-body">
             <div className="task-toast-title">{item.title}</div>
             <div className="task-toast-msg">{item.message}</div>

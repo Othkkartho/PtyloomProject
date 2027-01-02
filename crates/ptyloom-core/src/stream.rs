@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Notify};
 
-pub const MAX_BATCH_BYTES: usize = 64 * 1024;
+pub const MAX_BATCH_BYTES: usize = 32 * 1024;
+pub const INITIAL_BATCH_BYTES: usize = 8 * 1024;
 pub const COALESCE_WINDOW: Duration = Duration::from_millis(4);
 pub const HIGH_WATERMARK: usize = 512 * 1024;
 
@@ -57,6 +58,42 @@ impl FlowController {
     }
 }
 
+/// Coalescing buffer that gives burst-sized allocations back once the stream goes idle.
+struct BatchBuffer {
+    buf: BytesMut,
+    /// Set once the backing allocation outgrew the idle size. Tracked explicitly because
+    /// `BytesMut::capacity` only reports the unused tail after a `split`.
+    grown: bool,
+}
+
+impl BatchBuffer {
+    fn new() -> Self {
+        Self {
+            buf: BytesMut::with_capacity(INITIAL_BATCH_BYTES),
+            grown: false,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.buf.len()
+    }
+
+    fn push(&mut self, chunk: &[u8]) {
+        self.buf.extend_from_slice(chunk);
+        self.grown |= self.buf.capacity() > INITIAL_BATCH_BYTES * 2;
+    }
+
+    fn take(&mut self) -> Bytes {
+        self.buf.split().freeze()
+    }
+
+    fn compact(&mut self) {
+        if self.grown {
+            *self = Self::new();
+        }
+    }
+}
+
 /// Adaptive output coalescer:
 /// - In idle/interactive typing mode, flushes immediately (<1ms latency).
 /// - In burst flood mode, coalesces up to `MAX_BATCH_BYTES` or `COALESCE_WINDOW`.
@@ -71,16 +108,16 @@ pub async fn run_output_pump<F>(
 ) where
     F: FnMut(Bytes) -> Option<usize> + Send + 'static,
 {
-    let mut buf = BytesMut::with_capacity(MAX_BATCH_BYTES);
+    let mut buf = BatchBuffer::new();
     let mut last_flush = Instant::now() - COALESCE_WINDOW;
 
     while let Some(first) = raw_rx.recv().await {
         flow.wait_for_credit().await;
-        buf.extend_from_slice(&first);
+        buf.push(&first);
 
         while buf.len() < MAX_BATCH_BYTES {
             match raw_rx.try_recv() {
-                Ok(chunk) => buf.extend_from_slice(&chunk),
+                Ok(chunk) => buf.push(&chunk),
                 Err(_) => break,
             }
         }
@@ -89,13 +126,16 @@ pub async fn run_output_pump<F>(
             let deadline = tokio::time::Instant::now() + COALESCE_WINDOW;
             while buf.len() < MAX_BATCH_BYTES {
                 match tokio::time::timeout_at(deadline, raw_rx.recv()).await {
-                    Ok(Some(chunk)) => buf.extend_from_slice(&chunk),
+                    Ok(Some(chunk)) => buf.push(&chunk),
                     Ok(None) | Err(_) => break,
                 }
             }
         }
 
-        let payload = buf.split().freeze();
+        let payload = buf.take();
+        if raw_rx.is_empty() {
+            buf.compact();
+        }
         last_flush = Instant::now();
 
         match on_chunk(payload) {
@@ -160,6 +200,60 @@ mod tests {
         let chunks = received.lock().unwrap();
         assert_eq!(chunks.len(), 1);
         assert!(chunks[0].len() > 100);
+    }
+
+    #[test]
+    fn batch_buffer_returns_to_initial_capacity_after_burst() {
+        assert_eq!(MAX_BATCH_BYTES, 32 * 1024);
+        assert_eq!(INITIAL_BATCH_BYTES, 8 * 1024);
+
+        let mut buf = BatchBuffer::new();
+        assert!(buf.buf.capacity() < MAX_BATCH_BYTES);
+        buf.push(&[b'x'; MAX_BATCH_BYTES]);
+        assert!(buf.grown);
+
+        let payload = buf.take();
+        buf.compact();
+        assert_eq!(payload.len(), MAX_BATCH_BYTES);
+        assert!(!buf.grown);
+        assert_eq!(buf.len(), 0);
+        assert!(buf.buf.capacity() <= INITIAL_BATCH_BYTES * 2);
+    }
+
+    #[test]
+    fn batch_buffer_keeps_small_allocation() {
+        let mut buf = BatchBuffer::new();
+        let ptr = buf.buf.as_ptr();
+        buf.push(b"prompt$ ");
+        assert!(!buf.grown);
+        drop(buf.take());
+        buf.compact();
+        buf.push(b"x");
+        assert_eq!(buf.buf.as_ptr(), ptr.wrapping_add(8));
+    }
+
+    #[tokio::test]
+    async fn bursts_flush_in_bounded_batches_without_losing_bytes() {
+        let (tx, rx) = mpsc::channel(128);
+        let received = Arc::new(Mutex::new(Vec::<Bytes>::new()));
+        let rec_clone = Arc::clone(&received);
+        const CHUNK: usize = 4096;
+        for i in 0..40u8 {
+            tx.send(Bytes::from(vec![i; CHUNK])).await.unwrap();
+        }
+        drop(tx);
+
+        run_output_pump(rx, FlowController::new(), move |chunk| {
+            rec_clone.lock().unwrap().push(chunk);
+            Some(0)
+        })
+        .await;
+
+        let chunks = received.lock().unwrap();
+        assert!(chunks.iter().all(|c| c.len() < MAX_BATCH_BYTES + CHUNK));
+        let joined = chunks.concat();
+        let expected: Vec<u8> = (0..40u8).flat_map(|i| vec![i; CHUNK]).collect();
+        assert_eq!(joined, expected);
     }
 
     #[tokio::test]

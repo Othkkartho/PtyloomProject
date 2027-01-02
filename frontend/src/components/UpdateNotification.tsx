@@ -1,8 +1,39 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { ArrowDownToLine, Sparkles, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../store/useAppStore';
+import { formatReleaseNotes } from '../utils/releaseNotesFormatter';
 import { shouldShowUpdateNotification } from '../utils/updateUtils';
+
+/** Localized summary of the release, with the original Markdown behind a toggle. */
+export const ReleaseNotesView: React.FC<{ notes: string }> = ({ notes }) => {
+  const { language, t } = useI18n();
+  const { sections } = useMemo(() => formatReleaseNotes(notes, language), [notes, language]);
+
+  return (
+    <div className="form-field">
+      <label>{t('updateReleaseNotesLabel')}</label>
+      {sections.length > 0 && (
+        <div className="update-notes-summary">
+          {sections.map((section) => (
+            <section key={section.title}>
+              <h4>{section.title}</h4>
+              <ul>
+                {section.items.map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+      <details className="update-notes-raw" open={sections.length === 0}>
+        <summary>{t('updateReleaseNotesRaw')}</summary>
+        <pre className="update-release-notes">{notes}</pre>
+      </details>
+    </div>
+  );
+};
 
 export const UpdateNotification: React.FC = () => {
   const { t } = useI18n();
@@ -116,12 +147,7 @@ export const UpdateNotification: React.FC = () => {
               )}
 
               {availableUpdate.release_notes && (
-                <div className="form-field">
-                  <label>{t('updateReleaseNotesLabel')}</label>
-                  <pre className="update-release-notes">
-                    {availableUpdate.release_notes}
-                  </pre>
-                </div>
+                <ReleaseNotesView notes={availableUpdate.release_notes} />
               )}
 
               <div className="manual-tip" style={{ marginTop: 0 }}>

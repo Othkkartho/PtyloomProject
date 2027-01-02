@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   ArrowDown,
   ArrowUp,
@@ -49,6 +48,7 @@ import {
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { FolderPicker } from './FolderPicker';
 import { QuickConnectModal } from './QuickConnectModal';
+import { SessionInfoPanel } from './SessionInfoPanel';
 
 interface ClipboardState {
   mode: PasteMode;
@@ -190,9 +190,6 @@ export const SessionManagerWindowApp: React.FC = () => {
             ? 'Ptyloom — 세션 관리'
             : 'Ptyloom — Session Manager';
         document.title = title;
-        void getCurrentWindow()
-          .setTitle(title)
-          .catch(() => {});
       } catch (err) {
         console.error('SessionManager bootstrap failed:', err);
       } finally {
@@ -212,9 +209,6 @@ export const SessionManagerWindowApp: React.FC = () => {
               ? 'Ptyloom — 세션 관리'
               : 'Ptyloom — Session Manager';
           document.title = title;
-          void getCurrentWindow()
-            .setTitle(title)
-            .catch(() => {});
         })
         .then((fn) => {
           cleanupSettings = fn;
@@ -1597,6 +1591,14 @@ export const SessionManagerWindowApp: React.FC = () => {
           </table>
         </main>
       </div>
+
+      <SessionInfoPanel
+        bookmark={
+          selectedRows.length === 1 && selectedBookmarks.length === 1
+            ? selectedBookmarks[0]
+            : null
+        }
+      />
 
       {/* Status bar */}
       <footer className="sm-statusbar">

@@ -49,6 +49,11 @@ pub(crate) fn build_ssh_client_config() -> client::Config {
     }
 }
 
+const LRZSZ_PROBE_COMMAND: &str =
+    "command -v rz >/dev/null 2>&1 && echo __PTYLOOM_RZ_OK__ || echo __PTYLOOM_RZ_MISSING__";
+const LRZSZ_PROBE_OK: &str = "__PTYLOOM_RZ_OK__";
+const LRZSZ_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
 enum SshControl {
     Write(Bytes),
     Resize(TerminalSize),
@@ -482,6 +487,34 @@ impl SessionBackend for SshBackend {
         SftpSession::new(channel.into_stream())
             .await
             .map_err(|e| SessionError::Sftp(e.to_string()))
+    }
+
+    /// Probes over a separate exec channel so the interactive shell is untouched.
+    async fn check_lrzsz_available(&self) -> Result<bool, SessionError> {
+        let probe = async {
+            let mut channel = self
+                .handle
+                .channel_open_session()
+                .await
+                .map_err(|e| SessionError::Ssh(e.to_string()))?;
+            channel
+                .exec(true, LRZSZ_PROBE_COMMAND)
+                .await
+                .map_err(|e| SessionError::Ssh(e.to_string()))?;
+            let mut out = Vec::new();
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => out.extend_from_slice(&data),
+                    ChannelMsg::Eof | ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+            let _ = channel.close().await;
+            Ok(String::from_utf8_lossy(&out).contains(LRZSZ_PROBE_OK))
+        };
+        tokio::time::timeout(LRZSZ_PROBE_TIMEOUT, probe)
+            .await
+            .unwrap_or(Ok(false))
     }
 }
 

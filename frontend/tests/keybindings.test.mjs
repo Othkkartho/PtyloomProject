@@ -2,13 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_SHORTCUTS_MAP,
+  findCustomMappingConflict,
   findShortcutConflict,
+  isTypingShortcut,
   keyboardEventToShortcut,
+  matchCustomKeyMapping,
   matchesShortcut,
   normalizeShortcut,
+  parseEscapeSequence,
   sanitizeShortcuts,
+  SHORTCUT_ACTIONS,
+  SHORTCUT_CATEGORIES,
   validateShortcutsNoDuplicates,
 } from '../src/utils/keybindings.ts';
+import { isAppShortcutEvent } from '../src/utils/platform.ts';
+
+const keyEvent = (key, modifiers = {}) => ({
+  key,
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+  ...modifiers,
+});
 
 test('normalizeShortcut canonicalizes modifier order and casing', () => {
   assert.equal(normalizeShortcut('shift+ctrl+e'), 'Ctrl+Shift+E');
@@ -106,4 +122,96 @@ test('sanitizeShortcuts migrates toggle_sftp, strips obsolete keys, preserves ex
   assert.equal(collided.new_tab, 'Alt+Enter');
   assert.equal(collided.toggle_fullscreen, '');
   assert.equal(validateShortcutsNoDuplicates(collided).valid, true);
+});
+
+test('granular actions are grouped by category and unbound by default', () => {
+  const unbound = [
+    'duplicate_session',
+    'reconnect_session',
+    'disconnect_session',
+    'terminal_copy',
+    'terminal_paste',
+    'terminal_clear',
+    'toggle_column_mode',
+    'export_log',
+    'toggle_input_sync',
+    'focus_pane_left',
+    'focus_pane_right',
+    'focus_pane_up',
+    'focus_pane_down',
+  ];
+  for (const id of unbound) assert.equal(DEFAULT_SHORTCUTS_MAP[id], '', id);
+  assert.equal(DEFAULT_SHORTCUTS_MAP.toggle_multi_fullscreen, 'Alt+Shift+Enter');
+  assert.equal(new Set(SHORTCUT_ACTIONS.map((a) => a.id)).size, SHORTCUT_ACTIONS.length);
+  assert.deepEqual(
+    new Set(SHORTCUT_ACTIONS.map((a) => a.category)),
+    new Set(SHORTCUT_CATEGORIES)
+  );
+
+  const bound = sanitizeShortcuts({ focus_pane_left: 'Alt+ArrowLeft' });
+  assert.equal(bound.focus_pane_left, 'Alt+ArrowLeft');
+  assert.equal(isAppShortcutEvent(keyEvent('ArrowLeft', { altKey: true }), bound, false), true);
+  assert.equal(isAppShortcutEvent(keyEvent('ArrowRight', { altKey: true }), bound, false), false);
+});
+
+test('cleared and rebound default shortcuts go to the shell again', () => {
+  const ctrlB = keyEvent('b', { ctrlKey: true });
+  assert.equal(isAppShortcutEvent(ctrlB, DEFAULT_SHORTCUTS_MAP, false), true);
+  const cleared = { ...DEFAULT_SHORTCUTS_MAP, toggle_left_sidebar: '' };
+  assert.equal(isAppShortcutEvent(ctrlB, cleared, false), false);
+  // Actions missing from the map keep their default, and font zoom keys always belong to the app.
+  assert.equal(isAppShortcutEvent(ctrlB, {}, false), true);
+  const noZoom = { ...DEFAULT_SHORTCUTS_MAP, font_size_reset: '' };
+  assert.equal(isAppShortcutEvent(keyEvent('0', { ctrlKey: true }), noZoom, false), true);
+});
+
+test('a copy shortcut does not swallow Ctrl+C from the shell', () => {
+  const shortcuts = { ...DEFAULT_SHORTCUTS_MAP, terminal_copy: 'Ctrl+C', terminal_paste: 'Ctrl+V' };
+  assert.equal(isAppShortcutEvent(keyEvent('c', { ctrlKey: true }), shortcuts, false), false);
+  assert.equal(isAppShortcutEvent(keyEvent('v', { ctrlKey: true }), shortcuts, false), true);
+});
+
+test('parseEscapeSequence decodes supported escapes and keeps everything else', () => {
+  assert.equal(parseEscapeSequence(String.raw`ls -la\r\n\t`), 'ls -la\r\n\t');
+  assert.equal(parseEscapeSequence(String.raw`\e[A\x1b[B\x03\x7F`), '\x1b[A\x1b[B\x03\x7f');
+  assert.equal(parseEscapeSequence(String.raw`C:\\new\\x41`), String.raw`C:\new\x41`);
+  assert.equal(parseEscapeSequence(String.raw`\q \x1 \xZZ`), String.raw`\q \x1 \xZZ`);
+  assert.equal(parseEscapeSequence('end\\'), 'end\\');
+  assert.equal(parseEscapeSequence('\x1b[A 한글'), '\x1b[A 한글');
+  assert.equal(parseEscapeSequence(''), '');
+});
+
+test('matchCustomKeyMapping finds the mapping for the pressed keys', () => {
+  const up = { id: 'up', shortcut: 'Ctrl+Alt+K', sequence: '\\e[A', label: '' };
+  const f5 = { id: 'f5', shortcut: 'F5', sequence: 'make\\r', label: 'Build' };
+  const mappings = [
+    { id: 'empty', shortcut: 'F5', sequence: '', label: '' },
+    { id: 'unbound', shortcut: '', sequence: 'x', label: '' },
+    up,
+    f5,
+  ];
+  const ctrlAltK = keyEvent('k', { ctrlKey: true, altKey: true });
+  assert.equal(matchCustomKeyMapping(ctrlAltK, mappings), up);
+  assert.equal(matchCustomKeyMapping(keyEvent('F5'), mappings), f5);
+  assert.equal(matchCustomKeyMapping(keyEvent('k', { ctrlKey: true }), mappings), null);
+  assert.equal(matchCustomKeyMapping(keyEvent('F5'), undefined), null);
+  // Ctrl bindings use Cmd on macOS, like every other shortcut.
+  assert.equal(matchCustomKeyMapping(ctrlAltK, mappings, true), null);
+  assert.equal(
+    matchCustomKeyMapping(keyEvent('k', { metaKey: true, altKey: true }), mappings, true),
+    up
+  );
+
+  assert.equal(findCustomMappingConflict(mappings, 'alt+ctrl+k'), up);
+  assert.equal(findCustomMappingConflict(mappings, 'Ctrl+Alt+K', 'up'), null);
+  assert.equal(findCustomMappingConflict(mappings, ''), null);
+});
+
+test('isTypingShortcut rejects bindings that would block typing', () => {
+  for (const binding of ['A', 'Shift+A', 'Space', '/']) {
+    assert.equal(isTypingShortcut(binding), true, binding);
+  }
+  for (const binding of ['Ctrl+A', 'Alt+Space', 'F5', 'Shift+F5', 'Ctrl++', 'Delete']) {
+    assert.equal(isTypingShortcut(binding), false, binding);
+  }
 });

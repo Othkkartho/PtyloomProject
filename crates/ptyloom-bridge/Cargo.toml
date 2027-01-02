@@ -1,5 +1,5 @@
 [package]
-name = "ptyloom-desktop"
+name = "ptyloom-bridge"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,23 +9,18 @@ default = []
 store-build = ["ptyloom-core/store-build"]
 
 [lib]
-name = "ptyloom_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
-
-[build-dependencies]
-tauri-build.workspace = true
+crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 ptyloom-protocol.workspace = true
-ptyloom-core.workspace = true
 ptyloom-storage.workspace = true
-tauri.workspace = true
+ptyloom-core.workspace = true
 tokio.workspace = true
 bytes.workspace = true
-serde.workspace = true
-base64.workspace = true
 dashmap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+rustls.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-rustls.workspace = true
-rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }

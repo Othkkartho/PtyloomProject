@@ -121,9 +121,52 @@ pub struct SessionInfo {
     pub label: String,
 }
 
+/// Emitted when a remote `lrzsz` command starts a transfer handshake in a terminal session.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModemTriggerEvent {
+    pub session_id: SessionId,
+    /// `"zmodem"`, `"ymodem"` or `"xmodem"`.
+    pub protocol: String,
+    /// `"send"` (local to remote) or `"receive"` (remote to local).
+    pub direction: String,
+}
+
+/// Progress of a running X/Y/ZMODEM transfer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModemProgressEvent {
+    pub session_id: SessionId,
+    pub protocol: String,
+    pub direction: String,
+    pub file_name: String,
+    pub transferred: u64,
+    pub total: u64,
+    /// `"running"`, `"completed"`, `"skipped"`, `"cancelled"` or `"error"`.
+    pub status: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modem_events_serialize_with_snake_case_fields() {
+        let trigger = ModemTriggerEvent {
+            session_id: 3,
+            protocol: "zmodem".into(),
+            direction: "send".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&trigger).unwrap(),
+            r#"{"session_id":3,"protocol":"zmodem","direction":"send"}"#
+        );
+
+        let json = r#"{"session_id":3,"protocol":"ymodem","direction":"receive","file_name":"a","transferred":1,"total":2,"status":"running"}"#;
+        let progress: ModemProgressEvent = serde_json::from_str(json).unwrap();
+        assert_eq!(progress.file_name, "a");
+        assert_eq!(progress.error, None);
+    }
 
     #[test]
     fn ssh_auth_none_roundtrip() {

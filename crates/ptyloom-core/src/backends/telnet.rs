@@ -227,7 +227,7 @@ impl TelnetBackend {
                         match ctrl {
                             Some(TelnetCtrl::Write(data)) => {
                                 auto_login.cancel();
-                                if writer.write_all(&data).await.is_err() {
+                                if writer.write_all(&escape_iac(data)).await.is_err() {
                                     break;
                                 }
                             }
@@ -272,6 +272,21 @@ impl TelnetBackend {
 
         Ok(Self { ctrl_tx })
     }
+}
+
+/// Doubles `0xFF` data bytes as RFC 854 requires, so binary modem frames survive.
+fn escape_iac(data: Bytes) -> Bytes {
+    if !data.contains(&IAC) {
+        return data;
+    }
+    let mut out = BytesMut::with_capacity(data.len() + 16);
+    for &b in &data {
+        out.put_u8(b);
+        if b == IAC {
+            out.put_u8(IAC);
+        }
+    }
+    out.freeze()
 }
 
 enum ParseState {
@@ -356,6 +371,11 @@ impl SessionBackend for TelnetBackend {
         let _ = self.ctrl_tx.send(TelnetCtrl::Close).await;
         Ok(())
     }
+
+    /// Telnet has no side channel to probe; a missing `rz` surfaces as a trigger timeout instead.
+    async fn check_lrzsz_available(&self) -> Result<bool, SessionError> {
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -386,6 +406,15 @@ mod tests {
         cancelled.cancel();
         assert_eq!(cancelled.feed(b"login: "), None);
         assert_eq!(cancelled.feed(b"Password: "), None);
+    }
+
+    #[test]
+    fn escape_iac_doubles_only_0xff() {
+        assert_eq!(escape_iac(Bytes::from_static(b"ls\r")), &b"ls\r"[..]);
+        assert_eq!(
+            escape_iac(Bytes::from_static(&[1, IAC, 2])),
+            &[1, IAC, IAC, 2][..]
+        );
     }
 
     #[test]

@@ -22,6 +22,32 @@ export const ENCODING_OPTIONS: EncodingOption[] = [
   { value: 'koi8-r', labelEn: 'KOI8-R (Russian)', labelKo: 'KOI8-R (러시아어)' },
 ];
 
+const LANGUAGE_DEFAULT_ENCODING: Record<AppLanguage, string> = {
+  ko: 'euc-kr',
+  en: 'windows-1252',
+};
+
+/** Splits encodings into the few shown up front and the rest behind a "More" toggle. */
+export function splitEncodingOptions(
+  lang: AppLanguage,
+  currentValue?: string
+): { primary: EncodingOption[]; more: EncodingOption[] } {
+  const primaryValues = new Set([DEFAULT_ENCODING, LANGUAGE_DEFAULT_ENCODING[lang]]);
+  if (currentValue) primaryValues.add(currentValue);
+  const primary = [...primaryValues].map(
+    (value) =>
+      ENCODING_OPTIONS.find((opt) => opt.value === value) ?? {
+        value,
+        labelEn: value.toUpperCase(),
+        labelKo: value.toUpperCase(),
+      }
+  );
+  return {
+    primary,
+    more: ENCODING_OPTIONS.filter((opt) => !primaryValues.has(opt.value)),
+  };
+}
+
 export function getEncodingLabel(option: EncodingOption, lang: AppLanguage): string {
   return lang === 'ko' ? option.labelKo : option.labelEn;
 }

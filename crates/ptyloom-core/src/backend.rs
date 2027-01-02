@@ -57,4 +57,9 @@ pub trait SessionBackend: Send + Sync {
     ) -> Result<russh_sftp::client::SftpSession, SessionError> {
         Err(SessionError::Unsupported)
     }
+
+    /// Reports whether the remote host has the `lrzsz` tools (`rz`/`sz`) installed.
+    async fn check_lrzsz_available(&self) -> Result<bool, SessionError> {
+        Ok(false)
+    }
 }
