@@ -1,11 +1,28 @@
 services:
-  ssh:
+  ssh-ubuntu:
     build:
       context: .
-    container_name: ptyloom-test-ssh
+      dockerfile: Dockerfile.ubuntu
+      args:
+        INSTALL_LRZSZ: "${UBUNTU_LRZSZ:-true}"
+    container_name: ptyloom-test-ssh-ubuntu
     environment:
       SSH_USER: sshtest
       SSH_PASSWORD: test00!
     ports:
       - "127.0.0.1:2222:22"
+    restart: unless-stopped
+
+  ssh-rocky:
+    build:
+      context: .
+      dockerfile: Dockerfile.rocky
+      args:
+        INSTALL_LRZSZ: "${ROCKY_LRZSZ:-true}"
+    container_name: ptyloom-test-ssh-rocky
+    environment:
+      SSH_USER: sshtest
+      SSH_PASSWORD: test00!
+    ports:
+      - "127.0.0.1:2223:22"
     restart: unless-stopped

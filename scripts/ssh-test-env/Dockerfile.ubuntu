@@ -1,0 +1,28 @@
+FROM ubuntu:24.04
+
+ARG INSTALL_LRZSZ=true
+
+RUN export DEBIAN_FRONTEND=noninteractive \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        openssh-server bash coreutils vim locales tzdata ca-certificates \
+    && if [ "$INSTALL_LRZSZ" = "true" ]; then \
+        apt-get install -y --no-install-recommends lrzsz; \
+    fi \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN locale-gen en_US.UTF-8 ko_KR.UTF-8
+ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+
+# ubuntu:24.04 already ships an `ubuntu` user at UID 1000, so let useradd pick
+# the next free UID.
+RUN if ! id sshtest >/dev/null 2>&1; then useradd -m -s /bin/bash sshtest; fi \
+    && echo "sshtest:test00!" | chpasswd \
+    && mkdir -p /run/sshd
+
+COPY entrypoint.sh /entrypoint.sh
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
+
+EXPOSE 22
+
+ENTRYPOINT ["/entrypoint.sh"]
